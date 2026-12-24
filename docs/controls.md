@@ -4,6 +4,10 @@ Hold the first controller's touchpad for one second to open **Port settings**. U
 
 **Graphics** offers a 30, 60 or 120 fps cap and native 608×448, 720p, 900p, 1080p, 1296p or 1440p rendering. Start at native 448p and 60 fps. Higher settings increase CPU work. The 4:3 picture is centered on a 1920×1080 output. A 120 fps cap allows faster presentation if the display supports it. The current renderer does not generate intermediate game frames.
 
+**Anti-aliasing** and **Sharpness** each offer Off, Low and High. Both start off, apply immediately and save across launches. Anti-aliasing blends jagged edges in the final game image. Sharpness emphasizes local detail and skips edges that the anti-aliasing filter softened. The game HUD is part of that image. The port menu, debug panel and FPS counter draw afterward and stay unfiltered.
+
+For softer edges at 1440p, try Low anti-aliasing first. If the image looks too soft, try Low sharpness. Turn both off for the most headroom during races.
+
 **System** controls the FPS counter at the top right, the debug panel at the top left and [anonymous diagnostic uploads](reports.md). The FPS counter and anonymous logs default to On. Debug info starts off. A saved Off choice for logs takes precedence. The menu consumes player one's input while open. The game continues to run and players two through four retain control. Press Options first if you want to pause a race.
 
 | Debug field | Reading |
