@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "net_client.h"
 #include "netplay.h"
+#include "../platform/orbis/Pad.h"
 #include "random_bytes.h"
 #include <errno.h>
 #include <stdio.h>
@@ -83,8 +84,6 @@ void online_stop(void) {
 }
 
 int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,int allow) {
-    enum { UP=16,RIGHT=32,DOWN=64,LEFT=128,CIRCLE=0x2000,CROSS=0x4000,
-           TRIANGLE=0x8000,TOUCH=0x100000 };
     uint32_t press=buttons & ~previous;
     previous=buttons;
     if (release) {
@@ -93,14 +92,14 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
     }
     if (screen.phase==NET_OFF || screen.phase==NET_HINT) {
         screen.phase=allow && net_at_menu() ? NET_HINT : NET_OFF;
-        if (screen.phase!=NET_HINT || !(press&TRIANGLE)) return 0;
+        if (screen.phase!=NET_HINT || !(press&ORBIS_PAD_BUTTON_TRIANGLE)) return 0;
         setup(data,user);
         return 1;
     }
     if (screen.phase==NET_CONNECT || (screen.phase>=NET_SEARCH && screen.phase<=NET_RACE))
         net_poll(&screen);
     if (screen.phase==NET_RACE) {
-        if (!(buttons&TOUCH)) touch=0;
+        if (!(buttons&ORBIS_PAD_BUTTON_TOUCH_PAD)) touch=0;
         else if (!touch) touch=now;
         else if (now>touch+1000000) {
             net_fail("You left the match. No XP awarded.");
@@ -109,15 +108,15 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
         }
         return 0;
     }
-    if (press&CIRCLE) {
+    if (press&ORBIS_PAD_BUTTON_CIRCLE) {
         online_stop();
         release=true;
         return 1;
     }
     if (screen.phase==NET_SELECT || screen.phase==NET_VOTE) {
-        if (screen.phase==NET_VOTE && (press&(UP|DOWN))) screen.cursor^=2;
-        else if (screen.phase==NET_VOTE && (press&(LEFT|RIGHT))) screen.cursor^=1;
-        else if (press&CROSS) {
+        if (screen.phase==NET_VOTE && (press&(ORBIS_PAD_BUTTON_UP|ORBIS_PAD_BUTTON_DOWN))) screen.cursor^=2;
+        else if (screen.phase==NET_VOTE && (press&(ORBIS_PAD_BUTTON_LEFT|ORBIS_PAD_BUTTON_RIGHT))) screen.cursor^=1;
+        else if (press&ORBIS_PAD_BUTTON_CROSS) {
             if (screen.phase==NET_VOTE) net_vote(screen.cursor+1);
             else if (net_open(&profile,8)) net_poll(&screen);
             else error("Check your race server address and try again.");

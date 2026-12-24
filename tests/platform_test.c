@@ -83,6 +83,8 @@ int32_t scePadClose(int32_t h){return 0;}
 static uint32_t extra;
 int32_t scePadReadState(int32_t h,OrbisPadData*d){d->connected=1;d->buttons=(1u<<h)|extra;d->leftStick.x=h;d->analogButtons.l2=255;return 0;}
 static AppPad sent[4];
+static int player_menu;
+int net_at_menu(void) { return player_menu; }
 unsigned guest_retraces(void) { return 300; }
 unsigned guest_submitted(void) { return 299; }
 unsigned guest_presented(void) { return 100; }
@@ -224,6 +226,27 @@ static void test_poller(void)
     p[0].buttons=ORBIS_PAD_BUTTON_CROSS;
     publish_pads(p,50000);
     assert(sent[0].buttons==ORBIS_PAD_BUTTON_CROSS);
+
+    // A four-millisecond Triangle press on the player screen belongs
+    // to the UI once, even if capture is still off for this frame.
+    player_menu=1;
+    p[0].buttons=ORBIS_PAD_BUTTON_TRIANGLE;
+    publish_pads(p,70000);
+    assert(!sent[0].buttons);
+    p[0].buttons=0;
+    publish_pads(p,74000);
+    ps5_capture_pad(0);
+    read_pads(2060000,ui);
+    assert(ui[0].buttons & ORBIS_PAD_BUTTON_TRIANGLE);
+    read_pads(2070000,ui);
+    assert(!(ui[0].buttons & ORBIS_PAD_BUTTON_TRIANGLE));
+    p[0].buttons=ORBIS_PAD_BUTTON_SQUARE;
+    publish_pads(p,80000);
+    assert(sent[0].buttons==ORBIS_PAD_BUTTON_SQUARE && !poller.ui_edges);
+    player_menu=0;
+    p[0].buttons=ORBIS_PAD_BUTTON_TRIANGLE;
+    publish_pads(p,100000);
+    assert(sent[0].buttons==ORBIS_PAD_BUTTON_TRIANGLE && !poller.ui_edges);
 }
 int main(void){
  assert(configure_refresh(1)==120);

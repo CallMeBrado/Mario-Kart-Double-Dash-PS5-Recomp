@@ -6,6 +6,7 @@
 #include "app.h"
 #include "netplay.h"
 #include "online.h"
+#include "../platform/orbis/Pad.h"
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -28,6 +29,7 @@ int main(int argc,char **argv) {
     auto next=start;
     unsigned previous=NET_OFF, progress=0;
     bool voted=false, ready=false, ok=false, leaving=false;
+    bool square=false,triangle=false;
     for (;;) {
         const auto now=steady_clock::now();
         const auto ms=duration_cast<milliseconds>(now-start).count();
@@ -54,8 +56,22 @@ int main(int argc,char **argv) {
         auto &pad=pads[0];
         if (!leaving && v.phase==NET_OFF && ms>8500 && ms%1400<240) pad.buttons=0x4000;
         if (now>=next) {
-            if (v.phase==NET_HINT) pad.buttons=0x8000;
-            if (v.phase==NET_SELECT) pad.buttons=0x4000;
+            if (v.phase==NET_HINT) {
+                if (!square) {
+                    pad.buttons=ORBIS_PAD_BUTTON_SQUARE;
+                    square=true;
+                } else {
+                    pad.buttons=ORBIS_PAD_BUTTON_TRIANGLE;
+                    triangle=true;
+                }
+            }
+            if (v.phase==NET_SELECT) {
+                if (!triangle) {
+                    std::fprintf(stderr,"%s opened Online Play with Square\n",name);
+                    break;
+                }
+                pad.buttons=ORBIS_PAD_BUTTON_CROSS;
+            }
             if (v.phase==NET_VOTE && !voted) {
                 pad.buttons=v.cursor==2 ? 0x4000 : 0x40;
                 voted|=v.cursor==2;

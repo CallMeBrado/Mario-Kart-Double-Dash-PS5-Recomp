@@ -8,6 +8,7 @@
 #endif
 #ifdef MKDD_GUEST
 #include "player_menu.h"
+#include "net_client.h"
 #endif
 
 #include <orbis/Pad.h>
@@ -318,9 +319,13 @@ static void latch_taps(Slot *s, AppPad *pad, uint64_t now)
 static void publish_pads(AppPad pads[4], uint64_t now)
 {
     uint32_t buttons = pads[0].buttons;
+    // The online shortcut opens a panel before it owns the pad. Preserve
+    // even a tap that starts and ends between two display updates.
+    uint32_t shortcut = net_at_menu() ? ORBIS_PAD_BUTTON_TRIANGLE : 0;
     if (!pads[0].connected) poller.ui_edges = 0;
-    if (poller.capture) poller.ui_edges |= buttons & ~poller.ui_buttons;
+    else poller.ui_edges |= (poller.capture ? buttons : buttons & shortcut) & ~poller.ui_buttons;
     poller.ui_buttons = buttons;
+    pads[0].buttons &= ~shortcut;
     if (poller.capture || (buttons & ORBIS_PAD_BUTTON_TOUCH_PAD)) poller.touch_guard = 1;
     if (!buttons) poller.touch_guard = 0;
     for (int i = 0; i < 4; ++i) {
@@ -357,7 +362,7 @@ int ps5_capture_pad(int captured)
      * original frame-sampled path remains the sole writer for this run. */
     pthread_mutex_lock(&poller.lock);
     poller.capture = captured;
-    if (!captured) poller.ui_edges = 0;
+    if (!captured) poller.ui_edges &= net_at_menu() ? ORBIS_PAD_BUTTON_TRIANGLE : 0;
     pthread_mutex_unlock(&poller.lock);
     if (!poller.attempted) {
         poller.attempted = 1;
