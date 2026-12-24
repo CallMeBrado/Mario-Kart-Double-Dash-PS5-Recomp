@@ -2,6 +2,9 @@
 #include "app.h"
 #include "guest.h"
 #include "scanout.h"
+#ifdef MKDD_GUEST
+#include "player_menu.h"
+#endif
 
 #include <orbis/Pad.h>
 #include <orbis/UserService.h>
@@ -39,6 +42,46 @@ static void record(const char *stage, int rc)
         fclose(f);
     }
 }
+
+#ifdef MKDD_GUEST
+// Optional local test for slowdowns that start after the boot captures.
+// Only observe frame timing. Physical input remains active throughout.
+typedef struct {
+    uint64_t start, mark, input, draw, submit, wait, longest;
+    unsigned frames, menu, slow, vi, gx, sent;
+} FrameTiming;
+
+static int timing_sample(FrameTiming *t, const uint32_t *pixels, uint64_t start,
+                         uint64_t input, uint64_t draw, uint64_t submit, uint64_t end)
+{
+    if (!t->start) t->start=t->mark=start;
+    t->input+=input-start;
+    t->draw+=draw-input;
+    t->submit+=submit-draw;
+    t->wait+=end-submit;
+    if (end-start>t->longest) t->longest=end-start;
+    if (end-start>21000) ++t->slow;
+    int row=selected_player(pixels,FRAME_W);
+    t->menu+=(row!=0);
+    ++t->frames;
+    uint64_t interval=end-t->mark;
+    if (interval<5000000) return 1;
+    unsigned n=t->frames, vi=guest_retraces(), gx=guest_presented();
+    unsigned sent=guest_submitted();
+    unsigned elapsed=(unsigned)((end-t->start)/1000);
+    FILE *f=fopen(DATA_DIR "/timing.log","a");
+    if (f) {
+        fprintf(f,"t=%u ms=%u out=%u vi=%u sent=%u gx=%u menu=%u row=%d "
+                "pad_us=%u app_us=%u flip_us=%u wait_us=%u max_us=%u slow=%u\n",
+                elapsed,(unsigned)(interval/1000),n,vi-t->vi,sent-t->sent,gx-t->gx,t->menu,row,
+                (unsigned)(t->input/n),(unsigned)(t->draw/n),(unsigned)(t->submit/n),
+                (unsigned)(t->wait/n),(unsigned)t->longest,t->slow);
+        fclose(f);
+    }
+    *t=(FrameTiming){.start=t->start,.mark=end,.vi=vi,.gx=gx,.sent=sent};
+    return elapsed<150000;
+}
+#endif
 
 static _Noreturn void stop(const char *stage, int rc)
 {
@@ -300,17 +343,31 @@ int main(void)
     register_scanout(video);
     app_init(GAME_DIR, DATA_DIR, hz);
     record("initialized", 0);
+#ifdef MKDD_GUEST
+    FrameTiming timing={0};
+    int measure=remove(DATA_DIR "/timing-test.once")==0;
+    if (measure) record("local frame timing armed", 0);
+#endif
 
     for (int64_t frame = 1; ; ++frame) {
         uint64_t now = time_us();
         AppPad pads[4];
         read_pads(now, pads);
+#ifdef MKDD_GUEST
+        uint64_t input=measure ? time_us() : 0;
+#endif
         app_frame(pixels, FRAME_W, now, pads);
+#ifdef MKDD_GUEST
+        uint64_t drawn=measure ? time_us() : 0;
+#endif
         int index = (int)((frame - 1) & 1);
         scanout_copy(frames[index].data, pixels);
         rc = sceVideoOutSubmitFlip(video, index, PS5_VIDEO_OUT_FLIP_VSYNC, frame);
         if (rc < 0) break;
         if (frame == 1) record("first flip, hide splash", sceSystemServiceHideSplashScreen());
+#ifdef MKDD_GUEST
+        uint64_t submitted=measure ? time_us() : 0;
+#endif
         /* Limit presentation only. Guest retraces have their own time base.
          * Never reuse a scanout buffer before its replacement has flipped. */
         int cap = app_target_fps();
@@ -322,6 +379,9 @@ int main(void)
             if (rc < 0) break;
         } while (time_us() - now < minimum || (rc = sceVideoOutIsFlipPending(video)) > 0);
         if (rc < 0) break;
+#ifdef MKDD_GUEST
+        if (measure) measure=timing_sample(&timing,pixels,now,input,drawn,submitted,time_us());
+#endif
     }
 
     record("video error", rc);

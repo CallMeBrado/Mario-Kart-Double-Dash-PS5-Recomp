@@ -7,6 +7,7 @@ extern "C" {
 /* Boot starts the game's own threads and the NTSC clock once per process. */
 int guest_boot(const char *image, const char *data_dir, int height);
 unsigned guest_retraces(void);
+unsigned guest_submitted(void);
 unsigned guest_presented(void);
 unsigned guest_peak(void);
 /* Direct samples go through the runtime's synchronized SI channel API. */

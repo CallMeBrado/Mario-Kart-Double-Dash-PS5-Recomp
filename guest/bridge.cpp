@@ -82,6 +82,7 @@ int guest_boot(const char *image, const char *data_dir, int height) {
 }
 
 unsigned guest_retraces() { return g_vi_retrace_count.load(); }
+unsigned guest_submitted() { return gx::g_frames_submitted.load(); }
 unsigned guest_presented() { return frames.load(); }
 unsigned guest_peak() { return audio_peak(); }
 

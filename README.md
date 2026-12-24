@@ -20,6 +20,8 @@ For local startup diagnostics, `/data/mkdd/boot-test.once` requests counters and
 
 The separate `/data/mkdd/menu-test.once` marker enables a one-time player-count test. It sends Cross during the intro, stops at player selection, allows one second for the menu to settle, then records ten seconds of frame counts and gaps in `boot.log`. A button press or left stick movement cancels the test. This marker alone saves no images. Ordinary launches send no automatic inputs.
 
+For a longer passive test, `/data/mkdd/timing-test.once` starts a 150-second trace in `/data/mkdd/timing.log`. Each five-second interval gives elapsed milliseconds, display submissions, retraces, guest frames submitted and drawn, frames on player selection, the last highlighted row and average microseconds spent on input, the app, flip submission and display waiting. The last two fields show the longest frame and the number over 21 ms. Physical input stays active. These measurements stay on the PS5 and this marker saves no images.
+
 ## Installation and normal launch
 
 1. Use the same homebrew setup as [Pokopia](https://github.com/CallMeBrado/Pokopia-PS5-Recomp). Check that `PPSA94042` is unused. If it belongs to another installed title, stop before copying.

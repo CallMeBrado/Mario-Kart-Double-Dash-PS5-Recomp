@@ -34,6 +34,27 @@ int32_t scePadClose(int32_t h){return 0;}
 static uint32_t extra;
 int32_t scePadReadState(int32_t h,OrbisPadData*d){d->connected=1;d->buttons=(1u<<h)|extra;d->leftStick.x=h;d->analogButtons.l2=255;return 0;}
 static AppPad sent[4];
+unsigned guest_retraces(void) { return 300; }
+unsigned guest_submitted(void) { return 299; }
+unsigned guest_presented(void) { return 100; }
+static void test_timing(void)
+{
+    static uint32_t pixels[FRAME_W*FRAME_H];
+    FrameTiming t={0};
+    for (unsigned i=0;i<3000;++i) {
+        uint64_t start=1000000ull+50000ull*i;
+        int running=timing_sample(&t,pixels,start,start+20,start+40000,start+42000,start+50000);
+        assert(running==(i<2999));
+        if (i==98) {
+            assert(t.frames==99 && t.slow==99 && t.menu==0);
+            assert(t.draw==99*39980 && t.submit==99*2000 && t.wait==99*8000);
+        }
+        if (i%100==99) {
+            assert(!t.frames && !t.slow && t.longest==0);
+            assert(t.vi==300 && t.sent==299 && t.gx==100);
+        }
+    }
+}
 static _Atomic unsigned samples;
 void guest_set_pads(const AppPad pads[4])
 {
@@ -128,5 +149,6 @@ int main(void){
  assert(p[0].buttons==2 && !p[1].connected && p[1].lx==128 && p[1].l2==0 && p[2].buttons==8 && p[3].buttons==16);
  userids[3]=5;read_pads(1020000,p); assert(p[0].buttons==2 && p[1].buttons==32 && p[2].buttons==8 && p[3].buttons==16);
  test_poller();
+ test_timing();
  puts("Mocked display, four-pad mapping, asynchronous input, tap and menu capture checks passed");
 }
