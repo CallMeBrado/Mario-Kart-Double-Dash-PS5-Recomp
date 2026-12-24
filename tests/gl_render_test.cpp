@@ -148,6 +148,10 @@ int main(int argc,char **argv) {
         a.bp[0x43]=b.bp[0x43]=0x41;
         assert(gl_render::shadow_switch(a,b) && gl_render::shadow_switch(b,a));
         assert(!gl_render::shadow_switch(a,a));
+        a.bp[0x41]=0x5135;
+        assert(!gl_render::shadow_switch(a,b));
+        b.bp[0x41]=0x5935;
+        assert(gl_render::shadow_switch(a,b) && gl_render::shadow_switch(b,a));
         a.bp[0x40]=1;
         assert(!gl_render::shadow_switch(a,b));
         a.bp[0x40]=0;

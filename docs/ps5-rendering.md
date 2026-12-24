@@ -19,8 +19,9 @@ renderer also skips unused 2 × 2 depth probes with no clear or RAM writeback.
 The flat renderer tests indexed positions from the current vertex buffer
 against the camera edges, including the extra width at 16:9. A merged
 triangle run can be dropped only if every vertex lies outside the same
-plane. This test excludes split viewports, HUD draws and batches that use
-depth freeze. Interpolation uses the same indices twice, with separate
+plane. Split cameras must match their tile and scissor exactly. This test
+excludes HUD draws and batches that use depth freeze.
+Interpolation uses the same indices twice, with separate
 buffers for the midpoint and the endpoint positions. Shadow volumes retain
 both draws and their order. For matching states only the culling direction
 and blend equation need to change.

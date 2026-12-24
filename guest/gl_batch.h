@@ -9,10 +9,10 @@ namespace gl_render {
 // and subtracting with factors ONE,ONE. Never reorder or combine them.
 inline bool shadow_switch(const gx::PixelState &a,const gx::PixelState &b) {
     auto side=[](const gx::PixelState &s) {
-        return (s.bp[0]==0x4010 && s.bp[0x41]==0x5935) ||
-               (s.bp[0]==0x8010 && s.bp[0x41]==0x5135);
+        return (s.bp[0]==0x4010 || s.bp[0]==0x8010) &&
+               (s.bp[0x41]==0x5935 || s.bp[0x41]==0x5135);
     };
-    if (!side(a) || !side(b) || a.bp[0]==b.bp[0] || b.proj[6] ||
+    if (!side(a) || !side(b) || a.bp[0]==b.bp[0] || a.bp[0x41]==b.bp[0x41] || b.proj[6] ||
         b.bp[0x42] || b.bp[0x43]!=0x41) return false;
     constexpr auto tail=offsetof(gx::PixelState,bp)+0x42*sizeof(uint32_t);
     return !std::memcmp(a.bp+1,b.bp+1,0x40*sizeof(uint32_t)) &&

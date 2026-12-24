@@ -63,6 +63,20 @@ int main() {
     s.viewport[3]+=1;
     assert(!outside());
     s.viewport[3]-=1;
+    for (int dx:{0,305}) for (int dy:{0,225}) {
+        s.viewport[0]=151.5f; s.viewport[1]=-111.5f;
+        s.viewport[3]=342+dx+151.5f; s.viewport[4]=342+dy+111.5f;
+        s.bp[0x20]=((342+dx)<<12)|(342+dy);
+        s.bp[0x21]=((342+dx+302)<<12)|(342+dy+222);
+        assert(outside() && !gl_render::outside(b,c,mid.data()));
+        vertex(b.packed,1,1.34f,0);
+        assert(!outside());
+        vertex(b.packed,1,2,0);
+        s.bp[0x21]+=1u<<12;
+        assert(!outside());
+    }
+    s.viewport[0]=304; s.viewport[1]=-224;
+    s.viewport[3]=646; s.viewport[4]=566;
     vertex(b.packed,2,2,std::numeric_limits<float>::quiet_NaN());
     assert(!outside());
     for (int j=0;j<3;++j) vertex(b.packed,j,0,0,1);

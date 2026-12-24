@@ -95,6 +95,9 @@ static bool draw(const Batch &b,size_t &i) {
     if (GLenum prior=glGetError()) gl_render::error("GL before copy %u: 0x%x",c.format,prior);
     glDisable(GL_SCISSOR_TEST);
     glDisable(GL_BLEND);
+    // The preceding GX pass can leave dual-source blend factors bound.
+    // Reset them before binding two independent draw buffers.
+    if (pair) glBlendFunc(GL_ONE,GL_ZERO);
     set_logic_op_off();
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
