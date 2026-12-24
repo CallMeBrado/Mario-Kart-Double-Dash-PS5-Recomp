@@ -33,6 +33,27 @@ channels when sampling. Copies that clear, write back to RAM or use
 different rectangles follow the general path. At lower resolutions the
 two fog passes stay separate to preserve depth rounding.
 
+## 4K Mushroom Cup
+
+A manually driven 50cc cup on PS5 used 3840 × 2160, 120 Hz, High AA,
+widescreen, interpolation and the BC7 HD pack. The four driving windows
+follow sustained controller activity in cup order. They include some
+time around the starting signals. They exclude loading and results.
+
+| Course | Seconds | Rendered FPS | Lowest five seconds | Longest update |
+| --- | ---: | ---: | ---: | ---: |
+| Luigi Circuit | 136.2 | 119.67 | 119.21 | 19.90 ms |
+| Peach Beach | 126.1 | 119.70 | 119.06 | 20.78 ms |
+| Baby Park | 120.1 | 119.72 | 119.08 | 19.50 ms |
+| Dry Dry Desert | 173.2 | 119.73 | 119.10 | 20.40 ms |
+
+The combined 555.6 seconds averaged 119.71 rendered FPS with 59.94
+original and 59.77 interpolated frames per second. The game clock
+averaged 59.94 Hz. Of 66,539 updates, 157 exceeded 12.5 ms and none
+exceeded 21 ms. The three course changes had isolated gaps of 110,
+35 and 131 ms respectively. No new HD uploads were submitted on those
+three updates. These are application timings from one run.
+
 ## Luigi Circuit grid results
 
 One PS5 ran the same 45-second automated test on four builds at two

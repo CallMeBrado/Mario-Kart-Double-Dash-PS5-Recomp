@@ -12,8 +12,10 @@ bool g_log_enabled[LOG_COUNT]{};
 void log_msg(LogCat,const char*,...) {}
 
 static bool fail_sync;
+static unsigned syncs;
 extern "C" int __real_fsync(int);
 extern "C" int __wrap_fsync(int fd) {
+    ++syncs;
     return fail_sync ? -1 : __real_fsync(fd);
 }
 
@@ -42,12 +44,50 @@ static unsigned program(MemCard &card,uint8_t value) {
     return status;
 }
 
+static void sector_write(const fs::path &root,bool fail) {
+    auto card=boot(root,3);
+    auto path=root/"profiles/00000003/memcard_a.raw";
+    auto previous=read_all(path);
+    unsigned start=syncs;
+    card.select();
+    for (int b:{0xf1,0,0x50}) card.transfer(b,false);
+    assert(card.deselect());
+    assert(read_all(path)==previous);
+    std::string expected=previous;
+    for (unsigned page=0;page<64;page++) {
+        unsigned a=0xa000+128*page;
+        card.select();
+        for (unsigned b:{0xf2u,0u,a>>9,(a>>7)&3u,0u}) card.transfer(b,false);
+        for (unsigned i=0;i<128;i++) {
+            uint8_t byte=uint8_t(i+page+fail);
+            card.transfer(byte,false);
+            expected[a+i]=char(byte);
+        }
+        fail_sync=fail && page==63;
+        assert(card.deselect());
+        card.select();
+        card.transfer(0x83,false);
+        assert(card.transfer(0,true)==(fail_sync ? 0x49 : 0x41));
+        card.deselect();
+        assert(syncs==start+(page==63));
+        if (page==62) assert(read_all(path)==previous);
+    }
+    fail_sync=false;
+    assert(expected!=previous && read_all(path)==(fail ? previous : expected));
+    if (fail) {
+        card.flush();
+        assert(read_all(path)==expected);
+    }
+}
+
 int main() {
     char pattern[]="build/tests/cards-XXXXXX";
     if (!mkdtemp(pattern)) return 1;
     const fs::path root=pattern;
     assert(!save_card::select_profile(root.c_str(),-1));
     assert(!save_card::select_profile(root.c_str(),255));
+    sector_write(root,false);
+    sector_write(root,true);
     auto a=root/"profiles/00000011/memcard_a.raw";
     auto b=root/"profiles/00000022/memcard_a.raw";
     auto legacy=root/"memcard_a.raw";

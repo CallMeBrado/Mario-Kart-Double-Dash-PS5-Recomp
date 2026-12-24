@@ -123,7 +123,9 @@ The host integration test loaded distinct unlocks for two profiles across six la
 
 A separate PS5 test used disposable cards for two registered local user IDs while one user remained signed in. A temporary build passed simulated Grand Prix results to the game's award routine. Second place awarded neither test kart. First place awarded a different kart for each profile. After installing a second build without the simulated results, the game's kart availability check confirmed that each profile retained only its own award.
 
-On both launches that created a new card, the menu test hit its 22-second limit before reaching player selection. Both subsequent launches reached player selection. After cleanup and restoration of the regular build, the original card, active card and backup still matched. Switching signed-in users through the PS5 menu and winning a full cup by driving remain untested.
+On both launches that created a new card, the menu test hit its 22-second limit before reaching player selection. Both subsequent launches reached player selection. The updated card driver now syncs once per 8 KiB sector. On PS5, a fresh card went from 456 file replacements to 8. The test measured 26 audio buffer underruns during creation before the change and zero afterward. Switching signed-in users through the PS5 menu remains untested.
+
+In a separate manually driven 50cc Mushroom Cup, the PS5 saved gold, all 40 points and Green Fire. The game loaded the same trophy, points, time and kart unlock after a restart and again with the updated card driver.
 
 ## Timing and next steps
 

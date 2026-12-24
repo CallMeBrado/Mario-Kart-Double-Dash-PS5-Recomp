@@ -129,8 +129,8 @@ def prepare(path):
 
 
 def card_device(out):
-    # Keep the pinned EXI implementation. Only the constructor and flush
-    # are supplied by guest/save_card.cpp for profile-aware storage.
+    # Keep EXI command handling in the pinned runtime. The constructor
+    # and flush in guest/save_card.cpp provide profile-aware storage.
     source = (RT / "hw/memcard.cpp").read_text(encoding="utf-8")
     for start, end in [("MemCard::MemCard(", "static void put16("),
                        ("void MemCard::flush()", "void MemCard::select()")]:
@@ -138,6 +138,20 @@ def card_device(out):
         source = source[:a] + source[source.index(end, a):]
     source = source.replace('#include "../', '#include "').replace(
         '#include "memcard.h"', '#include "hw/memcard.h"')
+    # GM4E01 writes a sector with an erase followed by 64 page commands.
+    # Preserve every page and interrupt in RAM, but only publish a full
+    # image at the end of the sector, before returning the last interrupt.
+    entry = "bool MemCard::deselect() {"
+    flush = "    if (dirty_) flush();"
+    if source.count(entry) != 1 or source.count(flush) != 1:
+        raise SystemExit("Unexpected memory card implementation in pinned runtime")
+    source = source.replace(entry, entry + "\n    const bool pending = dirty_;")
+    source = source.replace(flush, """    if (irq && dirty_) {
+        const bool sector_page = pending && cmd_ == CMD_PAGE_PROGRAM &&
+                                 prog_.size() == 128 && !(addr_ & 127u);
+        if (cmd_ != CMD_SECTOR_ERASE && (!sector_page || (addr_ & 0x1fffu) == 0x1f80u))
+            flush();
+    }""")
     path = out / "memcard.cpp"
     if not path.exists() or path.read_bytes() != source.encode():
         path.write_bytes(source.encode())
