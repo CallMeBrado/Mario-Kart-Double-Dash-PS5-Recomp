@@ -381,6 +381,14 @@ private:
                 program=Program::Modulate;
                 return;
             }
+            // Lens flare copies texture RGB and blends A0 to A1 by texture
+            // alpha. TEV's rounded mix from 0 to 255 reproduces each byte.
+            if (count==1 && s.color==0x08889f && s.alpha==0x082a70) {
+                material0=lanes(pack(initial[1]) & 0xff000000u);
+                material1=lanes(pack(initial[2]) | 0x00ffffffu);
+                program=Program::Tint;
+                return;
+            }
             if (count==1 && s.color==0x08f28f && s.alpha==0x08f0f0) {
                 material0=lanes(pack(initial[1]));
                 material1=_mm_setzero_si128();

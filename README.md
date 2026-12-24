@@ -21,6 +21,21 @@ Both acceleration intervals lasted 10.010 seconds. The second run drew more fram
 
 On the PC, one through four players reached Luigi Circuit using simulated controllers. The three-player spectator border was checked again after adjusting its corners. At 1440p, replaying 97 captured scenes gave identical pixels and intermediate textures before and after the performance changes in both aspect ratios. With widescreen and filters off, the same scenes matched the previous 4:3 release. Split screen with physical PS5 controllers still needs testing.
 
+### Manual race and follow-up tests
+
+A five-minute manual PS5 trace on `0d559d2` used 1440p widescreen, High anti-aliasing, sharpness Off, a 60 fps cap and 120 Hz display output. Three sustained drops started 68.4, 110.8 and 153.2 seconds after launch. They lasted 10–13 seconds each and averaged 30.0 fps combined. Other samples between 44.2 and 190.6 seconds averaged 56.0 fps. The game continued submitting about 60 frames per second. The player confirmed the results or replay was visible during the final stretch, which averaged 31.1 fps from 190.6 to 300.2 seconds. The trace did not record the exact point on the course or the transition to results.
+
+The following measurements replayed captured Luigi Circuit frames on a PC with the same resolution and filters. Each value averages the median times of two 31-repeat runs per frame, with the build order reversed for the second run. Times include geometry preparation, drawing and filtering. They exclude simulation, frame pacing and the system display flip.
+
+| Scene | Renderer from `0d559d2` | Updated renderer |
+| --- | ---: | ---: |
+| Sun glare, two frames | 18.43 ms | 12.22 ms |
+| Standings | 16.37 ms | 9.33 ms |
+| Close-up during the transition | 20.89 ms | 10.77 ms |
+| Race frame without glare | 9.98 ms | 10.02 ms |
+
+The glare changes preserved every display pixel and intermediate texture in 159 captures tested in both aspect ratios with High anti-aliasing. The standings layout was corrected separately. A console retest is needed to establish which effects caused the recurring drops and how the new build performs during a full race.
+
 ## Earlier 4:3 checks
 
 * **PS5 player selection** was measured in two 150-second runs at 1440p internal resolution, a 60 fps cap and measured 120 Hz output. One controller was connected. With one player highlighted, 7,796 game frames were drawn in 130.14 seconds (59.91 fps). With two players highlighted, 7,799 frames were drawn in 130.85 seconds (59.60 fps). Both runs measured 59.94 game clock ticks per second.

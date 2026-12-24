@@ -10,6 +10,20 @@ using namespace raster;
 #ifdef __AVX2__
 static void test_blending() {
     std::mt19937 rng(41);
+    // Test every alpha, write mask, unaligned span and scalar tail against
+    // the per-pixel blend. Preserve both guard pixels around each span.
+    for (unsigned mask : {0u,8u,16u,24u}) for (unsigned a=0;a<256;++a) {
+        unsigned mode=0x425|mask;
+        uint32_t src=(a<<24)|(rng()&0xffffff);
+        uint32_t dst[34],before[34];
+        for (auto &v:before) v=rng();
+        for (int count=1;count<=32;++count) {
+            std::copy_n(before,34,dst);
+            span(dst+1,count,src,mode);
+            assert(dst[0]==before[0] && dst[count+1]==before[count+1]);
+            for (int j=1;j<=count;++j) assert(dst[j]==blend(src,before[j],mode));
+        }
+    }
     for (unsigned mode=0;mode<4096;++mode) {
         if (!wide::supports_blend(mode)) continue;
         unsigned mask=((mode&8)?0xffffffu:0)|((mode&16)?0xff000000u:0);

@@ -428,6 +428,19 @@ static void span(uint32_t *dst, int count, uint32_t src, unsigned bm) {
     unsigned mask=((bm&8)?0xffffffu:0) | ((bm&16)?0xff000000u:0);
     if (!mask) return;
     if (bm&0x801) {
+#ifdef __AVX2__
+        // Sun glare adds the same alpha-scaled colour to every pixel of
+        // a full-screen quad. Scale once and saturate each byte separately.
+        if (count>=8 && (bm&0xfe1)==0x421) {
+            const auto tint=over(src,0,src>>24)&mask;
+            if (!tint) return;
+            auto add=_mm256_set1_epi32(tint);
+            for (;count>=8;count-=8,dst+=8) {
+                auto p=reinterpret_cast<__m256i*>(dst);
+                _mm256_storeu_si256(p,_mm256_adds_epu8(_mm256_loadu_si256(p),add));
+            }
+        }
+#endif
         // The split-screen shadow pass uses destination alpha. Exchanging
         // the inputs to over() gives the same factors and rounding.
         if ((bm&0xfe1)==0x7c1) {
