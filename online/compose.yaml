@@ -1,9 +1,13 @@
 services:
   races:
     build: .
+    image: kart-server:3
     user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     ports:
-      - "${RACE_BIND:-127.0.0.1}:31942:31942/tcp"
+      - "${RACE_BIND:-127.0.0.1}:${RACE_PORT:-31943}:8080/tcp"
     volumes:
       - race_profiles:/data
     restart: unless-stopped

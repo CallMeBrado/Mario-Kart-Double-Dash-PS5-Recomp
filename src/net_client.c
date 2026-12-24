@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "net_client.h"
 #include "netplay.h"
+#include "secure_ws.h"
 #include <arpa/inet.h>
 #include <errno.h>
 #include <netinet/in.h>
@@ -19,11 +20,13 @@
  * simulation. At most two future controller samples are in flight. */
 static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
 static _Atomic unsigned ports,at_menu,cpus;
+static _Atomic bool cancelled;
 static pthread_t thread;
 static bool started;
 static struct {
     OnlineView view;
     struct sockaddr_in address;
+    char hostname[128];
     char sends[1024];
     unsigned length,received,consumed,sent;
     uint16_t frames[8][8];
@@ -195,7 +198,14 @@ static int dial(void) {
         struct pollfd p={fd,POLLOUT,0};
         int err=0;
         socklen_t len=sizeof err;
-        if (errno!=EINPROGRESS || poll(&p,1,3500)<=0 ||
+        if (errno!=EINPROGRESS) goto bad;
+        uint64_t deadline=millis()+3500;
+        while (!cancelled && millis()<deadline) {
+            int n=poll(&p,1,50);
+            if (n>0) break;
+            if (n<0 && errno!=EINTR) goto bad;
+        }
+        if (cancelled || !(p.revents&POLLOUT) ||
             getsockopt(fd,SOL_SOCKET,SO_ERROR,&err,&len) || err) goto bad;
     }
     return fd;
@@ -206,11 +216,29 @@ bad:
 
 static void *worker(void *unused) {
     (void)unused;
+#ifdef MKDD_WSS
+    RaceWS *ws=NULL;
+    if (*linkup.hostname && !race_resolve(linkup.hostname,&linkup.address.sin_addr,&cancelled)) {
+        net_fail("Race server name could not be resolved.");
+        return NULL;
+    }
+#endif
     int fd=dial();
     if (fd<0) {
         net_fail("Cannot reach the race server. Check your connection.");
         return NULL;
     }
+#ifdef MKDD_WSS
+    if (*linkup.hostname) {
+        const char *error=NULL;
+        ws=ws_open(fd,linkup.hostname,ntohs(linkup.address.sin_port),&cancelled,&error);
+        if (!ws) {
+            close(fd);
+            net_fail(error);
+            return NULL;
+        }
+    }
+#endif
     uint64_t last=millis(),ping=last;
     char input[512],output[1024];
     unsigned used=0,pos=0,end=0;
@@ -230,8 +258,16 @@ static void *worker(void *unused) {
         }
         pthread_mutex_unlock(&lock);
         if (!active) break;
-        struct pollfd p={fd,POLLIN|(end>pos ? POLLOUT : 0),0};
-        int rc=poll(&p,1,race ? 2 : 15);
+        bool buffered=false;
+#ifdef MKDD_WSS
+        if (ws && pos<end) {
+            if (!ws_send(ws,output+pos,end-pos)) break;
+            pos=end;
+        }
+        buffered=ws && ws_pending(ws);
+#endif
+        struct pollfd p={fd,POLLIN|(end>pos ? POLLOUT : 0),buffered ? POLLIN : 0};
+        int rc=buffered ? 1 : poll(&p,1,race ? 2 : 15);
         if (!rc || (rc<0 && errno==EINTR)) continue;
         if (rc<0 || (p.revents&(POLLERR|POLLNVAL))) break;
         if (p.revents&POLLOUT) {
@@ -241,8 +277,17 @@ static void *worker(void *unused) {
         }
         if (p.revents&(POLLIN|POLLHUP)) {
             char buf[1024];
-            ssize_t n=recv(fd,buf,sizeof buf,0);
-            if (n<0 && (errno==EAGAIN || errno==EINTR)) continue;
+            ssize_t n;
+#ifdef MKDD_WSS
+            if (ws) {
+                n=ws_read(ws,buf,sizeof buf);
+                if (!n) continue;
+            } else
+#endif
+            {
+                n=recv(fd,buf,sizeof buf,0);
+                if (n<0 && (errno==EAGAIN || errno==EINTR)) continue;
+            }
             if (n<=0) break;
             pthread_mutex_lock(&lock);
             for (ssize_t i=0;i<n && live();i++) {
@@ -258,12 +303,16 @@ static void *worker(void *unused) {
             pthread_mutex_unlock(&lock);
         }
     }
+#ifdef MKDD_WSS
+    ws_free(ws);
+#endif
     close(fd);
     net_fail("Lost the race server. Match ended.");
     return NULL;
 }
 
 void net_close(void) {
+    cancelled=true;
     pthread_mutex_lock(&lock);
     linkup.view.phase=NET_OFF;
     ports=0;
@@ -281,7 +330,19 @@ int net_open(const NetProfile *p,unsigned size) {
     memset(&linkup,0,sizeof linkup);
     linkup.address.sin_family=AF_INET;
     linkup.address.sin_port=htons(p->port);
-    if (inet_pton(AF_INET,p->host,&linkup.address.sin_addr)==1 && linkup.address.sin_addr.s_addr) {
+    bool valid=false;
+    if (p->secure) {
+#ifdef MKDD_WSS
+        size_t n=strnlen(p->host,sizeof p->host);
+        if (n && n<sizeof p->host && strspn(p->host,
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-")==n) {
+            memcpy(linkup.hostname,p->host,n+1);
+            valid=true;
+        }
+#endif
+    } else valid=inet_pton(AF_INET,p->host,&linkup.address.sin_addr)==1 && linkup.address.sin_addr.s_addr;
+    if (valid) {
+        cancelled=false;
         linkup.length=snprintf(linkup.sends,sizeof linkup.sends,
                                "HELLO 3 %s %s %u\n",p->key,p->name,size);
         linkup.view.phase=NET_CONNECT;

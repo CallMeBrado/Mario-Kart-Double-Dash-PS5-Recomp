@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "net_client.h"
+#include "race_endpoint.h"
 #include "netplay.h"
 #include "../platform/orbis/Pad.h"
 #include "random_bytes.h"
@@ -53,18 +54,19 @@ static bool identity(const char *data,int32_t user) {
 }
 
 static void setup(const char *data,int32_t user) {
-    char path[600],tail;
+    char path[600],line[192];
     profile=(NetProfile){0};
     snprintf(path,sizeof path,"%s/online-server.txt",data);
-    FILE *f=fopen(path,"r");
-    if (!f) {
-        error("Set up online-server.txt in the game data folder first.");
-        return;
+    FILE *f=fopen(path,"rb");
+    bool valid=false;
+    if (f) {
+        size_t n=fread(line,1,sizeof line,f);
+        valid=!ferror(f) && race_endpoint(&profile,line,n);
+        fclose(f);
+    } else if (errno==ENOENT) {
+        valid=race_endpoint(&profile,RACE_DEFAULT,sizeof RACE_DEFAULT-1);
     }
-    int fields=fscanf(f,"%15[0-9.] %5u %12s %c",profile.host,&profile.port,profile.name,&tail);
-    fclose(f);
-    if (fields<2 || fields>3 || !profile.port || profile.port>65535 ||
-        (fields==3 && !net_valid_name(profile.name))) {
+    if (!valid) {
         error("Check the host, port and racer name in online-server.txt.");
         return;
     }

@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""WebSocket front end for the race relay. The reverse proxy terminates TLS."""
+import argparse
+import asyncio
+import signal
+import sqlite3
+from contextlib import asynccontextmanager, closing
+from pathlib import Path
+
+from websockets.asyncio.server import serve
+from websockets.exceptions import ConnectionClosed
+
+from server import MAX_CLIENTS, Relay
+
+
+async def bridge(ws, port):
+    # Use the relay's actual bounded stream parser, timeouts, and disconnect
+    # handling. A single WS message may contain part of a line or many lines.
+    reader, writer = await asyncio.open_connection("127.0.0.1", port, limit=512)
+
+    async def receive():
+        try:
+            while True:
+                data = await ws.recv(decode=False)
+                writer.write(data)
+                await asyncio.wait_for(writer.drain(), 2)
+        except (ConnectionClosed, OSError):
+            pass
+        finally:
+            writer.close()
+
+    incoming = asyncio.create_task(receive())
+    try:
+        while line := await reader.readline():
+            await asyncio.wait_for(ws.send(line), 2)
+    except (ConnectionClosed, OSError):
+        pass
+    finally:
+        incoming.cancel()
+        writer.close()
+        await asyncio.gather(incoming, writer.wait_closed(), return_exceptions=True)
+
+
+async def heartbeat(relay):
+    while True:
+        await asyncio.sleep(1)
+        for room in relay.rooms:
+            if room.phase:
+                room.heartbeat()
+
+
+@asynccontextmanager
+async def gateway(relay, host, port):
+    # Keep the plaintext game listener private to this container.
+    async with await asyncio.start_server(relay.client, "127.0.0.1", 0, limit=128) as local:
+        internal_port = local.sockets[0].getsockname()[1]
+
+        def request(ws, req):
+            if req.path == "/healthz":
+                return ws.respond(200, "ok\n")
+            if req.path != "/race":
+                return ws.respond(404, "Not found\n")
+            if relay.clients >= MAX_CLIENTS:
+                return ws.respond(503, "Server full\n")
+
+        async with serve(
+            lambda ws: bridge(ws, internal_port), host, port, process_request=request,
+            origins=[None], compression=None, server_header=None, max_size=1024,
+            max_queue=8, write_limit=32768, open_timeout=5, close_timeout=2,
+            ping_interval=20, ping_timeout=10,
+        ) as server, asyncio.TaskGroup() as group:
+            ticker = group.create_task(heartbeat(relay))
+            try:
+                yield server
+            finally:
+                ticker.cancel()
+
+
+async def main(args):
+    stop = asyncio.Event()
+    if hasattr(signal, "SIGTERM"):
+        try:
+            asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, stop.set)
+        except NotImplementedError:  # Windows
+            pass
+    args.db.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(args.db, timeout=0.25)) as db:
+        async with gateway(Relay(db), args.host, args.port):
+            print(f"Race gateway listening on {args.host}:{args.port}", flush=True)
+            await stop.wait()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument("--db", type=Path, default=Path("build/online-server/profiles.sqlite3"))
+    try:
+        asyncio.run(main(parser.parse_args()))
+    except KeyboardInterrupt:
+        pass

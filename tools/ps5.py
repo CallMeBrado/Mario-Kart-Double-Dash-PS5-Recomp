@@ -62,8 +62,13 @@ def build(config, guest, opengl=False):
     flags = ["-std=gnu11", "-D__ORBIS__", "-D__PROSPERO__", "-D_BSD_SOURCE=1",
              "-D_XOPEN_SOURCE=700", "-Isrc", "-Iplatform",
              "-Wall", "-Wextra"]
+    tls = []
     if guest:
-        flags.append("-DMKDD_GUEST")
+        import secure_transport
+        import trust_roots
+        tls.append(secure_transport.build("ps5", config))
+        flags += ["-DMKDD_GUEST", "-DMKDD_WSS", "-I" + str(trust_roots.prepare()),
+                  *secure_transport.flags()]
     objects, extra_sources, driver, stubs, stub_args = [], [], [], [], []
     if opengl:
         gl = Path(".local/opengl/sdk")
@@ -96,7 +101,7 @@ def build(config, guest, opengl=False):
             "-L", native, "-L", lib, *wraps, "--version-script", cfg.get("radv_local_map", tc / "radv-platform-local.map"),
             "--version-script", native / "app-symbols.map", "--exclude-libs=ALL",
             "-e", "_start", "-o", linked, *objects, "--start-group",
-            *([guest] if guest else []), *driver, lib / "libc++.a", lib / "libc++abi.a", lib / "libunwind.a",
+            *([guest] if guest else []), *tls, *driver, lib / "libc++.a", lib / "libc++abi.a", lib / "libunwind.a",
             cfg.get("builtins", tc / "libclang_rt.builtins-x86_64.a"), lib / "libps5platform.a",
             "--end-group", *stubs, "--as-needed", *sorted(lib.glob("*.so")), "--hash-style=gnu"]
     rsp = WORK / "link.rsp"

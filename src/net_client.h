@@ -2,8 +2,8 @@
 #pragma once
 #include "online.h"
 typedef struct {
-    char key[33], name[13], host[16];
-    unsigned port;
+    char key[33], name[13], host[128];
+    unsigned port, secure;
 } NetProfile;
 int net_open(const NetProfile *profile, unsigned size);
 void net_close(void);

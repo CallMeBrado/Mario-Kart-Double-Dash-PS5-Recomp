@@ -2,6 +2,7 @@
 /* One native client per process. No game image or profile data required. */
 #include "net_client.h"
 #include "netplay.h"
+#include "race_endpoint.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -80,6 +81,20 @@ static void handoff(void)
 int main(int argc, char **argv)
 {
     assert(argc == 4);
+    NetProfile cfg={0};
+    const char *custom="wss://kart.test:8443/race Player_2\r\n";
+    const char *direct="192.168.1.2 31942";
+    assert(race_endpoint(&cfg,RACE_DEFAULT,strlen(RACE_DEFAULT)));
+    assert(cfg.secure && cfg.port==443 && !strcmp(cfg.host,"kart.callmebrado.xyz"));
+    assert(race_endpoint(&cfg,custom,strlen(custom)));
+    assert(cfg.secure && cfg.port==8443 && !strcmp(cfg.name,"Player_2"));
+    assert(race_endpoint(&cfg,direct,strlen(direct)));
+    assert(!cfg.secure && cfg.port==31942 && !cfg.name[0]);
+    const char *invalid[]={"ws://kart.test/race","wss://kart.test:0/race","wss://kart.test/",
+        "wss://kart.test/race/other","wss://user@kart.test/race","wss://x\r\nX:y/race",
+        "wss://kart.test/race One Two","kart.test 443"};
+    for (unsigned i=0;i<sizeof invalid/sizeof *invalid;i++)
+        assert(!race_endpoint(&cfg,invalid[i],strlen(invalid[i])));
     unsigned id = atoi(argv[2]), done = atoi(argv[3]);
     NetProfile profile = {.host = "127.0.0.1", .port = atoi(argv[1])};
     snprintf(profile.name, sizeof profile.name, "Racer%07u", id);

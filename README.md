@@ -4,10 +4,11 @@
 
 [Browser setup](docs/setup.md) / [Controls](docs/controls.md) / [Anonymous reports](docs/reports.md)
 
-**[Online Play](docs/online.md)** supports 2-8 racers on a trusted LAN.
+**[Online Play](docs/online.md)** supports 2-8 racers with a Docker relay.
 Press Triangle at **How many players?** for matchmaking, course photos,
 live voting and persistent levels. Each console renders its own camera.
-The private relay includes a Docker Compose configuration.
+The PS5 uses secure WebSockets through a reverse proxy. Direct LAN play
+is still available with a local address override.
 
 **[Per-user saves](docs/setup.md#saves-and-updates)** live outside the installed title.
 When upgrading from the shared save, launch first as the PS5 user who should inherit it.

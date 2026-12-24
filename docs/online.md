@@ -1,7 +1,7 @@
-# Online Play on a private network
+# Online Play
 
-Run one relay on a computer that the consoles can reach. Use the same game
-build and relay version on every machine. Each console needs its own supported
+Use the same game build and relay version on every machine. The PS5
+defaults to `wss://kart.callmebrado.xyz/race`. Each console needs its own supported
 disc image and runs the full game locally. A match uses one controller and
 one full-screen camera per console. Local split screen stays separate.
 
@@ -38,7 +38,66 @@ connected racer earns 25 XP and the winner earns 25 more. Each 100 XP adds
 a level up to level 100. The server awards nothing to disconnected seats.
 The separate Grand Prix card and unlocks do not supply or store online XP.
 
-## Set up a trusted LAN
+## Host with Docker and Nginx Proxy Manager
+
+The `online` directory contains the entire server. From that directory,
+set the Docker host's private interface in `.env` when the proxy is on
+another machine. Compose defaults to loopback. Use the LAN address of
+the Docker host in place of the example below.
+
+```dotenv
+RACE_BIND=192.168.1.20
+RACE_PORT=31943
+```
+
+```sh
+docker compose up -d --build --wait
+docker compose ps
+curl --fail http://192.168.1.20:31943/healthz
+```
+
+For an offline deployment, load a previously built image using
+`docker load -i kart-server.tar`, then run
+`docker compose up -d --no-build --pull never --wait`. The image runs
+as UID 10001. The named volume `race_profiles` holds
+`/data/profiles.sqlite3`. Keep the same Compose project and volume on
+upgrades. The log collector runs independently.
+
+Point the DNS A record at the public address of the reverse proxy.
+In [Nginx Proxy Manager](https://nginxproxymanager.com/guide/), add a Proxy Host.
+
+| Setting | Value |
+| --- | --- |
+| Domain Names | `kart.callmebrado.xyz` |
+| Scheme | `http` |
+| Forward Hostname / IP | Docker host's LAN address |
+| Forward Port | `31943` or the configured `RACE_PORT` |
+| Websockets Support | On |
+| SSL | Valid public certificate for this domain, Force SSL on |
+
+Forward the whole hostname and preserve the paths. Both the proxy and
+container need to permit [WebSocket upgrades](https://nginx.org/en/docs/http/websocket.html).
+Leave the internal port private and restrict access to the proxy and
+trusted LAN. TLS ends at the proxy. The connection from the proxy to the
+container is HTTP. The game listener is bound only inside the container.
+
+Check `https://kart.callmebrado.xyz/healthz` for HTTP 200 and the text
+`ok`. A normal browser visit to the root returns 404 by design.
+Test the WebSocket upgrade by entering Online Play and finding a race.
+The console needs IPv4 connectivity, DNS access and a correct system clock.
+
+## Console settings
+
+An existing `/data/mkdd/online-server.txt` overrides the default. Remove
+a previous LAN override to use the built-in address, or store a single
+line like the one below. The optional display name has 1 to 12 ASCII
+letters, numbers or underscores. The default is a generated name per user.
+
+```text
+wss://kart.callmebrado.xyz/race RoadRunner
+```
+
+### Direct LAN alternative
 
 Install Python 3.11 or newer on the relay computer. From the project root
 run the following command with your own LAN IPv4 address in place of the
@@ -48,10 +107,8 @@ example. Keep the terminal open while playing.
 python -B online/server.py --host 192.168.1.20 --port 31942
 ```
 
-Put a single line in `/data/mkdd/online-server.txt` on each console. Use the
-same host and TCP port. An optional third field sets a display name of 1 to
-12 letters, numbers or underscores. Omit the name for a generated nickname
-per launch profile.
+Use the same IPv4 address and TCP port in the console settings file.
+This legacy connection is unencrypted. Use it only on a trusted network.
 
 ```text
 192.168.1.20 31942 RoadRunner
@@ -64,30 +121,28 @@ it creates a new identity on the next visit. The relay stores a digest of
 the key and cumulative XP in `build/online-server/profiles.sqlite3` by default.
 Moving to a new host requires moving that database with both services stopped.
 
-## Run with Docker Compose
-
-The `online` folder contains the entire service. The image includes only
-the Python relay. Compose binds loopback by default. Set `RACE_BIND` to
-the server's LAN address for console access.
-
-```sh
-cd online
-RACE_BIND=192.168.1.20 docker compose up --build -d
-docker compose logs races
-```
-
-The named volume `race_profiles` holds `/data/profiles.sqlite3`. Keep that
-volume on upgrades. To stop the service, run `docker compose down` in the same
-directory. This relay has no dependency on the anonymous reporting service.
-
 ## Scope and verification
 
-This is a trusted-network prototype. Traffic is unencrypted. The relay sees
-source addresses, a separate random profile key, display names, votes, packed
+The proxy sees source addresses. The relay receives
+a separate random profile key, display names, votes, packed
 controller input, periodic simulation checks and the agreed winner. Other
 racers receive roster names, levels, XP, votes and synchronized controls.
-Peers supply results and could collude. Keep the service off the public
-Internet. No game files, screenshots, PS5 user IDs or memory cards are sent.
+Peers supply results and could collude. This is a casual matchmaking service
+without anti-cheat or account recovery. No game files, screenshots,
+PS5 user IDs or memory cards are sent.
+
+The PS5 build pins [Mbed TLS](https://github.com/Mbed-TLS/mbedtls/releases/tag/mbedtls-3.6.8)
+and the [Mozilla CA extract](https://curl.se/docs/caextract.html) by SHA-256.
+Only the first build needs to download them. The client verifies the
+certificate and server name before sending any profile or controller data.
+The PS5 sends an A-record query to Cloudflare DNS for the configured hostname.
+A failed secure connection never retries in plaintext.
+
+For WebSocket integration tests, install `online/requirements.txt` in the
+test environment and run `python3 -B online/test_gateway.py` and
+`python3 -B tests/secure_relay.py` from the project root in WSL. The
+second test uses OpenSSL to create short-lived local certificates and
+checks that both wrong-host and untrusted certificates are rejected.
 
 The relay sends frame inputs in slot order. The game schedules two neutral
 ticks initially and waits for missing input on the simulation thread.
