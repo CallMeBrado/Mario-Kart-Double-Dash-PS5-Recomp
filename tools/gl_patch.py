@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Adapt the pinned GX renderer in the build directory without editing upstream."""
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+DD = ROOT / ".local/dd"
+
+
+def write_changed(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = text.encode()
+    if not path.exists() or path.read_bytes() != data:
+        path.write_bytes(data)
+
+
+def generate(source, header):
+    upstream = DD / "gcn-recomp/runtime/gx/render_gl.cpp"
+    code = upstream.read_text(encoding="utf-8")
+
+    def patch(old, new, count=1):
+        nonlocal code
+        if code.count(old) != count:
+            raise SystemExit(f"Unexpected GX source at {old!r}, check the pinned revision")
+        code = code.replace(old, new)
+
+    patch('#include "../runtime.h"', '#include "runtime.h"\n#include "gl_gx.h"')
+    # The platform provides the presentation counter and does not link the PNG dumper.
+    patch('uint32_t present_count() { return g_present_count; }', '')
+    patch('bool write_png(const char* path, const uint8_t* rgba, int w, int h);',
+          'static bool write_png(const char*, const uint8_t*, int, int) { return false; }')
+    # A driver failure while warming the programs should allow the host to fall back.
+    patch('fatal("', 'gl_render::error("', 6)
+    # GLAD targets desktop GL 3.3. Warm GLSL from the embedded keys even when
+    # program binaries are unavailable. Remember new variants for the next boot.
+    patch('if (g_shipped_keys && g_binaries_supported)', 'if (g_shipped_keys)')
+    patch('if (g_shader_cache_path.empty()) return;\n    L.t0',
+          'if (g_shader_cache_path.empty() && !g_shipped_keys) return;\n    L.t0')
+
+    # The engine draws a 608x448 area. Allocate its actual 16:9 or 4:3
+    # resolution directly, keeping integer scale only for auxiliary copies.
+    patch('EFB_W = 640, EFB_H = 528', 'EFB_W = 608, EFB_H = 448')
+    patch('EFB_W * g_scale', 'gl_render::w', 9)
+    patch('EFB_H * g_scale', 'gl_render::h', 9)
+    # In the flat pass, projection and the depth-freeze plane must see
+    # the same view. Its horizontal scale and offset vary for HUD draws
+    # even when two consecutive quads share a GX state.
+    patch('2.0f * (vp[3] - xoff) / EFB_W - 1.0f, 2.0f * vp[0] / EFB_W',
+          'gl_render::horizontal_center(vp[3] - xoff), gl_render::horizontal_scale(vp[0])', 2)
+    patch('if (!zfreeze) zfreeze_plane(b, c, g_zplane);', '''const auto &s = b.states[c.state];
+            const GlTex *image = nullptr;
+            if (s.proj[6] && (s.bp[0x28] & 64)) {
+                const auto found = g_textures.find(s.tex_id[s.bp[0x28] & 7]);
+                if (found != g_textures.end()) image = &found->second;
+            }
+            if (gl_render::select_view(b, c, image ? image->w : 0, image ? image->h : 0)) {
+                cur_state = UINT32_MAX;
+                gl_state_invalidate();
+                uniforms_invalidate();
+            }
+            if (!zfreeze) zfreeze_plane(b, c, g_zplane);''')
+    patch('glScissor(x0 * g_scale, (EFB_H - y1) * g_scale, (x1 - x0) * g_scale, (y1 - y0) * g_scale);',
+          'gl_render::scissor();')
+    patch('''float rect[4] = {(float)c.src_x / EFB_W, (float)c.src_y / EFB_H,
+                         (float)(c.src_x + c.src_w) / EFB_W, (float)(c.src_y + c.src_h) / EFB_H};''',
+          'float rect[4];\n        gl_render::copy_rect(c, rect);')
+    patch('glScissor(c.src_x * g_scale, (EFB_H - c.src_y - c.src_h) * g_scale, c.src_w * g_scale, c.src_h * g_scale);',
+          'gl_render::copy_scissor(c);')
+    # PS5 batches triangle lists. A single oversized triangle maps exactly
+    # the same source rectangle without the strip's extra submission.
+    patch('vec2 p = vec2(gl_VertexID & 1, gl_VertexID >> 1);',
+          'vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);')
+    patch('glBindVertexArray(g_copy_vao);\n        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);',
+          'glBindVertexArray(g_copy_vao);\n        glDrawArrays(GL_TRIANGLES, 0, 3);')
+    patch('glUniform4fv(g_blit_u_rect, 1, rect);\n    glBindVertexArray(g_copy_vao);\n    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);',
+          'glUniform4fv(g_blit_u_rect, 1, rect);\n    glBindVertexArray(g_copy_vao);\n    glDrawArrays(GL_TRIANGLES, 0, 3);')
+    patch('            do_efb_copy(c.copy);\n            if (frametime_on())',
+          '            if (gl_render::unused_probe(c.copy)) break;\n'
+          '            do_efb_copy(c.copy);\n            if (frametime_on())')
+    # GM4E01 always presents the entire visible image. Retain it on the GPU
+    # before the game clears the EFB, without upstream's 4:3 window blit.
+    patch('    glBindFramebuffer(GL_FRAMEBUFFER, g_efb_fbo);\n    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_efb_color, 0);',
+          '''    gl_render::share_depth(g_efb_depth);
+    glBindFramebuffer(GL_FRAMEBUFFER, g_efb_fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_efb_color, 0);''')
+    patch('if (do_present) present(c.copy);',
+          'if (do_present) { ++g_present_count; gl_render::capture(g_efb_fbo, g_efb_color, c.copy); }')
+    patch('#include "gl_gx.h"', '#include "gl_gx.h"\n#include "gl_batch.h"')
+    # Keep every original depth plane when z-freeze is used and retain
+    # per-command behavior for upstream draw filters and diagnostics.
+    patch('    for (size_t ci = 0; ci < b.cmds.size(); ci++) {', '''
+    bool join_triangles = !leave_out && g_hide.empty() && !getenv("GCN_DRAWLOG") &&
+                          !getenv("GCN_DRAW_SKIP") && !getenv("GCN_PIXEL");
+    for (const auto &state : b.states)
+        if (state.bp[0] & (1u<<19)) { join_triangles=false; break; }
+    for (size_t ci = 0; ci < b.cmds.size(); ci++) {''')
+    patch('            draw_cmd(b, c);', '''
+            if (join_triangles) draw_cmd(b, gl_render::triangles(b, ci));
+            else draw_cmd(b, c);''')
+    write_changed(Path(source), code)
+
+    data = (DD / "src/shader_keys.bin").read_bytes()
+    rows = [", ".join(map(str, data[i:i+24])) for i in range(0, len(data), 24)]
+    write_changed(Path(header), "static constexpr unsigned char shader_keys[] = {\n" +
+                  ",\n".join(rows) + "\n};\n")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3:
+        raise SystemExit("Usage: gl_patch.py <generated.cpp> <shader_keys.h>")
+    generate(sys.argv[1], sys.argv[2])

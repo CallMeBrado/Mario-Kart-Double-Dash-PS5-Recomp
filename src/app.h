@@ -15,6 +15,9 @@ void app_init(const char *game_dir, const char *data_dir, unsigned display_hz);
 void app_frame(uint32_t *pixels, int stride, uint64_t now_us, const AppPad pads[4]);
 void app_shutdown(void);
 int app_target_fps(void);
+#ifdef MKDD_OPENGL
+void app_test_height(int height);
+#endif
 #ifdef __cplusplus
 }
 #endif

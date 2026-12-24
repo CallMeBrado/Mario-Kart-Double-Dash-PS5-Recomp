@@ -1,0 +1,280 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "gl_display.h"
+#include <glad/gl.h>
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#ifdef __PROSPERO__
+#include <ps5_opengl_display_modes.h>
+#endif
+#include <stdlib.h>
+#include <string.h>
+
+enum { UI_W=1920, UI_H=1080 };
+static struct {
+    EGLDisplay display;
+    EGLSurface surface;
+    EGLContext context;
+    int width,height,ready,game,wide,aa,sharp;
+    GLuint program,vao,ui,scene,linear,read_fbo,read_tex;
+    GLint mode,filter;
+    uint32_t *scratch;
+    void (*record)(const char *,int);
+} g;
+
+static const char vertex[] =
+    "#version 330 core\n"
+    "out vec2 uv; void main(){"
+    "vec2 a=vec2((gl_VertexID<<1)&2,gl_VertexID&2);"
+    "uv=a; gl_Position=vec4(2.*a-1.,0.,1.);}";
+
+/* Keep the edge test and sharpness bound in sync with guest/post.h.
+ * mode 1 is a top-down BGRA overlay stored as RGBA bytes. mode 2 is
+ * a top-down game capture for existing 1080p local diagnostics. */
+static const char fragment[] =
+    "#version 330 core\n"
+    "in vec2 uv; out vec4 color; uniform sampler2D img;"
+    "uniform int mode; uniform vec2 filters;"
+    "float delta(vec3 a,vec3 b){return abs(dot(a-b,vec3(1,2,1)));}"
+    "void main(){"
+    "vec2 p=vec2(uv.x,mode==0?uv.y:1.-uv.y);"
+    "vec3 c=texture(img,p).rgb;"
+    "if(mode==1){color=vec4(c.bgr,1);return;}"
+    "if(filters.x+filters.y>0.){"
+    "vec2 d=1./vec2(textureSize(img,0));"
+    "vec3 l=texture(img,p-vec2(d.x,0)).rgb,r=texture(img,p+vec2(d.x,0)).rgb;"
+    "vec3 b=texture(img,p-vec2(0,d.y)).rgb,t=texture(img,p+vec2(0,d.y)).rgb;"
+    "vec3 avg=(l+r+b+t)*0.25;"
+    "float edge=min(max(delta(c,l),delta(c,r)),max(delta(c,b),delta(c,t)));"
+    "if(filters.x>0. && edge>(filters.x==1.?168.:96.)/255.)"
+    "c=mix(c,avg,filters.x*.25);"
+    "else c+=clamp(c-avg,-32./255.,32./255.)*(filters.y*.25);"
+    "}"
+    "color=vec4(mode==2?c.bgr:c,1);}";
+
+static int program(void)
+{
+    g.program=glCreateProgram();
+    const char *code[]={vertex,fragment};
+    GLint ok=0;
+    for (int i=0;i<2;++i) {
+        GLuint sh=glCreateShader(i ? GL_FRAGMENT_SHADER : GL_VERTEX_SHADER);
+        glShaderSource(sh,1,&code[i],NULL);
+        glCompileShader(sh);
+        glGetShaderiv(sh,GL_COMPILE_STATUS,&ok);
+        if (!ok) {
+            char info[512]={0};
+            glGetShaderInfoLog(sh,sizeof info,NULL,info);
+            g.record(info,i);
+            glDeleteShader(sh);
+            return 0;
+        }
+        glAttachShader(g.program,sh);
+        glDeleteShader(sh);
+    }
+    glLinkProgram(g.program);
+    glGetProgramiv(g.program,GL_LINK_STATUS,&ok);
+    if (!ok) return 0;
+    g.mode=glGetUniformLocation(g.program,"mode");
+    g.filter=glGetUniformLocation(g.program,"filters");
+    glGenVertexArrays(1,&g.vao);
+    glGenSamplers(1,&g.linear);
+    glSamplerParameteri(g.linear,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+    glSamplerParameteri(g.linear,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+    glSamplerParameteri(g.linear,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+    glSamplerParameteri(g.linear,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+    glGenTextures(1,&g.ui);
+    glBindTexture(GL_TEXTURE_2D,g.ui);
+    glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,UI_W,UI_H,0,GL_RGBA,GL_UNSIGNED_BYTE,NULL);
+    return glGetError()==GL_NO_ERROR;
+}
+
+void gl_display_shutdown(void)
+{
+    if (g.display!=EGL_NO_DISPLAY) {
+        eglMakeCurrent(g.display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
+        if (g.context!=EGL_NO_CONTEXT) eglDestroyContext(g.display,g.context);
+        if (g.surface!=EGL_NO_SURFACE) eglDestroySurface(g.display,g.surface);
+        eglTerminate(g.display);
+    }
+    free(g.scratch);
+    memset(&g,0,sizeof g);
+}
+
+int gl_display_init(int height,int cap,void (*log)(const char *,int))
+{
+    EGLint w=height>=2160 ? 3840 : height>=1440 ? 2560 : UI_W;
+    EGLint h=w*9/16,hz=cap>=120 ? 120 : 60;
+    const EGLint attrs[]={
+#ifdef __PROSPERO__
+        EGL_SURFACE_TYPE,EGL_WINDOW_BIT,
+#else
+        EGL_SURFACE_TYPE,EGL_PBUFFER_BIT,
+#endif
+        EGL_RENDERABLE_TYPE,EGL_OPENGL_BIT,EGL_RED_SIZE,8,EGL_GREEN_SIZE,8,
+        EGL_BLUE_SIZE,8,EGL_ALPHA_SIZE,8,EGL_NONE};
+    const EGLint profile[]={EGL_CONTEXT_MAJOR_VERSION_KHR,3,EGL_CONTEXT_MINOR_VERSION_KHR,3,
+        EGL_CONTEXT_OPENGL_PROFILE_MASK_KHR,EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT_KHR,EGL_NONE};
+    EGLConfig config;
+    EGLint count=0;
+    g.record=log;
+    log("OpenGL requested height",h);
+    g.display=eglGetDisplay(EGL_DEFAULT_DISPLAY);
+    if (g.display==EGL_NO_DISPLAY) goto error;
+#ifdef __PROSPERO__
+    if (!eglSetDisplayModePS5(g.display,w,h) || !eglSetDisplayRefreshPS5(g.display,hz)) goto error;
+#endif
+    if (!eglInitialize(g.display,NULL,NULL) || !eglBindAPI(EGL_OPENGL_API) ||
+        !eglChooseConfig(g.display,attrs,&config,1,&count) || count!=1) goto error;
+    log("EGL initialized",0);
+#ifdef __PROSPERO__
+    g.surface=eglCreateWindowSurface(g.display,config,(EGLNativeWindowType)0,NULL);
+#else
+    const EGLint size[]={EGL_WIDTH,w,EGL_HEIGHT,h,EGL_NONE};
+    g.surface=eglCreatePbufferSurface(g.display,config,size);
+#endif
+    if (g.surface==EGL_NO_SURFACE) goto error;
+    g.context=eglCreateContext(g.display,config,EGL_NO_CONTEXT,profile);
+    if (g.context==EGL_NO_CONTEXT || !eglMakeCurrent(g.display,g.surface,g.surface,g.context) ||
+        !eglQuerySurface(g.display,g.surface,EGL_WIDTH,&g.width) ||
+        !eglQuerySurface(g.display,g.surface,EGL_HEIGHT,&g.height)) goto error;
+    log("EGL surface width",g.width);
+    log("EGL surface height",g.height);
+    if (!gladLoadGL((GLADloadfunc)eglGetProcAddress) || !GLAD_GL_VERSION_3_3) goto error;
+    log((const char *)glGetString(GL_RENDERER),0);
+    log((const char *)glGetString(GL_VERSION),0);
+    if (!program()) goto error;
+    glClearColor(0,0,0,1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    if (!eglSwapInterval(g.display,1) || !eglSwapBuffers(g.display,g.surface)) goto error;
+#ifdef __PROSPERO__
+    if (!eglGetDisplayModePS5(g.display,&w,&h,&hz)) goto error;
+#endif
+    log("OpenGL scanout width",w);
+    log("OpenGL scanout height",h);
+    log("OpenGL refresh",hz);
+    g.ready=1;
+    return hz;
+error:
+    log("EGL/GL initialization failed",eglGetError());
+    gl_display_shutdown();
+    return 0;
+}
+
+int gl_display_active(void) { return g.ready; }
+
+static void begin(GLuint texture, int mode)
+{
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_BLEND);
+    glDisable(GL_COLOR_LOGIC_OP);
+    glDisable(GL_CLIP_DISTANCE0+4);
+    glDisable(GL_CLIP_DISTANCE0+5);
+    glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
+    glBindVertexArray(g.vao);
+    glUseProgram(g.program);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D,texture);
+    glBindSampler(0,g.linear);
+    glUniform1i(g.mode,mode);
+    glUniform2f(g.filter,(float)g.aa,(float)g.sharp);
+}
+
+static void scene(int width,int height,int capture)
+{
+    begin(g.scene,capture ? 2 : 0);
+    int dx=g.wide ? 0 : width/8;
+    if (dx) {
+        glClearColor(0,0,0,1);
+        glClear(GL_COLOR_BUFFER_BIT);
+    }
+    glViewport(dx,0,width-2*dx,height);
+    glDrawArrays(GL_TRIANGLES,0,3);
+    glBindSampler(0,0);
+}
+
+void gl_display_game(unsigned tex,int wide,int aa,int sharp)
+{
+    g.game=1;
+    g.scene=tex;
+    g.wide=wide;
+    g.aa=aa;
+    g.sharp=sharp;
+    glBindFramebuffer(GL_FRAMEBUFFER,0);
+    scene(g.width,g.height,0);
+}
+
+void gl_display_overlay(const uint32_t *pixels,int x,int y,int w,int h)
+{
+    if (!g.ready || !g.game) return;
+    glBindFramebuffer(GL_FRAMEBUFFER,0);
+    begin(g.ui,1);
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER,0);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH,UI_W);
+    glTexSubImage2D(GL_TEXTURE_2D,0,x,y,w,h,GL_RGBA,GL_UNSIGNED_BYTE,pixels+y*UI_W+x);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH,0);
+    glViewport(0,0,g.width,g.height);
+    glEnable(GL_SCISSOR_TEST);
+    int x0=x*g.width/UI_W,x1=(x+w)*g.width/UI_W;
+    int y0=y*g.height/UI_H,y1=(y+h)*g.height/UI_H;
+    glScissor(x0,g.height-y1,x1-x0,y1-y0);
+    glDrawArrays(GL_TRIANGLES,0,3);
+    glDisable(GL_SCISSOR_TEST);
+    glBindSampler(0,0);
+}
+
+int gl_display_swap(const uint32_t *pixels)
+{
+    if (!g.game) {
+        /* Setup page, boot failures or a software GX fallback. */
+        g.game=1;
+        gl_display_overlay(pixels,0,0,UI_W,UI_H);
+    }
+    g.game=0;
+    if (!eglSwapBuffers(g.display,g.surface)) {
+        g.record("eglSwapBuffers failed",eglGetError());
+        return -1;
+    }
+    return 0;
+}
+
+int gl_display_capture(uint32_t *pixels,int stride,int probe)
+{
+    /* During an automated drive sample the previous image before queuing
+     * this frame's GX work. The texture stays valid until the next submit. */
+    if (!g.scene || (!g.game && !probe)) return 0;
+    int scale=probe ? 3 : 1, w=UI_W/scale,h=UI_H/scale;
+    if (!g.read_fbo) {
+        g.scratch=malloc(UI_W*UI_H*4);
+        if (!g.scratch) return 0;
+        glGenFramebuffers(1,&g.read_fbo);
+        glGenTextures(1,&g.read_tex);
+        glBindTexture(GL_TEXTURE_2D,g.read_tex);
+        glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,UI_W,UI_H,0,GL_RGBA,GL_UNSIGNED_BYTE,NULL);
+        glBindFramebuffer(GL_FRAMEBUFFER,g.read_fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,g.read_tex,0);
+    } else glBindFramebuffer(GL_FRAMEBUFFER,g.read_fbo);
+    int ok=glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
+    if (ok) {
+        scene(w,h,1);
+        glBindBuffer(GL_PIXEL_PACK_BUFFER,0);
+        glReadPixels(0,0,w,h,GL_RGBA,GL_UNSIGNED_BYTE,g.scratch);
+        ok=glGetError()==GL_NO_ERROR;
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER,0);
+    if (!ok) return 0;
+    for (int y=0;y<UI_H;y++) {
+        const uint32_t *src=g.scratch+(y/scale)*w;
+        if (!probe) memcpy(pixels+y*stride,src,UI_W*4);
+        else {
+            /* Only the heading, road, ribbons and speedometer are read by
+             * the test driver. Never expand a full frame in the race loop. */
+            if (probe==2 && !((y>=62 && y<=120) || (y>=365 && y<=440) ||
+                              (y>=943 && y<1000))) continue;
+            uint32_t *dst=pixels+y*stride;
+            for (int x=0;x<w;x++) dst[3*x]=dst[3*x+1]=dst[3*x+2]=src[x];
+        }
+    }
+    return 1;
+}

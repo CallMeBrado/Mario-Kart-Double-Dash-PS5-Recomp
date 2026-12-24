@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Shared GX coordinate rules. Include in the renderer namespace after
+// declaring the output dimensions w, h and the 4:3 width original_w.
+#pragma once
+static constexpr int W = 608, H = 448;
+struct Bounds { int l, t, r, b; };
+
+// A camera has the same focal length in pixels in either mode. Place its
+// centre in the wider viewport and admit the extra geometry at both edges.
+// Only screen-covering effects use the entire width as their pixel scale.
+struct View {
+    Bounds clip;
+    int span;
+    float offset;
+    bool border=false;
+    float x(float gx) const { return gx*span/W+offset; }
+};
+
+// The race renderer probes depth after drawing the sky for each camera.
+// Title art, movies and the 3D models in menu windows stay in a 4:3 frame.
+static bool wide_scene(const Batch &batch) {
+    if (w==original_w) return false;
+    for (auto &c:batch.cmds) {
+        if (c.type!=CmdType::EfbCopy || !c.copy.depth || c.copy.to_xfb) continue;
+        auto &cc=c.copy;
+        if ((cc.src_w==2 && cc.src_h==2) || (cc.src_w==W && cc.src_h==H)) return true;
+    }
+    return false;
+}
+static bool scene_wide;
+static size_t panel_start;
+// The results table starts with a shade extending ten GX pixels beyond
+// every edge. Its digits, portraits and headings form a single 4:3 layout,
+// even though they use the same blending state as the movable race HUD.
+static size_t results_start(const Batch& batch) {
+    size_t first=batch.cmds.size();
+    for (size_t i=first;i>0;--i) {
+        const auto &cmd=batch.cmds[i-1];
+        if (cmd.type!=CmdType::Draw || cmd.prim || cmd.state>=batch.states.size()) continue;
+        const auto &st=batch.states[cmd.state];
+        if (!st.proj[6]) break;
+        if (cmd.count!=6 || (st.bp[0x40]&31)!=6 || (st.bp[0x41]&0xfef)!=0x4ad) continue;
+        auto p=st.proj;
+        unsigned corners=0;
+        for (int j=0;j<6;++j) {
+            auto a=batch.verts[batch.indices[cmd.first+j]].pos;
+            float x=p[0]*a[0]+p[1], y=p[2]*a[1]+p[3];
+            if (fabsf(fabsf(x)-(1+20.f/W))>.001f || fabsf(fabsf(y)-(1+20.f/H))>.001f)
+                break;
+            corners|=1u<<((x>0)+2*(y>0));
+        }
+        if (corners==15) first=i-1;
+    }
+    return first;
+}
+
+static View view(const PixelState& st,bool expanded) {
+    auto bp=st.bp;
+    int ox=(bp[0x59]&1023)*2, oy=((bp[0x59]>>10)&1023)*2;
+    int l=int((bp[0x20]>>12)&2047)-ox, r=int((bp[0x21]>>12)&2047)+1-ox;
+    int span=expanded ? w : original_w;
+    int pad=(w-span)/2;
+    auto sy=[&](int n) {return (n-oy)*h/H;};
+    Bounds clip{max(0,l*span/W+pad),max(0,sy(bp[0x20]&2047)),
+                min(w,r*span/W+pad),min(h,sy((bp[0x21]&2047)+1))};
+    // Split-screen name tags use a full-screen orthographic viewport
+    // and the scissor of the player whose camera projected the tag.
+    float centre=st.proj[6] ? (l+r)*.5f : st.viewport[3]-ox;
+    float offset=(w-original_w)*.5f;
+    if (expanded) offset+=(centre-W*.5f)*original_w/(3*W);
+    return {clip,original_w,offset};
+}
+
+static bool screen_effect(const Batch& batch,const Cmd& cmd,const PixelState& st,
+                          bool textured) {
+    if (textured && std::none_of(st.tex_is_efb,st.tex_is_efb+8,[](uint8_t v){return v;}))
+        return false;
+    // Only full-screen clears, tints and EFB composites. Allow neither a
+    // logo nor the large START banner to change shape.
+    auto p=st.proj;
+    for (unsigned j=0;j<6;++j) {
+        auto a=batch.verts[batch.indices[cmd.first+j]].pos;
+        if (fabsf(fabsf(p[0]*a[0]+p[1])-1.f)>.001f ||
+            fabsf(fabsf(p[2]*a[1]+p[3])-1.f)>.001f) return false;
+    }
+    return true;
+}
+
+// The race HUD uses dithered, alpha-blended sprites. Keep the lap counter,
+// position, speedometer and timer at their original distance from the outer
+// edges. Leave the shared map, banners and per-camera tags on their anchors.
+static void place_overlay(View& camera,const Batch& batch,const Cmd& cmd,
+                          const PixelState& st,bool textured,const TexData *image,bool panel) {
+    if (cmd.count!=6) {
+        // The checkered wipe is a single untextured grid of black tiles.
+        // Its first column starts at the left edge of the original picture.
+        if (!textured && cmd.count>6 && cmd.count%6==0 &&
+            (st.bp[0x41]&0xfff)==0x4a9 && (st.bp[0x40]&31)==6 &&
+            !camera.clip.l && camera.clip.r==w && !camera.clip.t && camera.clip.b==h) {
+            auto col=batch.verts[batch.indices[cmd.first]].col[0];
+            if (!(col[0]|col[1]|col[2])) {
+                camera.span=w;
+                camera.offset=0;
+            }
+        }
+        return;
+    }
+    if (screen_effect(batch,cmd,st,textured)) {
+        camera.span=w;
+        camera.offset=0;
+        return;
+    }
+    auto bp=st.bp;
+    if (!textured || (bp[0x40]&31)!=6 ||
+        camera.clip.l || camera.clip.r!=w || camera.clip.t || camera.clip.b!=h) return;
+    // The two layers of a split-screen player badge at the starting grid
+    // use the banner blend mode but belong at the outer corners.
+    bool badge=(bp[0x41]&0xfff)==0x4b9 && image &&
+        ((image->width==88 && image->height==48) || (image->width==64 && image->height==32));
+    if ((bp[0x41]&0xfef)!=0x4ad && !badge) {
+        // Intro text can be parked just outside the authored picture.
+        // Keep it hidden while leaving the centred START banner intact.
+        if ((bp[0x41]&0xfff)==0x4a9 && image && image->width<W/2) camera=view(st,false);
+        return;
+    }
+    auto p=st.proj;
+    float left=p[0]*batch.verts[batch.indices[cmd.first]].pos[0]+p[1],right=left;
+    for (unsigned i=1;i<6;++i) {
+        float x=p[0]*batch.verts[batch.indices[cmd.first+i]].pos[0]+p[1];
+        left=min(left,x);
+        right=max(right,x);
+    }
+    float centre=(left+right)*.5f;
+    if (panel) {
+        // Only the solid shade and row highlight fill the wider canvas.
+        if (image && image->width==8 && image->height==8 && left<=-1 && right>=1) {
+            camera.span=w;
+            camera.offset=0;
+        } else camera=view(st,false);
+        return;
+    }
+    // The fourth view in a three-player race has a transparent frame
+    // covering the lower-right quadrant. Its course logo is a separate draw.
+    if (image && image->width==W/2 && image->height==H/2 &&
+        fabsf(left)<.01f && fabsf(right-1.f)<.01f) {
+        camera.span=w;
+        camera.offset=0;
+        camera.border=true;
+        return;
+    }
+    if (fabsf(centre)>(badge ? .75f : .25f))
+        camera.offset+=copysignf(original_w/6.f,centre);
+}
+
+static Bounds copy_bounds(const EfbCopyCmd& cc) {
+    int span=(cc.to_xfb || scene_wide) ? w : original_w;
+    int pad=(w-span)/2;
+    auto sx=[&](unsigned x) {return pad+min(span,int(x)*span/W);};
+    return {sx(cc.src_x),min(h,int(cc.src_y)*h/H),
+            sx(cc.src_x+cc.src_w),min(h,int(cc.src_y+cc.src_h)*h/H)};
+}

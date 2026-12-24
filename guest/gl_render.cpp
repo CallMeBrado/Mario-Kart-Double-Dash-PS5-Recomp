@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "gl_render.h"
+#include "gl_gx.h"
+#include "gx/render_gl.h"
+#include "gx/gl.h"
+#include "shader_keys.h"
+#include "tev.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdarg>
+#include <cstdio>
+#include <bitset>
+
+namespace gl_render {
+using namespace gx;
+using std::min;
+using std::max;
+int w, h;
+static int original_w;
+#include "layout.h"
+
+static View camera;
+static GLuint front, output;
+static bool front_wide, front_results;
+static bool check_first_frame;
+static unsigned errors;
+
+static void log_file(bool reset, const char *message, va_list args) {
+#ifdef __PROSPERO__
+    FILE *out=fopen("/data/mkdd/gl-gx.log",reset ? "w" : "a");
+    if (!out) return;
+#else
+    FILE *out=stderr;
+#endif
+    vfprintf(out,message,args);
+    fputc('\n',out);
+#ifdef __PROSPERO__
+    fclose(out);
+#endif
+}
+
+static void log_start(bool reset, const char *message, ...) {
+    va_list args;
+    va_start(args,message);
+    log_file(reset,message,args);
+    va_end(args);
+}
+
+void error(const char *message, ...) {
+    if (errors++ >= 5) return;
+    va_list args;
+    va_start(args,message);
+    log_file(false,message,args);
+    va_end(args);
+}
+
+// Select the same geometry projection, HUD placement and clip as the CPU
+// renderer. A change invalidates the GX backend's cached viewport uniforms.
+bool select_view(const Batch &batch, const Cmd &cmd, unsigned tex_w, unsigned tex_h) {
+    const auto &st=batch.states[cmd.state];
+    View next=view(st,scene_wide);
+    if (scene_wide && st.proj[6]) {
+        Tev tev(st);
+        uint32_t solid;
+        TexData image{};
+        image.width=tex_w;
+        image.height=tex_h;
+        place_overlay(next,batch,cmd,st,tev.textures() && !tev.constant(solid),
+                      (tev.textures()&1) && tex_w ? &image : nullptr,
+                      size_t(&cmd-batch.cmds.data())>=panel_start);
+    }
+    const auto a=camera.clip, b=next.clip;
+    const bool changed=next.offset!=camera.offset || next.span!=camera.span ||
+                       a.l!=b.l || a.t!=b.t || a.r!=b.r || a.b!=b.b;
+    camera=next;
+    return changed;
+}
+
+float horizontal_center(float x) { return 2.f*camera.x(x)/w-1.f; }
+float horizontal_scale(float x) { return 2.f*x*camera.span/(W*w); }
+static void clip(Bounds b) {
+    glScissor(b.l,h-b.b,max(0,b.r-b.l),max(0,b.b-b.t));
+}
+void scissor() { clip(camera.clip); }
+void copy_scissor(const EfbCopyCmd &cc) { clip(copy_bounds(cc)); }
+void copy_rect(const EfbCopyCmd &cc, float rect[4]) {
+    auto [l,t,r,b]=copy_bounds(cc);
+    rect[0]=float(l)/w;
+    rect[1]=float(t)/h;
+    rect[2]=float(r)/w;
+    rect[3]=float(b)/h;
+}
+
+// GM4E01 refreshes a pool of 2x2 depth probes after the sky pass. These
+// are CPU probes, not persistent effect textures. Without a RAM writeback
+// or a texture consumer the copy has no output. A hash collision just
+// retains an extra copy. All full-frame depth conversions stay on the GPU.
+static std::bitset<4096> sampled;
+bool unused_probe(const EfbCopyCmd &cc) {
+    return !cc.to_xfb && cc.depth && !cc.clear && !cc.writeback && cc.format==6 &&
+           cc.src_w==2 && cc.src_h==2 && cc.dst_w==2 && cc.dst_h==2 &&
+           !sampled[cc.tex_id % sampled.size()];
+}
+
+// Both framebuffer objects share the depth attachment. Only the color
+// texture goes to the platform compositor, so depth stays with GX.
+void share_depth(unsigned depth) {
+    glBindFramebuffer(GL_FRAMEBUFFER,output);
+    glFramebufferTexture2D(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_TEXTURE_2D,depth,0);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE)
+        error("Incomplete shared depth buffer");
+}
+
+// Presentation immediately precedes the display copy's clear. When the
+// entire color buffer will be replaced, exchange attachments without a
+// full-frame blit. A partial clear needs the old contents preserved.
+void capture(unsigned &source_fbo, unsigned &source_color, const EfbCopyCmd &cc) {
+    glDisable(GL_SCISSOR_TEST);
+    if (cc.to_xfb && cc.clear && cc.clear_color && cc.clear_alpha &&
+        !cc.src_x && !cc.src_y && cc.src_w==W && cc.src_h==H) {
+        std::swap(output,source_fbo);
+        std::swap(front,source_color);
+        return;
+    }
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,source_fbo);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER,output);
+    glBlitFramebuffer(0,0,w,h,0,0,w,h,GL_COLOR_BUFFER_BIT,GL_NEAREST);
+}
+
+static void end_gx() {
+    // The platform's shaders have no GX clip plane outputs.
+    glDisable(GL_CLIP_DISTANCE4);
+    glDisable(GL_CLIP_DISTANCE5);
+    glDisable(GL_DEPTH_CLAMP);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_BLEND);
+    glDisable(GL_COLOR_LOGIC_OP);
+    glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
+    glActiveTexture(GL_TEXTURE0);
+    glBindSampler(0,0);
+    glBindSampler(1,0);
+    glBindFramebuffer(GL_FRAMEBUFFER,0);
+}
+
+bool configure(int height, bool widescreen, const char *cache_path) {
+    h=height;
+    original_w=h==H ? W : h*4/3;
+    w=widescreen ? (h==H ? (W*4+1)/3 : h*16/9) : original_w;
+    errors=0;
+    log_start(true,"GX OpenGL requested %dx%d",w,h);
+    if (!GLAD_GL_VERSION_3_3 || !glDrawElementsBaseVertex) {
+        error("OpenGL 3.3 with base vertex support required");
+        return false;
+    }
+    GLint limit=0, dual=0;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE,&limit);
+    glGetIntegerv(GL_MAX_DUAL_SOURCE_DRAW_BUFFERS,&dual);
+    if (limit<w || limit<h || dual<1) {
+        error("Unsupported texture size or dual source blend (%d,%d)",limit,dual);
+        return false;
+    }
+    glDisable(GL_SCISSOR_TEST);
+    glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
+    glDepthMask(GL_TRUE);
+    glActiveTexture(GL_TEXTURE0);
+    glGenTextures(1,&front);
+    glBindTexture(GL_TEXTURE_2D,front);
+    glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,w,h,0,GL_RGBA,GL_UNSIGNED_BYTE,nullptr);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+    glGenFramebuffers(1,&output);
+    glBindFramebuffer(GL_FRAMEBUFFER,output);
+    glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,front,0);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE) {
+        error("Incomplete front buffer");
+        shutdown();
+        return false;
+    }
+    glClearColor(0,0,0,1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    render_set_shader_keys(shader_keys,sizeof(shader_keys));
+    render_set_shader_cache(cache_path);
+    render_set_async_shaders(false);
+    render_set_shader_cache_deferred(true);
+    render_init(max(1,(h+H/2)/H));
+    int done=0,total=0;
+    if (!errors) render_shader_cache_step(1e30,&done,&total);
+    end_gx();
+    GLenum result=glGetError();
+    if (result || !done || done!=total) error("GX init error 0x%x, warmed %d/%d",result,done,total);
+    if (errors) {
+        shutdown();
+        return false;
+    }
+    log_start(false,"GX ready %dx%d, warmed %d shader variants",w,h,done);
+    check_first_frame=true;
+    return true;
+}
+
+bool submit(Batch &batch) {
+    scene_wide=wide_scene(batch);
+    panel_start=scene_wide ? results_start(batch) : batch.cmds.size();
+    sampled.reset();
+    for (const auto &s : batch.states)
+        for (unsigned id : s.tex_id) if (id) sampled.set(id % sampled.size());
+    glEnable(GL_CLIP_DISTANCE4);
+    glEnable(GL_CLIP_DISTANCE5);
+    glEnable(GL_DEPTH_CLAMP);
+    glActiveTexture(GL_TEXTURE0);
+    glPixelStorei(GL_UNPACK_ALIGNMENT,4);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH,0);
+    const bool presented=render_execute(batch);
+    end_gx();
+    if (check_first_frame) {
+        check_first_frame=false;
+        const GLenum result=glGetError();
+        if (result) error("GX frame error 0x%x",result);
+    }
+    if (presented) {
+        front_wide=scene_wide;
+        front_results=panel_start<batch.cmds.size();
+    }
+    return presented;
+}
+
+unsigned texture() { return front; }
+bool wide_visible() { return front_wide; }
+bool results_visible() { return front_results; }
+void shutdown() {
+    // One renderer per context. The remaining GX-owned GL objects live
+    // until the platform destroys its context on quit.
+    if (output) glDeleteFramebuffers(1,&output);
+    if (front) glDeleteTextures(1,&front);
+    output=front=0;
+    front_wide=front_results=false;
+}
+}

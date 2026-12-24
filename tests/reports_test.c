@@ -22,7 +22,9 @@ static void test_payload(void)
     s.boot_status = 1;
     assert(report_json(body, sizeof body, s, ids) && strstr(body, "\"state\":\"loading\""));
     s.boot_status = 2;
+    s.render_height = 2160;
     assert(report_json(body, sizeof body, s, ids) && strstr(body, "\"state\":\"in game\""));
+    assert(strstr(body, "60 fps, 2160p, 2 pads") && strstr(body, "render=2160p"));
     assert(report_http_ok("HTTP/1.1 204 ", 13));
     assert(!report_http_ok("HTTP/1.1 200", 12));
     assert(!report_http_ok("HTTP/1.1 301 ", 13));

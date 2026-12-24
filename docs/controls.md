@@ -2,9 +2,20 @@
 
 Hold the first controller's touchpad for one second to open **Port settings**. Use L1 and R1 to switch tabs, Up and Down to select a row, and Left, Right or Cross to change it. Circle or a touchpad press closes the menu. Changes save immediately. Restart the title to apply changes to render resolution or widescreen.
 
-**Graphics** offers a 30, 60 or 120 fps cap and native 448p, 720p, 900p, 1080p, 1296p or 1440p rendering. Start at native 448p and 60 fps. Higher settings increase CPU work. A 120 fps cap allows faster presentation if the display supports it. The current renderer does not generate intermediate game frames.
+**Graphics** offers a 30, 60 or 120 fps cap and native 448p, 720p, 900p, 1080p, 1296p, 1440p or 2160p rendering. New settings start at native 448p and 60 fps. A 120 fps cap allows faster presentation if the display supports it. The renderer does not generate intermediate game frames.
 
-**Widescreen** defaults to On (16:9), including on upgrades that have no saved widescreen preference. Each race camera shows more scenery on the left and right at the original vertical field of view. The kart and HUD retain their proportions. Menus and movies remain centered in 4:3. Choose Off (4:3) and restart to restore the original framing for races. At 1440p the internal race image is 2560×1440 in widescreen or 1920×1440 in 4:3. Both use 1920×1080 display output.
+**Widescreen** defaults to On (16:9), including on upgrades that have no saved widescreen preference. Each race camera shows more scenery on the left and right at the original vertical field of view. The kart and HUD retain their proportions. Menus and movies remain centered in 4:3. Choose Off (4:3) and restart to restore the original framing for races.
+
+For a 4K race, open **Graphics**, select **Render resolution**, choose **2160p (4K)** with **Widescreen** on and restart. Check **Current render size** in the menu after launch. If races slow down, try 1440p.
+
+| Render resolution | 16:9 race | 4:3 race |
+| --- | --- | --- |
+| 1440p | 2560×1440 | 1920×1440 |
+| 2160p | 3840×2160 | 2880×2160 |
+
+The resolution setting controls how many pixels the renderer draws. OpenGL requests a 1080p output surface for settings through 1296p, a 1440p surface at 1440p and a 2160p surface at 2160p. The software renderer scales to a 1080p image. The final signal depends on your PS5 video settings and display.
+
+OpenGL requests 60 Hz at launch unless you saved a 120 fps cap. Restart after switching to 120 fps to request 120 Hz on a compatible display. Check **Display** after launch. The game clock remains near 60 Hz.
 
 On the widescreen results screen, the standings and lap times stay centered over a full-width background. The optional debug panel uses smaller text in the left margin to keep the standings visible.
 

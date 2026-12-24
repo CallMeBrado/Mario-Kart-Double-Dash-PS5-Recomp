@@ -28,7 +28,7 @@ static const int system_rows[] = {COUNTER, DEBUG_INFO, LOGS, CLOSE_MENU};
 static const int *const rows[] = {graphics_rows, system_rows};
 static const char *const levels[] = {"Off", "Low", "High"};
 static const int rates[] = {30, 60, 120};
-static const int heights[] = {448, 720, 900, 1080, 1296, 1440};
+static const int heights[] = {448, 720, 900, 1080, 1296, 1440, 2160};
 #define COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))
 
 static int find_value(const int *values, int count, int n)
@@ -309,6 +309,7 @@ static const char *value_text(const Ui *ui, int row, char *s, size_t len)
     case CAP: snprintf(s, len, "%d fps", ui->target_fps); return s;
     case RESOLUTION:
         if (ui->render_height==448) return "Native 448p";
+        if (ui->render_height==2160 && ui->widescreen) return "2160p (4K)";
         snprintf(s, len, "%dp", ui->render_height); return s;
     case WIDESCREEN: return ui->widescreen ? "On (16:9)" : "Off (4:3)";
     case ANTI_ALIASING: return levels[ui->anti_aliasing];

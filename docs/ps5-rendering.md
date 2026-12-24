@@ -1,10 +1,75 @@
-# Getting Double Dash to 60 FPS at 1440p
+# PS5 OpenGL renderer
 
-The first GPU experiment should replay the same race frames through the
-upstream OpenGL backend on PS5. Keep the game clock unchanged. Use the current
-software renderer as the reference for image quality, timing and fallback.
+The [GX adapter](../guest/gl_render.cpp) uses the pinned OpenGL backend with
+the same camera, split-screen, HUD and results rules as the CPU renderer.
+The PS5 driver runs two preparation workers. The
+[display code](../platform/gl_display.c) applies anti-aliasing and sharpening
+to the game texture, then draws the port's menu and counters on top. Regular
+play keeps the game image on the GPU. Only explicit local diagnostics read
+the image back to the CPU.
 
-## What the console spent time on
+The first OpenGL build still sent over 2,000 draws on busy race frames.
+After GX transforms the vertices, adjacent triangles with identical state,
+packed vertex base and contiguous indices can share one draw. The
+[batching rules](../guest/gl_batch.h) preserve ordering, orthographic HUD
+draws, copy boundaries and depth-freeze behavior. A complete clear allows
+the two color buffers to swap roles, avoiding a copy of every pixel. The
+renderer also skips unused 2 × 2 depth probes with no clear or RAM writeback.
+
+## Luigi Circuit grid results
+
+One PS5 ran the same 45-second automated test on four builds at two
+resolutions. Each run used widescreen, High anti-aliasing, no sharpening
+and a 60 FPS cap. The GL driver reported a 60 Hz surface matching the
+internal resolution in each test. Game logic ran at its original rate.
+
+| Build | Resolution | Drawn / ticks | Drawn FPS | Gaps over 21 ms | Longest gap | Speedometer active |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Initial GL | 1440p | 2103 / 2697 | 46.72 | 931 | 57.27 ms | 30.5 s |
+| Initial GL | 2160p | 1853 / 2700 | 41.15 | 1054 | 59.89 ms | 37.9 s |
+| Batched draws | 1440p | 2697 / 2698 | 59.93 | 350 | 35.67 ms | 12.9 s |
+| Batched draws | 2160p | 2698 / 2698 | 59.94 | 71 | 22.66 ms | 32.9 s |
+| Earlier steering check | 1440p | 2641 / 2698 | 58.67 | 58 | 34.85 ms | 6.7 s |
+| Earlier steering check | 2160p | 2695 / 2698 | 59.87 | 5 | 30.98 ms | 37.8 s |
+| Queue timing | 1440p | 2698 / 2698 | 59.94 | 2 | 24.51 ms | 15.7 s |
+| Queue timing | 2160p | 2698 / 2698 | 59.94 | 1 | 21.47 ms | 37.4 s |
+
+The last two runs use the same executable. The final version gives the
+display a brief chance to consume an early frame before replacing it and
+can wait up to 8.2 ms for a late frame. The test driver uses a downscaled
+image from the previous frame. It can hit barriers and spend time stopped.
+Traffic and steering vary between runs, so these results cover the grid and
+part of the course. Full laps, other courses and multiplayer still need
+hardware testing. No interpolated images count toward the frame totals.
+
+## Reproducing the console test
+
+Build with `python -B build.py --opengl` after [SDK setup](../README.md#rebuild-and-verify).
+Use the 60 FPS cap, widescreen, High anti-aliasing and sharpness off.
+For each launch, these optional files under `/data/mkdd/` are consumed once.
+
+| File | Contents | Effect |
+| --- | --- | --- |
+| `resolution-test.once` | `1440` or `2160` | Override this launch's render height and EGL output size. Saved settings stay unchanged. |
+| `timing-test.once` | `1` | Sample frame counts and stage durations for up to five minutes. |
+| `race-test.once` | `g` | Enter a race, accelerate and steer using the image. Physical controls cancel the test. |
+| `software.once` | Any | Skip EGL for one launch and use direct VideoOut. |
+
+Check `platform.log` for the selected renderer, surface dimensions and
+refresh rate, and `gl-gx.log` for the GX target and shader warmup. On EGL
+initialization failure, the platform attempts direct VideoOut. If EGL
+succeeds but the GX renderer cannot start, the CPU renderer can still send
+its 1080p image through EGL. A separate `--software` build omits the driver.
+
+In `boot.log`, divide GX frames by elapsed seconds in the grid summary.
+The interval starts after the HUD appears and includes stops and collisions.
+The speedometer estimate counts time with the first segment green. The
+`over21ms` count measures gaps between newly drawn game frames. Use `gx`
+in `timing.log` to check unique game frames and `out` for the display loop.
+The OpenGL driver can wait for refresh during a drawing call. Those CPU
+durations include waiting and cannot measure GPU execution time in isolation.
+
+## Earlier software measurements
 
 Build `2e9c44d` ran Luigi Circuit in widescreen with a 2560 × 1440 internal
 image and 1920 × 1080 output. The comparison covers about 136 seconds before
@@ -19,9 +84,7 @@ Rendering costs are weighted by frames drawn in each roughly one-second sample.
 The entire frame budget at 60 FPS is 16.67 ms. In the slower samples drawing
 alone exceeded that budget. Across the full interval the queue wait averaged
 0.01 ms, conversion and display filtering 0.60 ms, and the flip 0.51 ms.
-The software path in [guest/raster.cpp](../guest/raster.cpp) is the first
-place to target. [The build](../tools/guest.py) currently excludes the
-upstream OpenGL renderer, loader and shader generator.
+This run used [guest/raster.cpp](../guest/raster.cpp) for all drawing.
 
 ## What other GameCube ports do on PS5
 
@@ -43,7 +106,7 @@ upstream OpenGL renderer, loader and shader generator.
   triangles. Check when Double Dash consumes each depth result before
   deferring any reads. Sun glare and lens flare depend on occlusion.
 
-## Local feasibility checks
+## Local renderer checks
 
 The [pinned GX renderer](https://github.com/ethannicholas/gcn-recomp/blob/8f55f2fc91d0d68ef7e25e3264a9fa2eeafe43a8/runtime/gx/render_gl.h#L10-L47)
 already accepts the game's shader keys and supports a program cache. The
@@ -57,25 +120,10 @@ contains 144 keys. It covered all 56 seen in the 45 route captures. Across
 the larger set, 14 additional variants accounted for 4,723 draws in 27
 frames, including split-screen frames. All 158 variants in the combined
 set passed offline GLSL validation and linking with the shared vertex shader
-using `glslangValidator -l` and dual-source blending enabled. Driver support
-and coverage outside these captures remain open questions. These checks
-describe a future GPU backend. The current CPU renderer never compiles GLSL.
+using `glslangValidator -l` and dual-source blending enabled. The PS5 build
+warms the upstream 144 keys. New variants can still take time on first use.
 
-## First hardware comparison
-
-1. Link a PS5 Mesa/EGL runtime in a separate test target. Verify context
-   creation, dual-source blending, framebuffer formats, program binary
-   support and a visible flip. Keep color, depth and postprocessing on the
-   GPU through presentation. Avoid a full-frame trip through CPU memory.
-2. Replay identical recorded draw commands on both backends. Compare the
-   widescreen edges, HUD, split screens, glare, track shadows and menu.
-   Check the timing and values of the 2 × 2 depth copies. Collect image
-   comparisons separately from performance runs.
-3. Warm the known programs before racing. Log missing variants and driver
-   stalls, keeping every draw visible. Measure first-run and warm-cache
-   timings separately. Invalidate stored binaries on shader or driver changes.
-4. Repeat the same Luigi Circuit run at 1440p with the same filtering and
-   display mode. Record per-frame GPU time, CPU time, missed presentation
-   deadlines and 95th and 99th percentile frame times. Separate the port
-   settings and replay from the race and verify game speed against elapsed
-   time. A 60 FPS average alone can hide repeated missed deadlines.
+Run `sh tools/test_gl.sh` in Linux with Clang and Mesa EGL to check both
+resolutions, the framebuffer swaps, sampled depth, clipping, overlays,
+shader cache and color channel order. Run `sh tools/test.sh` for the CPU
+fallback, input, setup components and reporting checks.

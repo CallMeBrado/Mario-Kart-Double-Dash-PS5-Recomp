@@ -44,7 +44,7 @@ def run(*args):
     subprocess.run([str(x) for x in args], check=True)
 
 
-def build(config, guest):
+def build(config, guest, opengl=False):
     cfg = json.loads(config.read_text(encoding="utf-8-sig"))
     sdk, zig = (Path(cfg[k]).resolve() for k in ("sdk", "zig"))
     tc = sdk.parent
@@ -64,9 +64,17 @@ def build(config, guest):
              "-Wall", "-Wextra"]
     if guest:
         flags.append("-DMKDD_GUEST")
-    objects = []
+    objects, extra_sources, driver, stubs, stub_args = [], [], [], [], []
+    if opengl:
+        gl = Path(".local/opengl/sdk")
+        flags += ["-DMKDD_OPENGL", "-DEGL_NO_PLATFORM_SPECIFIC_TYPES",
+                  "-I.local/dd/gcn-recomp/runtime/gx/glad/include", "-I"+str(gl/"include")]
+        extra_sources = [Path("platform/gl_display.c"), Path("platform/gl_shims.c")]
+        driver = ["-u", "ps5_agc_gate2_run", "-L", gl/"lib", gl/"lib/libPS5OpenGL.a"]
+        stubs = [gl/"lib/libSceAgc.so", gl/"lib/libSceAgcDriver.so"]
+        stub_args = [arg for stub in stubs for arg in ("--stub",stub)]
     for source in [native / "app_crt.cpp", native / "app_cpp_runtime.cpp",
-                   Path("platform/ps5.c"), *sorted(Path("src").glob("*.c"))]:
+                   Path("platform/ps5.c"), *extra_sources, *sorted(Path("src").glob("*.c"))]:
         obj = WORK / (source.stem + ".o")
         options = (["-std=c++20", "-fno-exceptions", "-fno-rtti"]
                    if source.suffix == ".cpp" else flags)
@@ -76,6 +84,8 @@ def build(config, guest):
     # Reuse Pokopia's PS5 heap, libc and pthread shims. Direct VideoOut needs
     # neither a Vulkan driver nor AGC stubs. Pull SDK imports only when used.
     wraps = [flag for flag in recipe["flags"] if flag.startswith(("--wrap=", "--defsym="))]
+    if opengl:
+        wraps += ["--wrap=mkstemp", "--wrap=isatty", "--wrap=localeconv"]
     if guest:
         wraps.append("--wrap=fn_8000A260")  # GM4E01 camera frustum in guest/bridge.cpp
     linked = WORK / "mkdd.elf"
@@ -85,14 +95,14 @@ def build(config, guest):
             "-L", native, "-L", lib, *wraps, "--version-script", cfg.get("radv_local_map", tc / "radv-platform-local.map"),
             "--version-script", native / "app-symbols.map", "--exclude-libs=ALL",
             "-e", "_start", "-o", linked, *objects, "--start-group",
-            *([guest] if guest else []), lib / "libc++.a", lib / "libc++abi.a", lib / "libunwind.a",
+            *([guest] if guest else []), *driver, lib / "libc++.a", lib / "libc++abi.a", lib / "libunwind.a",
             cfg.get("builtins", tc / "libclang_rt.builtins-x86_64.a"), lib / "libps5platform.a",
-            "--end-group", "--as-needed", *sorted(lib.glob("*.so")), "--hash-style=gnu"]
+            "--end-group", *stubs, "--as-needed", *sorted(lib.glob("*.so")), "--hash-style=gnu"]
     rsp = WORK / "link.rsp"
     rsp.write_text("\n".join('"' + str(x).replace("\\", "/") + '"' for x in args), encoding="utf-8")
     run(zig, "ld.lld", f"@{rsp}")
     check_image(linked)
-    run(tool, "link", "--in", linked, "--out", converted, "--stub-dir", lib,
+    run(tool, "link", "--in", linked, "--out", converted, "--stub-dir", lib, *stub_args,
         "--module-sdk", "0x02000009", "--companion-sdk", "0x08050001", "--file-name", "eboot.elf")
     check_image(converted)
     signed = WORK / "eboot.bin"
@@ -115,8 +125,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=Path(".local/guest.json"))
     parser.add_argument("--guest", type=Path, required=True, help="Recompiled game archive from guest.py ps5")
+    parser.add_argument("--opengl", action="store_true")
     args = parser.parse_args()
-    build(args.config, args.guest)
+    build(args.config, args.guest, args.opengl)
 
 
 if __name__ == "__main__":

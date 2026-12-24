@@ -53,7 +53,13 @@ static void test_menu(Ui *ui, const char *path)
     tap(ui, LEFT);
     assert(ui->target_fps == 120);
     tap(ui, DOWN);
-    const int heights[] = {720, 900, 1080, 1296, 1440, 448, 720, 900, 1080, 1296};
+    Ui saved;
+    tap(ui, LEFT);
+    ui_init(&saved, path);
+    assert(ui->render_height == 2160 && saved.render_height == 2160 && saved.widescreen);
+    tap(ui, RIGHT);
+    assert(ui->render_height == 448);
+    const int heights[] = {720, 900, 1080, 1296, 1440, 2160, 448, 720, 900, 1080, 1296};
     for (unsigned i = 0; i < sizeof heights / sizeof heights[0]; ++i) {
         tap(ui, RIGHT);
         assert(ui->render_height == heights[i]);
@@ -63,7 +69,6 @@ static void test_menu(Ui *ui, const char *path)
     us += 500000;
     assert(input(ui, CROSS) && !ui->widescreen);
     input(ui, 0);
-    Ui saved;
     ui_init(&saved, path);
     assert(!saved.widescreen && saved.render_height == 1296 && saved.target_fps == 120);
     assert(!saved.anonymous_logs);
@@ -166,14 +171,21 @@ static void test_draw(void)
     assert(ui_label_width(25, "Widescreen") < 600);
     assert(ui_label_width(23, "On (16:9)") < 180);
     assert(ui_label_width(23, "Off (4:3)") < 180);
+    assert(ui_label_width(23, "2160p (4K)") < 180);
     assert(ui_label_width(25, "Anti-aliasing") < 600);
     assert(ui_label_width(25, "Sharpness") < 600);
     assert(ui_label_width(23, "High") < 180);
     assert(ui_label_width(23, "Low") < 180);
     assert(ui_label_width(19, "The frame rate cap changes display timing without changing game speed.") < 888);
     assert(ui_label_width(19, "16:9 shows more of the track on both sides. Restart to apply.") < 888);
-    assert(ui_label_width(21, "Current render size    1440p  16:9        Display    60 Hz  (limits frame rate)") < 888);
+    assert(ui_label_width(21, "Current render size    2160p  16:9        Display    60 Hz  (limits frame rate)") < 888);
     tap(&ui, DOWN);
+    ui.render_height = 2160;
+    ui_draw(&ui, p, STRIDE, &stats);
+    assert(restart_warning(p));
+    stats.active_height = 2160;
+    ui_draw(&ui, p, STRIDE, &stats);
+    assert(!restart_warning(p));
     tap(&ui, DOWN);
     tap(&ui, RIGHT);
     ui_draw(&ui, p, STRIDE, &stats);

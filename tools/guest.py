@@ -128,7 +128,7 @@ def prepare(path):
         stamp.write_text(json.dumps(manifest, indent=2) + "\n")
 
 
-def compile_guest(target, jobs, config):
+def compile_guest(target, jobs, config, opengl=False):
     out = Path("build") / target
     out.mkdir(exist_ok=True, parents=True)
     flags = ["-O2", "-ffunction-sections", "-fdata-sections", "-fno-strict-aliasing",
@@ -156,19 +156,32 @@ def compile_guest(target, jobs, config):
     if not units:
         raise SystemExit("Run prepare first")
     units += [p for p in sorted(RT.rglob("*.cpp")) if p.stem not in skip]
-    units += sorted(Path("guest").glob("*.cpp"))
+    units += sorted(p for p in Path("guest").glob("*.cpp") if not p.name.startswith("gl_"))
+    graphics = []
+    if opengl:
+        generated = out / "opengl"
+        generated.mkdir(exist_ok=True)
+        run(sys.executable, "-B", "tools/gl_patch.py", generated/"gx_gl.cpp", generated/"shader_keys.h")
+        graphics = [Path("guest/gl_render.cpp"), generated/"gx_gl.cpp",
+                    RT/"gx/shadergen.cpp", RT/"gx/glad/src/gl.c"]
+        units += graphics
     if target == "ps5":
         units += sorted(Path("platform").glob("gcn_*.cpp"))
     else:
         units.append(Path("platform/gcn_sound.cpp"))
     headers = [*RT.rglob("*.h"), *GEN.glob("*.h")]
     private = [*Path("guest").glob("*.h"), Path("src/app.h"), Path("src/sound.h"), Path("src/guest.h")]
+    if opengl:
+        private += [generated/"shader_keys.h", Path("platform/gl_display.h")]
     common_time = max(p.stat().st_mtime_ns for p in headers)
     private_time = max(p.stat().st_mtime_ns for p in private)
 
     def compile_one(p):
         cmd = cc + flags + (["-std=c++20", "-fno-exceptions", "-fno-rtti"] if p.suffix == ".cpp"
                             else ["-std=gnu11"])
+        if opengl and (p in graphics or p.name == "bridge.cpp"):
+            cmd += ["-DMKDD_OPENGL", "-Iguest", "-Iplatform", "-I"+str(RT/"gx"),
+                    "-I"+str(RT/"gx/glad/include"), "-I"+str(generated)]
         if p.name == "raster.cpp":
             if target == "ps5" or (Path("/proc/cpuinfo").exists() and
                                     "avx2" in Path("/proc/cpuinfo").read_text().split()):
@@ -176,7 +189,7 @@ def compile_guest(target, jobs, config):
         obj = out / (p.stem + ".o")
         key = obj.with_suffix(".args")
         signature = repr(cmd)
-        changed = max(p.stat().st_mtime_ns, common_time, private_time if p in private or
+        changed = max(p.stat().st_mtime_ns, common_time, private_time if p in graphics or
                       p.parts[0] in ("guest", "platform") else 0)
         if obj.exists() and obj.stat().st_mtime_ns >= changed and key.exists() and key.read_text() == signature:
             return obj
@@ -211,6 +224,7 @@ def main():
     ap.add_argument("target", choices=["prepare", "host", "ps5"])
     ap.add_argument("--iso", type=Path)
     ap.add_argument("--config", default=".local/guest.json")
+    ap.add_argument("--opengl", action="store_true")
     ap.add_argument("-j", type=int, default=min(12, os.cpu_count() or 4))
     a = ap.parse_args()
     if a.target == "prepare":
@@ -220,7 +234,7 @@ def main():
         fetch()
         prepare(paths[0])
     else:
-        compile_guest(a.target, a.j, a.config)
+        compile_guest(a.target, a.j, a.config, a.opengl)
 
 
 if __name__ == "__main__":

@@ -2,6 +2,10 @@
 #include "app.h"
 #include "guest.h"
 #include "scanout.h"
+#ifdef MKDD_OPENGL
+#include "gl_display.h"
+#include "ui.h"
+#endif
 #ifdef MKDD_GUEST
 #include "player_menu.h"
 #endif
@@ -378,14 +382,38 @@ int main(void)
     record("pad service", scePadInit());
     uint32_t *pixels = calloc(FRAME_W * FRAME_H, sizeof(*pixels));
     if (!pixels) stop("staging allocation", -1);
-    int video = sceVideoOutOpen(PS5_VIDEO_OUT_USER_SYSTEM, 0, 0, NULL);
-    if (video < 0) stop("video open", video);
-    unsigned hz = configure_refresh(video);
-    record("display Hz", (int)hz);
-    int rc = sceVideoOutSetFlipRate(video, 0);
-    if (rc < 0) stop("flip rate", rc);
-    register_scanout(video);
+    unsigned hz=0;
+    int video=-1,rc=0;
+#ifdef MKDD_OPENGL
+    Ui saved;
+    ui_init(&saved,DATA_DIR "/port-settings.ini");
+    int test_height=0;
+    FILE *test=fopen(DATA_DIR "/resolution-test.once","rb");
+    if (test) {
+        int n=0;
+        if (fscanf(test,"%d",&n)==1 && (n==1440 || n==2160)) test_height=n;
+        fclose(test);
+        if (remove(DATA_DIR "/resolution-test.once")) test_height=0;
+    }
+    if (remove(DATA_DIR "/software.once")!=0) {
+        mkdir(DATA_DIR "/gl-cache",0755);
+        setenv("PS5_SHADER_CACHE_DIR",DATA_DIR "/gl-cache",1);
+        hz=gl_display_init(test_height ? test_height : saved.render_height,saved.target_fps,record);
+    }
+#endif
+    if (!hz) {
+        video=sceVideoOutOpen(PS5_VIDEO_OUT_USER_SYSTEM,0,0,NULL);
+        if (video<0) stop("video open",video);
+        hz=configure_refresh(video);
+        rc=sceVideoOutSetFlipRate(video,0);
+        if (rc<0) stop("flip rate",rc);
+        register_scanout(video);
+    }
+    record("display Hz",(int)hz);
     app_init(GAME_DIR, DATA_DIR, hz);
+#ifdef MKDD_OPENGL
+    if (test_height) app_test_height(test_height);
+#endif
     record("initialized", 0);
 #ifdef MKDD_GUEST
     FrameTiming timing={0};
@@ -411,26 +439,41 @@ int main(void)
 #ifdef MKDD_GUEST
         uint64_t drawn=measure ? time_us() : 0;
 #endif
-        if (outstanding && (rc=finish_flip(video))<0) break;
-        int index = (int)((frame - 1) & 1);
-        scanout_copy(frames[index].data, pixels);
-        rc = sceVideoOutSubmitFlip(video, index, PS5_VIDEO_OUT_FLIP_VSYNC, frame);
-        if (rc < 0) break;
-        if (frame == 1) record("first flip, hide splash", sceSystemServiceHideSplashScreen());
-        uint64_t submitted=time_us();
-        /* Limit presentation only. Guest retraces have their own time base.
-         * Never reuse a scanout buffer before its replacement has flipped. */
-        int cap = app_target_fps();
-        /* Count the rendering time towards the limit. Wait for the target
-         * vblank with half a refresh period of scheduling tolerance. */
-        uint64_t minimum = cap > 0 && cap < (int)hz ? 1000000u / (unsigned)cap - 500000u / hz : 0;
-        outstanding=can_overlap(cap,submitted-now);
-        if (!outstanding) {
-            do {
-                rc = sceVideoOutWaitVblank(video);
-                if (rc < 0) break;
-            } while (time_us() - now < minimum);
-            if (rc<0 || (rc=finish_flip(video))<0) break;
+        uint64_t submitted;
+        int cap=app_target_fps();
+#ifdef MKDD_OPENGL
+        if (gl_display_active()) {
+            submitted=time_us();
+            rc=gl_display_swap(pixels);
+            if (rc<0) break;
+            if (frame==1) record("first GL swap, hide splash",sceSystemServiceHideSplashScreen());
+            if (cap>0 && cap<(int)hz) {
+                uint64_t elapsed=time_us()-now, target=1000000u/(unsigned)cap;
+                if (elapsed+500<target) sceKernelUsleep((uint32_t)(target-elapsed-500));
+            }
+        } else
+#endif
+        {
+            if (outstanding && (rc=finish_flip(video))<0) break;
+            int index = (int)((frame - 1) & 1);
+            scanout_copy(frames[index].data, pixels);
+            rc = sceVideoOutSubmitFlip(video, index, PS5_VIDEO_OUT_FLIP_VSYNC, frame);
+            if (rc < 0) break;
+            if (frame == 1) record("first flip, hide splash", sceSystemServiceHideSplashScreen());
+            submitted=time_us();
+            /* Limit presentation only. Guest retraces have their own time base.
+             * Never reuse a scanout buffer before its replacement has flipped. */
+            /* Count the rendering time towards the limit. Wait for the target
+             * vblank with half a refresh period of scheduling tolerance. */
+            uint64_t minimum = cap > 0 && cap < (int)hz ? 1000000u / (unsigned)cap - 500000u / hz : 0;
+            outstanding=can_overlap(cap,submitted-now);
+            if (!outstanding) {
+                do {
+                    rc = sceVideoOutWaitVblank(video);
+                    if (rc < 0) break;
+                } while (time_us() - now < minimum);
+                if (rc<0 || (rc=finish_flip(video))<0) break;
+            }
         }
 #ifdef MKDD_GUEST
         if (measure && !timing_sample(&timing,pixels,now,input,drawn,submitted,time_us())) {
@@ -445,7 +488,10 @@ int main(void)
     app_shutdown();
     for (int i = 0; i < 4; ++i)
         if (slots[i].handle >= 0) scePadClose(slots[i].handle);
-    if (hz == 120)
+#ifdef MKDD_OPENGL
+    if (gl_display_active()) gl_display_shutdown();
+#endif
+    if (video>=0 && hz == 120)
         sceVideoOutConfigureOutput(video, PS5_VIDEO_OUT_MODE_RESTORE, NULL, NULL, NULL);
     free(pixels);
     stop("stopped", rc);

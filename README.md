@@ -4,11 +4,13 @@
 
 [Browser setup](docs/setup.md) / [Controls](docs/controls.md) / [Anonymous reports](docs/reports.md)
 
+**PS5 graphics** — The OpenGL build renders widescreen races at 2560×1440 or 3840×2160 on the console GPU. Hold the touchpad for a second, choose **Graphics → Render resolution**, then restart the title. See [PS5 renderer tests](docs/ps5-rendering.md) for measured frame rates and test limits.
+
 This repository builds a native PS5 test title from a North American disc. Supply a supported ISO locally to build. The source repository excludes disc images, generated game code, binaries, captures, logs and saves.
 
 **Widescreen is on by default.** Race cameras render additional scenery on both sides, including in split screen. Menus and movies retain their original 4:3 framing. Hold the touchpad for one second, choose **Graphics → Widescreen** and restart the game to change the framing.
 
-## Widescreen checks
+## Earlier software widescreen checks
 
 The PS5 ran Luigi Circuit at 2560×1440 internal resolution, a 60 fps cap and 120 Hz output with High anti-aliasing and sharpness off. The test verified TIME and LAP before and after each ten-second acceleration interval. The grid figure covers 30–40 seconds after startup.
 
@@ -17,7 +19,7 @@ The PS5 ran Luigi Circuit at 2560×1440 internal resolution, a 60 fps cap and 12
 | First console test | 52.67 | 56.94 | 570 / 600 | 29 | 26.1 ms |
 | `748214a` | 55.19 | 57.94 | 580 / 600 | 34 | 25.0 ms |
 
-Both acceleration intervals lasted 10.010 seconds. The second run drew more frames and had more gaps over 21 ms. These short runs do not establish sustained 60 fps. Display output is 1920×1080.
+Both acceleration intervals lasted 10.010 seconds. The second run drew more frames and had more gaps over 21 ms. These short runs do not establish sustained 60 fps. Both used the older 1920×1080 VideoOut path.
 
 On the PC, one through four players reached Luigi Circuit using simulated controllers. The three-player spectator border was checked again after adjusting its corners. At 1440p, replaying 97 captured scenes gave identical pixels and intermediate textures before and after the performance changes in both aspect ratios. With widescreen and filters off, the same scenes matched the previous 4:3 release. Split screen with physical PS5 controllers still needs testing.
 
@@ -105,7 +107,7 @@ If the game fails to start, check the following files under `/data/mkdd/`. The l
 
 ## What works on the PC
 
-The recompiler translated 13,434 functions. The build checked 166 disc file entries, verified the DOL and compared the staged disc against the original. It links the translated code and GameCube runtime to a CPU renderer, four input ports, audio and a PS5 display backend. The PC harness runs the same translated game, renderer and menu using simulated controllers and a silent audio sink.
+The recompiler translated 13,434 functions. The build checked 166 disc file entries, verified the DOL and compared the staged disc against the original. It links the translated code and GameCube runtime to the selected renderer, four input ports, audio and a PS5 display backend. The PC smoke harness uses the CPU renderer, simulated controllers and a silent audio sink. Separate headless EGL tests exercise the GPU path.
 
 The test suite covers settings, HUD, reporting, controller mapping, texture combining, audio, display tiling, mocked refresh modes and memory allocation. The CPU renderer uses nearest sampling and has incomplete fog, indirect texture effects and framebuffer copies. Further checks should cover other tracks, four physical controllers, save persistence and long sessions on PS5.
 
@@ -120,10 +122,12 @@ With a 120 Hz presentation target on the PC, player selection at 1440p averaged 
 
 ## Rebuild and verify
 
-Run in PowerShell from this folder. The local tools are already staged. A normal rebuild reuses unchanged object files and never uploads a title.
+Run in PowerShell from this folder. A normal rebuild reuses unchanged object files and never uploads a title. It selects OpenGL when the SDK is installed. Use `--opengl` to require it or `--software` to build the CPU-only version.
+
+For the first OpenGL build, stage the toolchain below, then run `python -B tools/opengl.py`. The installer verifies the [PS5 OpenGL 1.0.2 archive](https://github.com/JMUtechnologies/ps5-opengl/releases/tag/v1.0.2) and builds the two-worker driver in `.local/opengl`. It needs GitHub CLI, Python 3.11+, Mako, PyYAML, tar and GNU patch. The license files and third-party notices stay with the SDK.
 
 ```powershell
-python -B build.py
+python -B build.py --opengl
 python -B build.py --check
 ```
 
@@ -144,6 +148,7 @@ Run the host tests after building. This machine has Clang and LLD in the PS5Buil
 
 ```powershell
 wsl.exe -d PS5Build --exec sh tools/test.sh
+wsl.exe -d PS5Build --exec sh tools/test_gl.sh
 wsl.exe -d PS5Build --exec python3 -B tests/setup_test.py
 wsl.exe -d PS5Build --exec sh tools/smoke.sh 60 10 1
 wsl.exe -d PS5Build --exec sh tools/smoke.sh 60 36 4 1440 menu

@@ -70,14 +70,22 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--iso", type=Path)
     parser.add_argument("--check", action="store_true", help="Verify an existing build only")
+    backend = parser.add_mutually_exclusive_group()
+    backend.add_argument("--opengl", action="store_true", help="Require the PS5 OpenGL SDK")
+    backend.add_argument("--software", action="store_true", help="Use only the CPU renderer and VideoOut")
     parser.add_argument("-j", type=int, default=min(12, os.cpu_count() or 4))
     args = parser.parse_args()
     if not CONFIG.exists():
         raise SystemExit("See README.md for the local PS5 toolchain paths.")
     if not args.check:
+        installed = Path(".local/opengl/sdk/lib/libPS5OpenGL.a").is_file()
+        if args.opengl and not installed:
+            parser.error("Install the PS5 OpenGL SDK with python -B tools/opengl.py")
+        graphics = ["--opengl"] if installed and not args.software else []
+        print("PS5 graphics:", "OpenGL + software fallback" if graphics else "software only", flush=True)
         python("tools/guest.py", "prepare", *(["--iso", args.iso] if args.iso else []))
         python("tools/icon.py")
         python("tools/embed_setup.py")
-        python("tools/guest.py", "ps5", "-j", args.j)
-        python("tools/ps5.py", "--guest", "build/ps5/guest.a")
+        python("tools/guest.py", "ps5", "-j", args.j, *graphics)
+        python("tools/ps5.py", "--guest", "build/ps5/guest.a", *graphics)
     check(args.check)

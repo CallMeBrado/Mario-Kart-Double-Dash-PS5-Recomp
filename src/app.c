@@ -4,6 +4,10 @@
 #include "reports.h"
 #include "setup.h"
 #include "ui.h"
+#ifdef MKDD_OPENGL
+#include "gl_display.h"
+#include <stdlib.h>
+#endif
 #ifdef MKDD_GUEST
 #include "player_menu.h"
 #endif
@@ -24,7 +28,7 @@ static struct {
     struct {
         bool active, second, race, grid, filters;
         int steer;
-        uint64_t moving, slow_since, turn_until;
+        uint64_t moving, slow_since, turn_until, reverse_until;
         uint64_t start, found, measure, last, longest;
         unsigned vi, gx, seen, slow;
     } menu;
@@ -105,6 +109,10 @@ void app_init(const char *game_dir, const char *data_dir, unsigned hz) {
 }
 
 int app_target_fps(void) { return app.ui.target_fps; }
+#ifdef MKDD_OPENGL
+/* The one-shot test height is never persisted to port-settings.ini. */
+void app_test_height(int height) { app.stats.active_height=height; }
+#endif
 
 static const char *status(void) {
     switch (reports_status()) {
@@ -147,6 +155,11 @@ static bool menu_intro(AppPad pads[4], uint64_t now, bool consumed) {
     bool cross=(ms>8500 && ms%1400<240) ||
                (race && app.menu.found && ms>=(app.menu.grid ? 35000 : 42000));
     pads[0]=(AppPad){cross ? 0x4000u : 0,(uint8_t)(128+app.menu.steer),128,128,128,0,0,1};
+    if (app.menu.grid && now<app.menu.reverse_until) {
+        pads[0].buttons=0x2000;
+        pads[0].lx=(uint8_t)(128-app.menu.steer);
+        pads[0].ly=255;
+    }
     return true;
 }
 
@@ -183,7 +196,9 @@ static void grid_drive(const uint32_t *pixels,int stride,uint64_t now) {
     if (app.menu.slow_since && now-app.menu.slow_since>550000 &&
         now-app.menu.start>40000000) {
         app.menu.steer=app.menu.steer<0 ? -127 : 127;
-        app.menu.turn_until=now+1000000;
+        // Back off a barrier before accelerating into the recovery turn.
+        app.menu.reverse_until=now+630000;
+        app.menu.turn_until=now+1490000;
         app.menu.slow_since=0;
         return;
     }
@@ -265,6 +280,16 @@ static void save_frame(const uint32_t *pixels,int stride,const char *name) {
     int n=snprintf(path,sizeof path,"%s/%s",app.data,name);
     if (n<=0 || n+4>=(int)sizeof path) return;
     snprintf(tmp,sizeof tmp,"%s.tmp",path);
+#ifdef MKDD_OPENGL
+    static uint32_t *capture;
+    if (gl_display_active()) {
+        if (!capture) capture=malloc(1920*1080*4);
+        if (capture && gl_display_capture(capture,1920,0)) {
+            pixels=capture;
+            stride=1920;
+        }
+    }
+#endif
     FILE *file=fopen(tmp,"wb");
     if (!file) {record("Capture open failed"); return;}
     int ok=1;
@@ -350,6 +375,16 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
         // The filter benchmark has the same inputs as the short race.
         // Never write its temporary choices to the UI or settings file.
         bool filters=app.menu.active && app.menu.filters;
+#ifdef MKDD_OPENGL
+        /* Only a one-shot test requests GPU feedback. Use the retained
+         * image before submitting the next one to avoid stalling the GPU. */
+        static uint64_t next_probe;
+        if (app.menu.active && now>=next_probe &&
+            now-app.menu.start>=(app.menu.race ? 28000000u : 10000000u)) {
+            if (gl_display_capture(dst,stride,app.menu.race ? 2 : 1))
+                next_probe=now+(app.menu.grid ? 45000 : 100000);
+        }
+#endif
         app.stats.layout=guest_update(frame_input,dst,stride,
             filters ? 2 : app.ui.anti_aliasing,filters ? 2 : app.ui.sharpness);
         vi = guest_retraces();
@@ -389,6 +424,16 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
         return;
     }
     ui_draw(&app.ui,dst,stride,&app.stats);
+#ifdef MKDD_OPENGL
+    /* Only the opaque panels are transferred. Leave the 3D image on the GPU. */
+    if (app.ui.open) gl_display_overlay(dst,480,200,960,680);
+    if (app.ui.show_fps && app.stats.gx_fps>0.f)
+        gl_display_overlay(dst,app.stats.layout==FRAME_WIDE ? 1624 : 1768,24,128,30);
+    if (app.ui.show_debug) {
+        if (app.stats.layout==FRAME_WIDE_RESULTS) gl_display_overlay(dst,12,24,216,80);
+        else gl_display_overlay(dst,app.stats.layout==FRAME_WIDE ? 340 : 24,24,420,150);
+    }
+#endif
 #ifdef MKDD_GUEST
     boot_progress(dst,stride,now,vi,gx);
 #endif

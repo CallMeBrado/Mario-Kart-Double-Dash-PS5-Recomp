@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Standalone host test. Uses the platform EGL context and synthetic GX data.
+#include "gl_display.h"
+#include "gl_render.h"
+#include "gl_gx.h"
+#include "gl_batch.h"
+#include <glad/gl.h>
+#include <cassert>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+namespace gx {
+Batch::~Batch()=default;
+std::atomic<bool> g_renderer_writes_back;
+void copy_writeback_done(uint32_t,std::vector<uint8_t>&&) { assert(false); }
+}
+uint32_t vi_display_height() { return 448; }
+static void note(const char *key,int n) { printf("%s %d\n",key,n); }
+
+// Two contiguous triangles which extend beyond the 4:3 projection. The
+// race viewport should show the extra geometry at both edges.
+static gx::Batch frame(bool race,bool full_clear) {
+    gx::Batch b;
+    gx::PixelState s{};
+    s.num_colors=1;
+    s.proj[0]=s.proj[2]=1;
+    s.proj[5]=-.5f;
+    s.viewport[0]=s.viewport[3]=304;
+    s.viewport[1]=s.viewport[4]=224;
+    s.viewport[2]=s.viewport[5]=16777215.f;
+    s.bp[0x21]=(607<<12)|447;
+    s.bp[0x40]=0x1f;
+    s.bp[0x41]=0x18;
+    s.bp[0xc0]=0x08fffa;
+    s.bp[0xc1]=0x08ffd0;
+    s.bp[0xf3]=0x3f0000;
+    s.bp[0xf6]=4;
+    s.bp[0xf7]=14;
+    b.states.push_back(s);
+    b.indices={0,1,2,2,1,3};
+    b.verts.resize(4);
+    b.packed.resize(4*gx::packed_stride(0));
+    for (int i=0;i<4;i++) {
+        gx::GpuVertex &v=b.verts[i];
+        v.pos[0]=(i&1) ? 1.5f : -1.5f;
+        v.pos[1]=(i&2) ? 1.f : -1.f;
+        v.pos[2]=-1.f;
+        memset(v.col,0,sizeof v.col);
+        v.col[0][0]=v.col[0][3]=255;
+        memcpy(b.packed.data()+i*gx::packed_stride(0),&v,gx::packed_stride(0));
+    }
+    gx::Cmd cmd{};
+    cmd.type=gx::CmdType::Draw;
+    cmd.count=3;
+    b.cmds.push_back(cmd);
+    cmd.first=3;
+    b.cmds.push_back(cmd);
+    cmd={};
+    if (race) {
+        cmd.type=gx::CmdType::EfbCopy;
+        auto &c=cmd.copy;
+        c.src_w=c.src_h=c.dst_w=c.dst_h=2;
+        c.depth=true;
+        c.format=6;
+        c.tex_id=7;
+        b.cmds.push_back(cmd);
+    }
+    cmd={};
+    auto &c=cmd.copy;
+    c.src_w=c.dst_w=608;
+    c.src_h=c.dst_h=448;
+    c.to_xfb=c.clear=c.clear_color=c.clear_z=true;
+    c.clear_alpha=full_clear;
+    c.clear_z_value=0xffffff;
+    cmd.type=gx::CmdType::Present;
+    b.cmds.push_back(cmd);
+    cmd.type=gx::CmdType::EfbCopy;
+    b.cmds.push_back(cmd);
+    return b;
+}
+
+// Read the 2x2 probe back through a textured GX pass. A constant 0.5
+// depth gives a 24-bit value of 0x800000, copied into R, G and B.
+static void sample_depth(gx::Batch &b) {
+    auto s=b.states[0];
+    s.num_texgens=1;
+    s.tex_id[0]=7;
+    s.tex_is_efb[0]=1;
+    s.tex_efb_fmt[0]=6;
+    s.bp[0x28]=0x40;
+    s.bp[0x88]=1|(1<<10);
+    s.bp[0xc0]=0x08fff8;
+    s.bp[0xc1]=0x08ffc0;
+    b.states.push_back(s);
+    const int stride=gx::packed_stride(1);
+    gx::Cmd sample{};
+    sample.type=gx::CmdType::Draw;
+    sample.count=6;
+    sample.state=1;
+    sample.base_vertex=(b.packed.size()+stride-1)/stride;
+    b.packed.resize((sample.base_vertex+4)*stride);
+    for (int i=0;i<4;i++) {
+        auto &v=b.verts[i];
+        v.tex[0][0]=v.tex[0][1]=.5f;
+        v.tex[0][2]=1.f;
+        memcpy(b.packed.data()+(sample.base_vertex+i)*stride,&v,stride);
+    }
+    b.cmds.insert(b.cmds.begin()+3,sample);
+}
+
+int main(int argc,char **argv) {
+    assert(argc==3);
+    {
+        auto batch=frame(true,true);
+        size_t i=0;
+        batch.cmds[1].mtx=9;
+        assert(gl_render::triangles(batch,i).count==6 && i==1);
+        i=0;
+        auto &next=batch.cmds[1];
+        next.base_vertex=4;
+        assert(gl_render::triangles(batch,i).count==3 && i==0);
+        next.base_vertex=0;
+        next.first=6;
+        assert(gl_render::triangles(batch,i).count==3 && i==0);
+        next.first=3;
+        next.state=1;
+        assert(gl_render::triangles(batch,i).count==3 && i==0);
+        next.state=0;
+        batch.states[0].proj[6]=1;
+        assert(gl_render::triangles(batch,i).count==3 && i==0);
+    }
+    const int h=atoi(argv[1]), w=h*16/9;
+    assert(gl_display_init(h,60,note)==60);
+    assert(gl_render::configure(h,true,argv[2]));
+    std::vector<uint32_t> pixels(w*h);
+    for (int i=0;i<4;++i) {
+        bool race=i!=1;
+        auto batch=frame(race,i!=2);
+        if (i==3) sample_depth(batch);
+        unsigned prev=gl_render::texture();
+        assert(gl_render::submit(batch));
+        assert(gl_render::wide_visible()==race);
+        if (race) assert(gl_render::unused_probe(batch.cmds[2].copy)==(i!=3));
+        unsigned tex=gl_render::texture();
+        assert((tex!=prev)==(i!=2));
+        glBindTexture(GL_TEXTURE_2D,tex);
+        GLint tw=0,th=0;
+        glGetTexLevelParameteriv(GL_TEXTURE_2D,0,GL_TEXTURE_WIDTH,&tw);
+        glGetTexLevelParameteriv(GL_TEXTURE_2D,0,GL_TEXTURE_HEIGHT,&th);
+        assert(tw==w && th==h);
+        glGetTexImage(GL_TEXTURE_2D,0,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
+        unsigned red=i==3 ? 128 : 255;
+        assert((pixels[w*h/2+w/2]&0xffffff)==red);
+        assert((pixels.front()&0xffffff)==(race ? red : 0));
+        assert((pixels.back()&0xffffff)==(race ? red : 0));
+        gl_display_game(tex,1,2,1);
+        assert(glGetError()==GL_NO_ERROR);
+    }
+    gl_render::shutdown();
+    gl_display_shutdown();
+    puts("GX OpenGL tests passed");
+}

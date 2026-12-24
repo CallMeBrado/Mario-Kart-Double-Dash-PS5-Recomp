@@ -72,7 +72,7 @@ static void check_axis(int source,int target) {
 static void check_worker_rows() {
     // Every row has exactly one owner even with fewer workers, a partial
     // final strip or a triangle starting in the gap between owned strips.
-    for (int height : {448,720,1080,1296,1440}) for (int n=1;n<=10;++n) {
+    for (int height : {448,720,1080,1296,1440,2160}) for (int n=1;n<=10;++n) {
         for (int count : {1,449,450,4000}) for (int top : {0,17,24,105,447}) {
             std::vector<int> seen(height);
             for (int lane=0;lane<n;++lane) {
@@ -177,10 +177,49 @@ static void check_filters() {
     assert(post::pixel(0xffffffff,0xff000000,0xffffffff,0xffffffff,0xffffffff,{2,0})==0xffffffff);
 }
 
+static void check_fullscreen_sprite() {
+    // Hit both ends of the scratch maps before compact scanout can
+    // reduce the working set. Color all four corners independently.
+    Batch b;
+    b.indices={0,1,2,2,1,3};
+    b.verts.resize(4);
+    for (int i=0;i<4;++i) {
+        auto &v=b.verts[i];
+        v.pos[0]=(i&1) ? 1.f : -1.f;
+        v.pos[1]=(i&2) ? 1.f : -1.f;
+        v.tex[0][0]=i&1;
+        v.tex[0][1]=i>>1;
+        v.tex[0][2]=1.f;
+    }
+    PixelState st{};
+    st.proj[0]=st.proj[2]=st.proj[6]=1.f;
+    st.viewport[0]=st.viewport[3]=W/2;
+    st.viewport[1]=st.viewport[4]=H/2;
+    st.bp[0x41]=0x18;
+    st.bp[0x28]=0x40;
+    st.bp[0xc0]=0x08fff8;
+    st.bp[0xc1]=0x08ffc0;
+    st.bp[0xf3]=0x3f0000;
+    st.bp[0xf6]=4;
+    st.bp[0xf7]=14;
+    TexData image{};
+    image.width=image.height=2;
+    image.levels={{0xff010101,0xff020202,0xff030303,0xff040404}};
+    Sample sample{&image,0,0};
+    Cmd cmd{};
+    cmd.count=6;
+    View full{{0,0,w,h},w,0};
+    assert(sprite(work.planes[0],b,cmd,st,full.clip,full,&sample,1,Tev(st),false,0));
+    assert(color.front()==0xff010101 && color[w-1]==0xff020202);
+    assert(color[w*(h-1)]==0xff030303 && color.back()==0xff040404);
+}
+
 static void check_projection(bool widescreen);
-static void test_readback(bool widescreen) {
-    configure(1440,widescreen);
-    assert(w==(widescreen ? 2560 : 1920) && output_w==(widescreen ? 1920 : 1440));
+static void test_readback(int height,bool widescreen) {
+    configure(height,widescreen);
+    assert(w==(widescreen ? height*16/9 : height*4/3) && output_w==(widescreen ? 1920 : 1440));
+    assert(h==height && h<=max_height && w<=max_width);
+    check_fullscreen_sprite();
     check_prepared();
     check_projection(widescreen);
     Batch screen;
@@ -294,10 +333,11 @@ static void check_projection(bool widescreen) {
     prepare(scene,plan);
     assert(plan && plan->triangles.size()==(widescreen ? 3 : 1));
     const auto &t=plan->triangles[0];
-    assert(t.u[0].x==w/2-60 && t.u[1].x==w/2+60);
-    assert(t.u[0].y==540 && t.u[2].y==900);
+    assert(t.u[0].x==w/2-original_w/32 && t.u[1].x==w/2+original_w/32);
+    assert(t.u[0].y==h*3/8 && t.u[2].y==h*5/8);
+    int pad=(w-original_w)/2;
     if (widescreen) {
-        assert(plan->triangles[1].box.r<320 && plan->triangles[2].box.l>2240);
+        assert(plan->triangles[1].box.r<pad && plan->triangles[2].box.l>w-pad);
         // A split-screen tag uses a full viewport but its player's scissor.
         for (int start : {0,305}) {
             st.bp[0x20]=start<<12;
@@ -311,7 +351,7 @@ static void check_projection(bool widescreen) {
             auto tag=view(st,true);
             assert(player.offset==tag.offset && player.clip.r==tag.clip.r);
             assert(fabsf(player.x(start+151.5f)-(player.clip.l+player.clip.r)*.5f)<1.f);
-            assert(start ? player.clip.l>1280 : player.clip.r<1280);
+            assert(start ? player.clip.l>w/2 : player.clip.r<w/2);
         }
     }
     probe.copy.depth=false;
@@ -345,8 +385,8 @@ static void check_projection(bool widescreen) {
     assert(composite.span==w && composite.offset==0);
     st.tex_is_efb[0]=0;
     assert(overlay(-.9f,-.7f,0,.1f).offset==0);
-    assert(overlay(.7f,.9f,0,.1f).offset==640);
-    assert(overlay(-.2f,.2f,0,.1f).offset==320);
+    assert(overlay(.7f,.9f,0,.1f).offset==2*pad);
+    assert(overlay(-.2f,.2f,0,.1f).offset==pad);
     tex.width=304;
     tex.height=224;
     auto border=overlay(0,1,0,1);
@@ -359,10 +399,10 @@ static void check_projection(bool widescreen) {
     assert(highlight.span==w && highlight.offset==0);
     tex.width=tex.height=32;
     auto digit=overlay(-.9f,-.7f,0,.1f,true);
-    assert(digit.offset==320 && digit.clip.l==320 && digit.clip.r==w-320);
+    assert(digit.offset==pad && digit.clip.l==pad && digit.clip.r==w-pad);
     assert(results_start(scene)==scene.cmds.size());
     st.bp[0x41]=0x4a9;
-    assert(overlay(-1.2f,-1.1f,0,.1f).clip.l==320);
+    assert(overlay(-1.2f,-1.1f,0,.1f).clip.l==pad);
     auto wipe=view(st,true);
     cmd.count=12;
     scene.indices.insert(scene.indices.end(),{0,1,2});
@@ -372,8 +412,9 @@ static void check_projection(bool widescreen) {
 }
 
 int main(int argc,char **argv) {
-    bool widescreen=argc==2 && !std::strcmp(argv[1],"wide");
-    for (int h : {1080,1296,1440}) {
+    bool widescreen=argc>=2 && !std::strcmp(argv[1],"wide");
+    int height=argc>=2 && !std::strcmp(argv[argc-1],"2160") ? 2160 : 1440;
+    for (int h : {1080,1296,1440,2160}) {
         check_axis(h,1080);
         check_axis(h*4/3,1440);
         check_axis(h*16/9,1920);
@@ -383,6 +424,6 @@ int main(int argc,char **argv) {
 #endif
     check_worker_rows();
     check_shadow_span();
-    test_readback(widescreen);
-    printf("%s projection, filters and full readback passed\n",widescreen ? "16:9" : "4:3");
+    test_readback(height,widescreen);
+    printf("%dp %s projection, filters and full readback passed\n",height,widescreen ? "16:9" : "4:3");
 }
