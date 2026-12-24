@@ -19,7 +19,7 @@ For interpolated racing, select **1440p**, set **Frame rate cap** to **120 fps**
 
 Interpolation holds the original view for the next refresh, about 8.3 ms at 120 Hz. Switch to 60 fps to disable it. Restart to return the display to 60 Hz.
 
-On the widescreen results screen, the standings and lap times stay centered over a full-width background. The optional debug panel uses smaller text in the left margin to keep the standings visible.
+The debug panel sits at the left edge and the FPS counter at the right. Both fit above the race position, timer and split-screen player badges. The debug panel moves into the left margin on widescreen results screens to keep the standings visible.
 
 **Anti-aliasing** and **Sharpness** each offer Off, Low and High. Both start off, apply immediately and save across launches. Anti-aliasing blends jagged edges in the final game image. Sharpness emphasizes local detail and skips edges that the anti-aliasing filter softened. The game HUD is part of that image. The port menu, debug panel and FPS counter draw afterward and stay unfiltered.
 
@@ -29,7 +29,7 @@ For softer edges at 1440p, try Low anti-aliasing first. If the image looks too s
 
 | Debug field | Reading |
 | --- | --- |
-| MKDD / PPC ENTRY | Startup stage and the verified executable's entry address |
+| MKDD / PPC | Startup stage and the verified executable's entry address |
 | FPS | Original plus interpolated frames per second, excluding repeats. Also shown at top right |
 | GAME | Original game frames drawn per second |
 | INTERP | Intermediate views drawn per second |
@@ -37,7 +37,7 @@ For softer edges at 1440p, try Low anti-aliasing first. If the image looks too s
 | VI | GameCube video interrupts per second. Expect about 60 at either display rate |
 | AUDIO | Peak sample level seen in the last measurement interval |
 | RENDER / DISPLAY | Active internal height and detected display refresh |
-| PADS / LOGS | Connected controller slots and upload status |
+| PADS / LOGS | A number for each connected controller, a dash for each empty slot and the report upload status |
 
 ## Game controls
 

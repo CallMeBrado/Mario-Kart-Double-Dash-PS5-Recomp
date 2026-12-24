@@ -156,33 +156,52 @@ static void test_draw(void)
     ui_init(&ui, NULL);
     UiStats stats = {120.f, 60.f, 5, 120, "Test boot", 0x80003154, 1080, "Off", 60.f, 0.f, 32000, 1, 0};
     ui.render_height = stats.active_height;
-    ui_draw(&ui, p, STRIDE, &stats);
-    assert(p[24 * STRIDE + 24] == 0);
-    assert(p[24 * STRIDE + 1920 - 24 - 128] == 0xff585858);
+    UiPanels panels = ui_draw(&ui, p, STRIDE, &stats);
+    assert(panels.count == 1 && panels.rects[0].x == 1780);
+    assert(p[3 * STRIDE + 12] == 0);
+    assert(p[3 * STRIDE + 1920 - 12 - 128] == 0xff585858);
     // Repeated output updates must not inflate the FPS counter.
-    check_hud(p, 1776, 32, "FPS 60.0");
+    check_hud(p, 1788, 11, "FPS 60.0");
     stats.interpolated_fps = 60.f;
     ui_draw(&ui, p, STRIDE, &stats);
-    check_hud(p, 1776, 32, "FPS 120.0");
+    check_hud(p, 1788, 11, "FPS 120.0");
     stats.interpolated_fps = 45.f;
     open_menu(&ui);
     ui.show_debug = 1;
     stats.layout = FRAME_WIDE;
-    ui_draw(&ui, p, STRIDE, &stats);
-    assert(p[24 * STRIDE + 340] == 0xff585858 && p[24 * STRIDE + 24] == 0);
-    assert(p[24 * STRIDE + 1920 - 24 - 128 - 144] == 0xff585858);
-    check_hud(p, 1632, 32, "FPS 105.0");
-    check_hud(p, 348, 72, "FPS 105.0 GAME 60.0 INTERP 45.0");
-    check_hud(p, 348, 92, "OUT 120.0 FPS   VI 60.0 HZ");
+    stats.log_status = "Failed, will retry";
+    memset(p, 0, 180 * STRIDE * sizeof *p);
+    panels = ui_draw(&ui, p, STRIDE, &stats);
+    assert(panels.count == 3);
+    assert(p[3 * STRIDE + 12] == 0xff585858 && p[3 * STRIDE + 1907] == 0xff585858);
+    check_hud(p, 1788, 11, "FPS 105.0");
+    // Verify both GL upload regions and all software pixels. No part of the
+    // strip can overlap the split-screen player badges or the race HUD.
+    for (int i = 1; i < panels.count; ++i) {
+        UiRect r = panels.rects[i];
+        assert(r.x == (i == 1 ? 1780 : 12) && r.y == 3);
+        assert(r.w == (i == 1 ? 128 : 756) && r.h == 30);
+    }
+    for (int y = 0; y < 180; ++y) for (int x = 0; x < 1920; ++x) {
+        int panel = y >= 3 && y < 33 && ((x >= 12 && x < 768) || (x >= 1780 && x < 1908));
+        assert((p[y * STRIDE + x] != 0) == panel);
+    }
+    uint32_t expected[34 * STRIDE] = {0};
+    ui_label(expected, STRIDE, 20, 16, 14, 0xffffffff, "FPS 105.0 GAME 60.0 INTERP 45.0");
+    ui_label(expected, STRIDE, 306, 16, 14, 0xffffffff, "OUT 120.0 FPS   VI 60.0 HZ");
+    for (int y = 4; y <= 16; ++y) for (int x = 20; x < 510; ++x)
+        if (expected[y * STRIDE + x] == 0xffffffff) assert(p[y * STRIDE + x] == 0xffffffff);
     stats.layout = FRAME_WIDE_RESULTS;
     memset(p, 0, 180 * STRIDE * sizeof *p);
-    ui_draw(&ui, p, STRIDE, &stats);
+    panels = ui_draw(&ui, p, STRIDE, &stats);
+    assert(panels.rects[2].x == 12 && panels.rects[2].w == 216);
     assert(p[24 * STRIDE + 12] == 0xff585858);
     assert(p[24 * STRIDE + 240] == 0 && p[24 * STRIDE + 340] == 0);
-    assert(p[24 * STRIDE + 1920 - 24 - 128] == 0xff585858);
+    assert(p[3 * STRIDE + 1780] == 0xff585858);
     stats.layout = FRAME_STANDARD;
+    memset(p, 0, 180 * STRIDE * sizeof *p);
     ui_draw(&ui, p, STRIDE, &stats);
-    assert(p[24 * STRIDE + 24] == 0xff585858);
+    assert(p[3 * STRIDE + 12] == 0xff585858);
     assert(p[220 * STRIDE + 500] == 0xff263480);
     assert(!restart_warning(p));
     /* The label area stops 600 px from its origin. Leave space for arrows. */

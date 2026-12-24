@@ -321,7 +321,7 @@ static const char *value_text(const Ui *ui, int row, char *s, size_t len)
     }
 }
 
-static void menu(Canvas c, const Ui *ui, const UiStats *stats)
+static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
 {
     enum { LEFT = 480, TOP = 200, W = 960, H = 680, X = LEFT + 36, ROW_W = W - 72 };
     static const char *const names[] = {
@@ -404,47 +404,64 @@ static void menu(Canvas c, const Ui *ui, const UiStats *stats)
     button(c, X + 166, TOP + 638, 0);
     label(c, X + 191, TOP + 645, 20, ink, "Close");
     label(c, X + 284, TOP + 645, 20, ink, "Left/Right  Change    Up/Down  Select    L1/R1  Tabs");
+    return (UiRect){LEFT, TOP, W, H};
 }
 
-static void hud_panel(Canvas c, int x, int width, int scale, int n, const char *const *lines)
+static void hud_panel(Canvas c, UiRect r)
 {
-    enum { Y = 24 };
-    int h = 10 + n * 10 * scale;
-    fill(c, x, Y, width, h, 0xff585858);
-    fill(c, x + 1, Y + 1, width - 2, h - 2, 0xff101010);
-    for (int i = 0; i < n; ++i)
-        ui_text(c.p, c.stride, x + 8, Y + 8 + i * 10 * scale, scale, 0xffe0e0e0, lines[i]);
+    fill(c, r.x, r.y, r.w, r.h, 0xff585858);
+    fill(c, r.x + 1, r.y + 1, r.w - 2, r.h - 2, 0xff101010);
 }
 
-void ui_draw(const Ui *ui, uint32_t *pixels, int stride, const UiStats *stats)
+UiPanels ui_draw(const Ui *ui, uint32_t *pixels, int stride, const UiStats *stats)
 {
+    // The first split-screen player badges start around y=35. Keep both
+    // counters above them and the race position and timer unobstructed.
+    enum { EDGE = 12, TOP = 3, BAR = 30 };
+    UiPanels panels = {0};
     Canvas c = {pixels, stride};
-    if (ui->open) menu(c, ui, stats);
+    if (ui->open) panels.rects[panels.count++] = menu(c, ui, stats);
     float rendered = ui_rendered_fps(stats);
     if (ui->show_fps && rendered>0.f) {
         char fps[11];
         snprintf(fps, sizeof fps, "FPS %.1f", rendered);
-        const char *lines[] = {fps};
-        // Leave space for the player badge at the upper-right of the grid.
-        hud_panel(c, WIDTH - 24 - 128 - (stats->layout == FRAME_WIDE ? 144 : 0), 128, 2, 1, lines);
+        UiRect r = {WIDTH - EDGE - 128, TOP, 128, BAR};
+        panels.rects[panels.count++] = r;
+        hud_panel(c, r);
+        ui_text(pixels, stride, r.x + 8, r.y + 8, 2, 0xffe0e0e0, fps);
     }
     if (ui->show_debug) {
-        char stage[34], pc[34], timing[34], graphics[34], pads[34], logs[34], game[34];
-        snprintf(stage, sizeof stage, "MKDD  %.27s", stats->stage ? stats->stage : "BOOT");
-        snprintf(pc, sizeof pc, "PPC ENTRY  %08X  AUDIO %u", (unsigned)stats->pc, stats->audio_peak);
+        char stage[34], timing[34], graphics[34], pads[34], logs[34], game[34];
+        snprintf(stage, sizeof stage, "MKDD %.11s   PPC %08X", stats->stage ? stats->stage : "BOOT", (unsigned)stats->pc);
         snprintf(timing, sizeof timing, "OUT %.1f FPS   VI %.1f HZ", stats->fps, stats->sim_hz);
         snprintf(game, sizeof game, "FPS %.1f GAME %.1f INTERP %.1f", rendered, stats->gx_fps, stats->interpolated_fps);
         snprintf(graphics, sizeof graphics, "RENDER %dP   DISPLAY %u HZ", stats->active_height, stats->display_hz);
-        snprintf(pads, sizeof pads, "PADS   1 %s   2 %s   3 %s   4 %s",
-                 stats->pad_mask & 1 ? "ON" : "--", stats->pad_mask & 2 ? "ON" : "--",
-                 stats->pad_mask & 4 ? "ON" : "--", stats->pad_mask & 8 ? "ON" : "--");
+        snprintf(pads, sizeof pads, "AUDIO %u   PADS %c %c %c %c", stats->audio_peak,
+                 stats->pad_mask & 1 ? '1' : '-', stats->pad_mask & 2 ? '2' : '-',
+                 stats->pad_mask & 4 ? '3' : '-', stats->pad_mask & 8 ? '4' : '-');
         snprintf(logs, sizeof logs, "LOGS   %.26s", stats->log_status ? stats->log_status : "OFF");
-        const char *lines[] = {stage, pc, game, timing, graphics, pads, logs};
-        // Keep the race position visible, then use the free left margin
-        // beside the centred results table once it replaces the race HUD.
-        if (stats->layout == FRAME_WIDE_RESULTS)
-            hud_panel(c, 12, 216, 1, COUNT(lines), lines);
-        else
-            hud_panel(c, stats->layout == FRAME_WIDE ? 340 : 24, 420, 2, COUNT(lines), lines);
+        if (stats->layout == FRAME_WIDE_RESULTS) {
+            // The standings leave a 240-pixel margin.
+            const char *lines[] = {stage, game, timing, graphics, pads, logs};
+            UiRect r = {EDGE, 24, 216, 10 + 10 * COUNT(lines)};
+            panels.rects[panels.count++] = r;
+            hud_panel(c, r);
+            for (int i = 0; i < COUNT(lines); ++i)
+                ui_text(pixels, stride, r.x + 8, r.y + 8 + 10 * i, 1, 0xffe0e0e0, lines[i]);
+        } else {
+            UiRect r = {EDGE, TOP, 756, BAR};
+            panels.rects[panels.count++] = r;
+            hud_panel(c, r);
+            const char *top[] = {game, timing, graphics};
+            const char *bottom[] = {stage, pads, logs};
+            const int offset[] = {8, 294, 512};
+            for (int i = 0; i < COUNT(offset); ++i) {
+                int x = r.x + offset[i];
+                if (i) fill(c, x - 9, r.y + 4, 1, r.h - 8, 0xff585858);
+                label(c, x, r.y + 13, 14, white, top[i]);
+                label(c, x, r.y + 26, 14, 0xffd0d0d0, bottom[i]);
+            }
+        }
     }
+    return panels;
 }

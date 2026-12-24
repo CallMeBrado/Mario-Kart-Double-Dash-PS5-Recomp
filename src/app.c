@@ -448,16 +448,15 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
             ui_label(dst,stride,230,550,38,0xffffffff,"Game startup failed. Check the local boot log.");
         return;
     }
-    ui_draw(&app.ui,dst,stride,&app.stats);
+    UiPanels panels=ui_draw(&app.ui,dst,stride,&app.stats);
 #ifdef MKDD_OPENGL
     /* Only the opaque panels are transferred. Leave the 3D image on the GPU. */
-    if (app.ui.open) gl_display_overlay(dst,480,200,960,680);
-    if (app.ui.show_fps && ui_rendered_fps(&app.stats)>0.f)
-        gl_display_overlay(dst,app.stats.layout==FRAME_WIDE ? 1624 : 1768,24,128,30);
-    if (app.ui.show_debug) {
-        if (app.stats.layout==FRAME_WIDE_RESULTS) gl_display_overlay(dst,12,24,216,80);
-        else gl_display_overlay(dst,app.stats.layout==FRAME_WIDE ? 340 : 24,24,420,150);
+    for (int i=0;i<panels.count;++i) {
+        UiRect r=panels.rects[i];
+        gl_display_overlay(dst,r.x,r.y,r.w,r.h);
     }
+#else
+    (void)panels;
 #endif
 #ifdef MKDD_GUEST
     boot_progress(dst,stride,now,vi,gx);

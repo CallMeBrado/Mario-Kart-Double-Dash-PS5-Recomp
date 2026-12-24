@@ -19,7 +19,7 @@ fi
 python3 -B tools/gl_patch.py "$out/gx_gl.cpp" "$out/shader_keys.h"
 clang -std=gnu11 -O2 $inc -c "$rt/gx/glad/src/gl.c" -o "$out/gl.o"
 clang -std=gnu11 -O2 $inc -c platform/gl_display.c -o "$out/display.o"
-clang -std=gnu11 -O2 $inc tests/gl_display_test.c "$out/gl.o" "$out/display.o" -lEGL -o "$out/display"
+clang -std=gnu11 -O2 $inc tests/gl_display_test.c src/ui.c "$out/gl.o" "$out/display.o" -lEGL -o "$out/display"
 "$out/display"
 clang++ -std=c++20 -O2 $inc -ffunction-sections -fdata-sections -Wl,--gc-sections \
     tests/gl_render_test.cpp guest/gl_render.cpp "$out/gx_gl.cpp" "$rt/gx/shadergen.cpp" \

@@ -240,8 +240,7 @@ int main(int argc, char **argv) {
            "mean interpolated %.2f fps, mean rendered %.2f fps\n",
            rate,elapsed>0 ? gx/elapsed : 0,hz,elapsed>0 ? interp/elapsed : 0,elapsed>0 ? (gx+interp)/elapsed : 0);
     int ok=gx>5 && vi>5 && visible>500 && rate>56 && rate<63 &&
-           (screen[24*1920+24]==0xff585858 || screen[24*1920+340]==0xff585858 ||
-            screen[24*1920+12]==0xff585858);
+           screen[24*1920+12]==0xff585858;
     if (ports>1 && seconds>=30 && !players_at) {
         fprintf(stderr,"Failed to recognize the player selection screen\n");
         ok=0;

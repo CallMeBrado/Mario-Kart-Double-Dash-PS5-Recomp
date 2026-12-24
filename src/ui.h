@@ -37,8 +37,11 @@ void ui_init(Ui *ui, const char *ini_path);
 /* Poll with raw DualSense bits. A nonzero return consumes the pad for this tick. */
 int ui_input(Ui *ui, uint32_t buttons, uint64_t now_us);
 
+/* The GL path uploads exactly the opaque panels drawn into the BGRA canvas. */
+typedef struct { int x, y, w, h; } UiRect;
+typedef struct { UiRect rects[3]; int count; } UiPanels;
 /* Draw into 1920x1080 BGRA. Stride in pixels. Colors are 0xffRRGGBB. */
-void ui_draw(const Ui *ui, uint32_t *pixels, int stride, const UiStats *stats);
+UiPanels ui_draw(const Ui *ui, uint32_t *pixels, int stride, const UiStats *stats);
 /* Proportional ASCII, size in pixels, y at the baseline. */
 void ui_label(uint32_t *pixels, int stride, int x, int baseline, int size,
               uint32_t color, const char *text);

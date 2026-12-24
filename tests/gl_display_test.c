@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "gl_display.h"
+#include "ui.h"
 #include <glad/gl.h>
 #include <assert.h>
 #include <stdio.h>
@@ -42,6 +43,29 @@ int main(void)
         for (int y=4;y<24;y+=8) {
             glReadPixels(60,h-1-y*h/1080,1,1,GL_RGBA,GL_UNSIGNED_BYTE,&pixel);
             assert(pixel==(y==12 ? 0xffffffff : 0xff00ff00));
+        }
+        // Read the composited framebuffer. The game's capture texture
+        // intentionally excludes the port's HUD.
+        gl_display_game(tex,1,0,0);
+        Ui ui;
+        ui_init(&ui,NULL);
+        ui.show_debug=1;
+        UiStats stats={.gx_fps=60,.interpolated_fps=60,.layout=FRAME_WIDE};
+        UiPanels hud=ui_draw(&ui,pixels,1920,&stats);
+        assert(hud.count==2);
+        for (int i=0;i<hud.count;++i) {
+            UiRect r=hud.rects[i];
+            gl_display_overlay(pixels,r.x,r.y,r.w,r.h);
+        }
+        for (int side=0;side<2;++side) {
+            int edge=side ? h*16/9-1 : 0, step=side ? -1 : 1;
+            int y=h-1-16*h/1080;
+            glReadPixels(edge+step*6*h/1080,y,1,1,GL_RGBA,GL_UNSIGNED_BYTE,&pixel);
+            assert(pixel==0xffff0000);
+            glReadPixels(edge+step*15*h/1080,y,1,1,GL_RGBA,GL_UNSIGNED_BYTE,&pixel);
+            assert(pixel==0xff101010);
+            glReadPixels(edge+step*80*h/1080,h-1-36*h/1080,1,1,GL_RGBA,GL_UNSIGNED_BYTE,&pixel);
+            assert(pixel==0xffff0000);
         }
         assert(gl_display_swap(pixels)==0);
         gl_display_game(tex,0,2,2);
