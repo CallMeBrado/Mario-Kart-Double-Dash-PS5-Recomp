@@ -162,6 +162,7 @@ private:
         LayeredBias, LayeredBiasReverse, BiasTextureAlpha, BiasRasterAlpha,
         TextureAlpha, PaletteAlpha, RaceFlash, PaletteModulate,
         CourseModulate, TextureBias, TextureTint, PaletteAdd,
+        Icon, IconLayers, LitIcon,
         Highlight, Shadow, DepthBand, DepthAbove
     };
     Program program = Program::General;
@@ -247,6 +248,12 @@ private:
         switch (program) {
         case Program::Palette:
             return with_alpha(mix(a, b, t0), mul(t0, raster));
+        case Program::Icon:
+            return mix(a,b,t0);
+        case Program::IconLayers:
+            return add(mul(a,t0),mul(t1,b));
+        case Program::LitIcon:
+            return with_alpha(add(mul(t0,raster),a),mul(t0,b));
         case Program::PaletteAdd: {
             auto layer = mul(t1, repeat(lanes(overlay_hi)));
             return with_alpha(add(mix(a, b, t0), layer), mul(t0, raster));
@@ -325,6 +332,21 @@ private:
             return;
         }
         if (s.textured && s.tex_swap == 0xe4 && s.ras_swap == 0xe4) {
+            // Character and kart icons. The single-texture variant reads
+            // A0 as a signed register, then clamps it for the final alpha.
+            if (count==1 && s.color==0x08428f && s.alpha==0x08ff90) {
+                uint32_t alpha=uint32_t(std::clamp(initial[1][3],0,255))<<24;
+                material0=lanes((pack(initial[2])&0xffffff)|alpha);
+                material1=lanes((pack(initial[1])&0xffffff)|alpha);
+                program=Program::Icon;
+                return;
+            }
+            if (count==1 && s.color==0x08f8a2 && s.alpha==0x08f0f0 && s.channel==0) {
+                material0=_mm_set_epi16(0,0,0,0,0,initial[1][2],initial[1][1],initial[1][0]);
+                material1=lanes(pack(initial[1]));
+                program=Program::LitIcon;
+                return;
+            }
             // Split-screen course surfaces use RAS*TEX and zero alpha.
             // TEX supplies the rounded weight, so the order matters.
             if (count==1 && s.channel==0 && s.color==0x08fa8f && s.alpha==0x00fff0) {
@@ -378,6 +400,15 @@ private:
             }
             if (count >= 2 && stages[1].textured && stages[1].tex_swap == 0xe4) {
                 const auto &b = stages[1];
+                if (count==2 && s.color==0x08f48f && (s.alpha==0x08ea70 || s.alpha==0x08ffc0) &&
+                    b.color==0x08f820 && b.alpha==0x00ff80) {
+                    uint32_t base=pack(initial[2]);
+                    if (s.alpha==0x08ffc0) base|=0xff000000;
+                    material0=lanes(base);
+                    material1=lanes(pack(initial[1])&0xffffff);
+                    program=Program::IconLayers;
+                    return;
+                }
                 if (count==2 && s.channel==0 && s.color==0x08248f && s.alpha==0x08f2f0 &&
                     b.color==0x08f8e0 && b.alpha==0x00ff80) {
                     material0=lanes(pack(initial[1]));
@@ -606,6 +637,9 @@ public:
             auto bias = _mm256_broadcastq_epi64(material0);
             return _mm256_packus_epi16(add(lo(tex0), bias), add(hi(tex0), bias));
         }
+        case Program::Icon:
+        case Program::IconLayers:
+        case Program::LitIcon:
         case Program::TextureTint:
         case Program::PaletteAdd:
         case Program::RaceFlash:
@@ -720,6 +754,9 @@ public:
         case Program::TextureBias:
             result = rgba8(add(lanes(tex[0]), material0));
             break;
+        case Program::Icon:
+        case Program::IconLayers:
+        case Program::LitIcon:
         case Program::TextureTint:
         case Program::PaletteAdd:
         case Program::RaceFlash:
