@@ -1,0 +1,12 @@
+services:
+  races:
+    build: .
+    user: "10001:10001"
+    ports:
+      - "${RACE_BIND:-127.0.0.1}:31942:31942/tcp"
+    volumes:
+      - race_profiles:/data
+    restart: unless-stopped
+
+volumes:
+  race_profiles:

@@ -1,0 +1,130 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* One native client per process. No game image or profile data required. */
+#include "net_client.h"
+#include "netplay.h"
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+static OnlineView view;
+static unsigned ballot[4];
+
+static void wait_for(unsigned phase, unsigned count)
+{
+    for (unsigned i = 0; i < 5000; ++i) {
+        net_poll(&view);
+        if (view.phase == phase && view.count == count) {
+            if (phase == NET_VOTE) {
+                for (unsigned j = 0; j < 4; ++j) {
+                    ballot[j] = view.choices[j];
+                    assert(ballot[j] >= 1 && ballot[j] <= 16);
+                    for (unsigned k = 0; k < j; ++k) assert(ballot[k] != ballot[j]);
+                }
+            } else if (phase == NET_LOAD || phase == NET_RESULTS) {
+                assert(!memcmp(ballot, view.choices, sizeof ballot));
+                assert(view.track == ballot[3]);
+            }
+            return;
+        }
+        if (view.phase == NET_ERROR) break;
+        usleep(1000);
+    }
+    fprintf(stderr, "Wanted phase %u, got %u (%s)\n", phase, view.phase, view.error);
+    exit(1);
+}
+
+/* Arrival order may change between races. Profile eight should keep its XP. */
+static unsigned roster(unsigned done)
+{
+    unsigned seen = 0, winner = 8;
+    assert(view.count == 8 && view.size == 8 && view.seat < 8);
+    for (unsigned i = 0; i < 8; i++) {
+        const Racer *p = &view.players[i];
+        unsigned id = 0;
+        assert(sscanf(p->name, "Racer%7u", &id) == 1 && id >= 1 && id <= 8);
+        seen |= 1u << id;
+        if (id == 8) winner = i;
+        assert(p->xp == done * (id == 8 ? 50 : 25));
+        assert(p->level == 1 + p->xp / 100);
+        if (view.phase != NET_VOTE) assert(p->vote == (id == 1 ? 2 : 4));
+    }
+    assert(seen == 0x1fe);
+    return winner;
+}
+
+/* The Python peer leaves after the relay emits frame 2. Check the exact
+ * cutover tick even when the worker has already received the BOT marker. */
+static void handoff(void)
+{
+    wait_for(NET_VOTE, 2);
+    assert(view.size == 8 && view.seat == 1);
+    net_vote(4);
+    wait_for(NET_LOAD, 2);
+    assert(view.size == 2 && view.seat == 1);
+    assert(net_grid());
+    for (unsigned t = 0; t < 8; ++t) {
+        uint16_t inputs[8];
+        assert(net_input(42, inputs));
+        assert(net_cpus() == (t >= 3));
+        assert(inputs[0] == (t < 3 ? 10 + t : 0));
+        assert(inputs[1] == (t < 2 ? 0 : 42));
+    }
+    net_finish(1);
+    wait_for(NET_RESULTS, 2);
+    assert(view.cpu_mask == 1 && !strcmp(view.players[0].name, "CPU_1"));
+    assert(!view.players[0].xp && view.players[1].xp == 50);
+}
+
+int main(int argc, char **argv)
+{
+    assert(argc == 4);
+    unsigned id = atoi(argv[2]), done = atoi(argv[3]);
+    NetProfile profile = {.host = "127.0.0.1", .port = atoi(argv[1])};
+    snprintf(profile.name, sizeof profile.name, "Racer%07u", id);
+    snprintf(profile.key, sizeof profile.key, "%032x", id);
+    assert(net_open(&profile, 8));
+    if (!id) {
+        wait_for(NET_ERROR, 0);
+        assert(!net_ports() && !view.count);
+        assert(strstr(view.error, done ? "timed out" : "Invalid server message"));
+    } else if (done == 2) {
+        wait_for(NET_VOTE, 1);
+        assert(!view.seconds && view.players[0].level == 2 && view.players[0].xp == 100);
+        net_vote(2);
+        for (unsigned i = 0; i < 2000 && !view.players[0].vote; ++i) {
+            usleep(1000);
+            net_poll(&view);
+        }
+        assert(view.phase == NET_VOTE && !view.seconds && view.players[0].vote == 2);
+    } else if (done == 3) {
+        handoff();
+    } else {
+        wait_for(NET_VOTE, 8);
+        unsigned winner = roster(done);
+        assert(!strcmp(view.players[view.seat].name, profile.name));
+        net_vote(id == 1 ? 2 : 4);
+        wait_for(NET_LOAD, 8);
+        NetPlan plan;
+        assert(net_plan(&plan) && plan.size == 8 && net_ports() == 8);
+        assert(plan.seed && plan.track == ballot[3] && plan.seat == view.seat && roster(done) == winner);
+        assert(net_grid());
+        net_check(plan.seed);
+        /* Two neutral ticks, then wrap the eight-frame queue several times.
+         * Set the forbidden pause bit on every input and check it is stripped. */
+        for (unsigned t = 0; t < 32; ++t) {
+            uint16_t inputs[8];
+            assert(net_input(0x8080 | (plan.seat << 8) | t, inputs));
+            assert(net_ticks() == t + 1);
+            for (unsigned i = 0; i < 8; ++i)
+                assert(inputs[i] == (t < 2 ? 0 : (0x8000 | (i << 8) | (t - 2))));
+        }
+        net_finish(winner);
+        wait_for(NET_RESULTS, 8);
+        assert(!net_ports() && view.winner == winner && roster(done + 1) == winner);
+    }
+    net_close();
+    net_poll(&view);
+    assert(view.phase == NET_OFF);
+}

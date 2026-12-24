@@ -1,0 +1,23 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#pragma once
+#include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Game thread. The player menu owns launch, the race owns all input ticks. */
+typedef struct { unsigned size, track, seed, seat; } NetPlan;
+void net_menu(int here);
+unsigned net_ports(void);
+unsigned net_ticks(void);
+int net_plan(NetPlan *plan);
+void net_fail(const char *reason);
+int net_grid(void);
+int net_input(uint16_t local, uint16_t frame[8]);
+unsigned net_cpus(void);
+void net_check(unsigned state);
+void net_finish(unsigned winner);
+
+#ifdef __cplusplus
+}
+#endif

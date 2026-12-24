@@ -1,0 +1,30 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#pragma once
+#include "ui.h"
+
+enum {
+    NET_OFF, NET_SEARCH, NET_VOTE, NET_LOAD, NET_RACE, NET_RESULTS,
+    NET_HINT, NET_SELECT, NET_CONNECT, NET_ERROR
+};
+typedef struct {
+    char name[13];
+    unsigned level, xp, vote;
+} Racer;
+typedef struct {
+    unsigned phase, seconds, seat, size, count, track, seed;
+    Racer players[8];
+    unsigned cursor, winner, cpu_mask;
+    unsigned choices[4]; /* One-based course IDs, in ballot order. */
+    char error[80];
+} OnlineView;
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+UiRect online_draw(const OnlineView *view, uint32_t *pixels, int stride);
+const OnlineView *online_view(void);
+int online_update(uint32_t buttons, uint64_t now, const char *data, int32_t user, int allow);
+void online_stop(void);
+#ifdef __cplusplus
+}
+#endif

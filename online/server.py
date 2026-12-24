@@ -1,0 +1,358 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Trusted LAN matchmaking and ordered controller relay, protocol 3."""
+import argparse
+import asyncio
+import hashlib
+import math
+import re
+import secrets
+import sqlite3
+import time
+from collections import deque
+from pathlib import Path
+
+VOTE, LOAD, RACE, RESULTS = range(2, 6)
+MAX_CLIENTS = 64
+MAX_AHEAD = 8
+MAX_XP = 9999
+STALL_SECONDS = 1.3
+
+
+class Invalid(Exception):
+    """One error code suitable for returning to the peer."""
+
+
+def number(token, limit):
+    if len(token) > 10 or not token.isdigit() or int(token) > limit:
+        raise Invalid("RANGE")
+    return int(token)
+
+
+class Player:
+    def __init__(self, writer):
+        self.writer = writer
+        self.cpu = False
+        self.vote = 0
+        self.ready = False
+        self.pads = deque()
+        self.finish = None
+
+    def send(self, line):
+        if not self.cpu and not self.writer.is_closing():
+            if self.writer.transport.get_write_buffer_size() > 32768:
+                self.writer.transport.abort()
+                return
+            self.writer.write((line + "\n").encode("ascii"))
+
+    def status(self):
+        return f"{self.name} {1 + self.xp // 100} {self.xp} {self.vote}"
+
+
+class Room:
+    def __init__(self, size, db):
+        self.size = size
+        self.db = db
+        self.players = []
+        self.phase = VOTE
+        # Clients vote by one-based slot. Course IDs follow cup order.
+        self.choices = secrets.SystemRandom().sample(range(1, 17), 4)
+        self.vote_deadline = self.blocked_since = 0
+        self.deadline = self.course = self.seed = self.tick = 0
+        self.checks = {}
+
+    def add(self, player):
+        self.players.append(player)
+        now = time.monotonic()
+        if len(self.players) == 2:
+            self.vote_deadline = self.deadline = now + 60
+        if len(self.players) == self.size:
+            self.deadline = min(self.vote_deadline, now + 5)
+        self.state()
+
+    def state(self):
+        left = max(0, math.ceil(self.deadline - time.monotonic()))
+        choices = " ".join(map(str, self.choices))
+        roster = " ".join(p.status() for p in self.players)
+        for i, p in enumerate(self.players):
+            p.send(f"STATE {self.phase} {left} {i} {self.size} {len(self.players)} "
+                   f"{self.course} {self.seed} {choices} {roster}")
+
+    def close(self, code=None):
+        self.phase = 0
+        for p in self.players:
+            if code:
+                p.send("ERROR " + code)
+            p.writer.close()
+
+    def leave(self, player):
+        if self.phase == VOTE:
+            self.players.remove(player)
+            if not self.players:
+                self.close()
+                return
+            if len(self.players) == 1:
+                self.vote_deadline = 0
+            self.deadline = self.vote_deadline
+            self.state()
+        elif self.phase in (LOAD, RACE) and not player.cpu:
+            self.replace([player])
+        # Keep the final standings in seat order until the results timeout.
+        elif self.phase == RESULTS and all(p.writer.is_closing() for p in self.players):
+            self.close()
+
+    def replace(self, departed):
+        # Preserve every seat after course selection. No queued input from
+        # the old controller may reach or follow the bot's activation tick.
+        for p in departed:
+            p.writer.close()
+            p.cpu = p.ready = True
+            p.name = f"CPU_{self.players.index(p)+1}"
+            p.xp = p.vote = 0
+            p.pads.clear()
+            p.finish = None
+        if all(p.cpu for p in self.players):
+            self.close()
+            return
+        for p in departed:
+            for peer in self.players:
+                peer.send(f"BOT {self.tick} {self.players.index(p)}")
+        if self.phase == LOAD:
+            self.start_if_ready()
+        elif self.award_if_finished():
+            return
+        self.state()
+        if self.phase == RACE:
+            self.flush_pads()
+
+    def start_loading(self):
+        self.size = len(self.players)
+        votes = [p.vote for p in self.players]
+        totals = [votes.count(slot) for slot in range(1, 5)]
+        highest = max(totals)
+        self.course = secrets.choice([track for track, n in zip(self.choices, totals) if n == highest])
+        self.seed = secrets.randbelow(0xffffffff) + 1
+        self.phase = LOAD
+        self.deadline = time.monotonic() + 120
+
+    def start_if_ready(self):
+        if all(p.ready for p in self.players):
+            self.phase = RACE
+            self.deadline = time.monotonic() + 10
+
+    def heartbeat(self):
+        now = time.monotonic()
+        if self.phase == RACE and self.blocked_since and now - self.blocked_since >= STALL_SECONDS:
+            stalled = [p for p in self.players if not p.cpu and not p.pads and p.finish is None]
+            if stalled:
+                self.replace(stalled)
+                return
+        if self.deadline and now >= self.deadline:
+            if self.phase == VOTE:
+                self.start_loading()
+            else:
+                self.close(None if self.phase == RESULTS else "TIMEOUT")
+                return
+        self.state()
+
+    def pad(self, player, tick, value):
+        if len(player.pads) >= MAX_AHEAD or tick != self.tick + len(player.pads):
+            raise Invalid("ORDER")
+        player.pads.append(value)
+        self.flush_pads()
+
+    def flush_pads(self):
+        # A handoff can release multiple ticks. At most MAX_AHEAD real
+        # samples are buffered and each iteration always consumes one.
+        active = [p for p in self.players if not p.cpu]
+        while active and all(p.pads for p in active):
+            inputs = " ".join("0" if p.cpu else str(p.pads.popleft()) for p in self.players)
+            for p in self.players:
+                p.send(f"FRAME {self.tick} {inputs}")
+            self.tick += 1
+            self.blocked_since = 0
+            self.deadline = time.monotonic() + 10
+        if not any(p.pads for p in active):
+            self.blocked_since = 0
+        elif not self.blocked_since:
+            self.blocked_since = time.monotonic()
+
+    def check(self, tick, value):
+        if not self.tick - 64 <= tick <= self.tick + MAX_AHEAD:
+            raise Invalid("ORDER")
+        if self.checks.setdefault(tick, value) != value:
+            self.close("DESYNC")
+        if len(self.checks) > 65 + MAX_AHEAD:
+            del self.checks[min(self.checks)]
+
+    def finish(self, player, seat):
+        if not self.tick:
+            raise Invalid("ORDER")
+        if any(p.finish is not None and p.finish != seat for p in self.players):
+            self.close("DESYNC")
+            return
+        player.finish = seat
+        self.award_if_finished()
+
+    def award_if_finished(self):
+        active = [p for p in self.players if not p.cpu]
+        if not active or any(p.finish is None or p.writer.is_closing() for p in active):
+            return False
+        seat = active[0].finish
+        # No profile rows for aborted races. Apply all awards together once.
+        try:
+            with self.db:
+                for i, p in enumerate(self.players):
+                    if not p.cpu:
+                        p.xp = min(MAX_XP, p.xp + (50 if i == seat else 25))
+                        self.db.execute("INSERT OR REPLACE INTO profiles VALUES (?, ?)", (p.key, p.xp))
+        except sqlite3.Error:
+            self.close("STORAGE")
+            return True
+        self.phase = RESULTS
+        self.deadline = time.monotonic() + 60
+        self.state()
+        return True
+
+    def command(self, p, words):
+        if words == ["PING"]:
+            return
+        # A retry or a final burst of queued inputs can cross the results
+        # broadcast. Never reopen the race or grant a second award.
+        if self.phase == RESULTS:
+            if words == ["FINISH", str(p.finish)]:
+                return
+            if len(words) == 3 and words[0] in ("PAD", "SYNC"):
+                number(words[1], 0xffffffff)
+                number(words[2], 65535 if words[0] == "PAD" else 0xffffffff)
+                return
+            raise Invalid("COMMAND")
+        if len(words) == 2 and words[0] == "VOTE" and self.phase in (VOTE, LOAD):
+            vote = number(words[1], 4)
+            if not vote:
+                raise Invalid("RANGE")
+            # A last-second change may have crossed the loading notification.
+            if self.phase == LOAD or p.vote == vote:
+                return
+            p.vote = vote
+            if len(self.players) == self.size and all(peer.vote for peer in self.players):
+                self.start_loading()
+            self.state()
+        elif self.phase == LOAD and words == ["READY"]:
+            p.ready = True
+            self.start_if_ready()
+            if self.phase == RACE:
+                self.state()
+        elif self.phase == RACE and len(words) == 3 and words[0] == "PAD":
+            self.pad(p, number(words[1], 0xffffffff), number(words[2], 65535))
+        elif self.phase == RACE and len(words) == 3 and words[0] == "SYNC":
+            self.check(number(words[1], 0xffffffff), number(words[2], 0xffffffff))
+        elif self.phase == RACE and len(words) == 2 and words[0] == "FINISH":
+            self.finish(p, number(words[1], self.size - 1))
+        else:
+            raise Invalid("COMMAND")
+
+
+class Relay:
+    def __init__(self, db):
+        self.db = db
+        db.execute("CREATE TABLE IF NOT EXISTS profiles (key BLOB PRIMARY KEY, xp INTEGER NOT NULL)")
+        self.keys = set()
+        self.rooms = set()
+        self.clients = 0
+
+    def join(self, player, words):
+        if (len(words) != 5 or words[:2] != ["HELLO", "3"]
+                or not re.fullmatch("[0-9a-f]{32}", words[2])
+                or not re.fullmatch("[A-Za-z0-9_]{1,12}", words[3])
+                or not re.fullmatch("[2-8]", words[4])):
+            raise Invalid("HELLO")
+        key = hashlib.sha256(words[2].encode("ascii")).digest()
+        if key in self.keys:
+            raise Invalid("DUPLICATE")
+        row = self.db.execute("SELECT xp FROM profiles WHERE key=?", (key,)).fetchone()
+        player.xp = row[0] if row else 0
+        player.name = words[3]
+        player.key = key
+        self.keys.add(key)
+        size = int(words[4])
+        room = next((r for r in self.rooms if r.size == size and r.phase == VOTE
+                     and len(r.players) < size and (not r.deadline or time.monotonic() < r.deadline)), None)
+        if room is None:
+            room = Room(size, self.db)
+            self.rooms.add(room)
+        room.add(player)
+        return room
+
+    async def client(self, reader, writer):
+        player = Player(writer)
+        room = None
+        self.clients += 1
+        try:
+            if self.clients > MAX_CLIENTS:
+                raise Invalid("BUSY")
+            second = count = 0
+            while not writer.is_closing():
+                line = await asyncio.wait_for(reader.readline(), timeout=10)
+                if not line or writer.is_closing():
+                    return
+                if not line.endswith(b"\n") or not line.isascii():
+                    raise Invalid("FORMAT")
+                now = int(time.monotonic())
+                if now != second:
+                    second, count = now, 0
+                count += 1
+                if count > 300:
+                    raise Invalid("RATE")
+                words = line[:-1].decode("ascii").split(" ")
+                if room is None:
+                    room = self.join(player, words)
+                else:
+                    room.command(player, words)
+                await asyncio.wait_for(writer.drain(), timeout=2)
+        except Invalid as exc:
+            player.send(f"ERROR {exc}")
+            if room and room.phase in (LOAD, RACE):
+                writer.close()
+                room.close("LEFT")
+        except ValueError:  # Line over the stream limit
+            if room and room.phase in (LOAD, RACE):
+                room.close("FORMAT")
+        except (OSError, asyncio.TimeoutError):
+            pass
+        except sqlite3.Error:
+            player.send("ERROR STORAGE")
+        finally:
+            writer.close()
+            self.clients -= 1
+            if room is not None:
+                self.keys.remove(player.key)
+                room.leave(player)
+                if not room.phase:
+                    self.rooms.discard(room)
+
+
+async def serve(args):
+    args.db.parent.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(args.db, timeout=0.25)
+    try:
+        relay = Relay(db)
+        async with await asyncio.start_server(relay.client, args.host, args.port, limit=128):
+            print(f"Listening on {args.host}:{args.port}", flush=True)
+            while True:
+                await asyncio.sleep(1)
+                for room in relay.rooms:
+                    if room.phase:
+                        room.heartbeat()
+    finally:
+        db.close()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=31942)
+    parser.add_argument("--db", type=Path, default=Path("build/online-server/profiles.sqlite3"))
+    try:
+        asyncio.run(serve(parser.parse_args()))
+    except KeyboardInterrupt:
+        pass

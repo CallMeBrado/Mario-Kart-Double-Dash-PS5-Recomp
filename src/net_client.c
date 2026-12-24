@@ -1,0 +1,380 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include "net_client.h"
+#include "netplay.h"
+#include <arpa/inet.h>
+#include <errno.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <poll.h>
+#include <pthread.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <time.h>
+#include <unistd.h>
+
+/* One TCP worker per match. No socket work or display clock in the
+ * simulation. At most two future controller samples are in flight. */
+static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
+static _Atomic unsigned ports,at_menu,cpus;
+static pthread_t thread;
+static bool started;
+static struct {
+    OnlineView view;
+    struct sockaddr_in address;
+    char sends[1024];
+    unsigned length,received,consumed,sent;
+    uint16_t frames[8][8];
+    unsigned cpu_tick[8];
+    bool ready,finished;
+} linkup;
+
+static uint64_t millis(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC,&t);
+    return (uint64_t)t.tv_sec*1000 + t.tv_nsec/1000000;
+}
+
+void net_menu(int here) { at_menu=here; }
+int net_at_menu(void) { return at_menu!=0; }
+unsigned net_ports(void) { return ports; }
+unsigned net_cpus(void) { return cpus; }
+
+unsigned net_ticks(void) {
+    pthread_mutex_lock(&lock);
+    unsigned n=linkup.consumed;
+    pthread_mutex_unlock(&lock);
+    return n;
+}
+
+static bool live(void) {
+    unsigned p=linkup.view.phase;
+    return (p>=NET_SEARCH && p<=NET_RACE) || p==NET_CONNECT;
+}
+
+static void fail(const char *reason) {
+    if (!live()) return;
+    ports=0;
+    linkup.view.phase=NET_ERROR;
+    snprintf(linkup.view.error,sizeof linkup.view.error,"%s",reason);
+}
+
+void net_fail(const char *reason) {
+    pthread_mutex_lock(&lock);
+    fail(reason);
+    pthread_mutex_unlock(&lock);
+}
+
+static void enqueue(const char *fmt,unsigned a,unsigned b) {
+    size_t room=sizeof linkup.sends-linkup.length;
+    int n=snprintf(linkup.sends+linkup.length,room,fmt,a,b);
+    if (n<0 || (size_t)n>=room) fail("Server stopped reading. Race ended.");
+    else linkup.length+=n;
+}
+
+int net_valid_name(const char *s) {
+    size_t n=strspn(s,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_");
+    return n>0 && n<=12 && !s[n];
+}
+
+static bool number(const char *s,unsigned limit,unsigned *value) {
+    uint64_t n=0;
+    if (!s || !*s) return false;
+    for (;*s;s++) {
+        if (*s<'0'||*s>'9') return false;
+        n=n*10+(*s-'0');
+        if (n>limit) return false;
+    }
+    *value=(unsigned)n;
+    return true;
+}
+
+/* Validate a complete line, including count and seat, before publishing it.
+ * All server strings except the restricted display names stay off the UI. */
+static bool message(char *line) {
+    char *v[44];
+    unsigned n=0;
+    for (;;) {
+        if (n==44 || !*line) return false;
+        v[n++]=line;
+        line=strchr(line,' ');
+        if (!line) break;
+        *line++=0;
+    }
+    OnlineView *old=&linkup.view;
+    if (n==2 && !strcmp(v[0],"ERROR")) {
+        fail(!strcmp(v[1],"DESYNC") ? "Race went out of sync. No XP awarded." :
+             !strcmp(v[1],"DUPLICATE") ? "This profile is already connected." :
+             !strcmp(v[1],"TIMEOUT") ? "Match timed out. Please try again." :
+             "Server ended the match.");
+        return true;
+    }
+    if (!strcmp(v[0],"BOT")) {
+        unsigned tick,seat;
+        if (n!=3 || (old->phase!=NET_LOAD && old->phase!=NET_RACE) ||
+            !number(v[1],UINT32_MAX,&tick) || tick!=linkup.received ||
+            !number(v[2],old->size-1,&seat) || seat==old->seat ||
+            (old->cpu_mask & (1u<<seat))) return false;
+        // This marker precedes the first affected FRAME on every socket.
+        // Each guest switches at that tick, independent of queued inputs.
+        linkup.cpu_tick[seat]=tick;
+        old->cpu_mask|=1u<<seat;
+        return true;
+    }
+    if (!strcmp(v[0],"FRAME")) {
+        unsigned tick;
+        if (old->phase!=NET_RACE || n!=old->size+2 || !number(v[1],UINT32_MAX,&tick) ||
+            tick!=linkup.received || tick>=linkup.sent || tick-linkup.consumed>=8) return false;
+        for (unsigned i=0;i<old->size;i++) {
+            unsigned packed;
+            if (!number(v[2+i],65535,&packed)) return false;
+            linkup.frames[tick%8][i]=(uint16_t)(packed & 0xff7f);
+        }
+        linkup.received++;
+        return true;
+    }
+    OnlineView s={0};
+    if (strcmp(v[0],"STATE") || n<16 || !number(v[1],5,&s.phase) || !s.phase ||
+        !number(v[2],121,&s.seconds) || !number(v[3],7,&s.seat) ||
+        !number(v[4],8,&s.size) || s.size<2 || !number(v[5],s.size,&s.count) ||
+        s.seat>=s.count || n!=12+4*s.count || !number(v[6],16,&s.track) ||
+        !number(v[7],UINT32_MAX,&s.seed)) return false;
+    unsigned ballot=0;
+    for (unsigned i=0;i<4;i++) {
+        if (!number(v[8+i],16,&s.choices[i]) || !s.choices[i] ||
+            (ballot&(1u<<s.choices[i])) ||
+            (old->phase!=NET_CONNECT && old->choices[i]!=s.choices[i])) return false;
+        ballot|=1u<<s.choices[i];
+    }
+    if (s.phase==NET_VOTE ? s.track || s.seed : !(ballot&(1u<<s.track))) return false;
+    if (s.phase<NET_VOTE || (s.phase!=NET_VOTE && s.count!=s.size) ||
+        (s.size!=old->size && !(old->phase==NET_VOTE && s.phase==NET_LOAD &&
+                                s.size==old->count && s.size<old->size)) ||
+        (s.phase>=NET_LOAD && (!s.track || !s.seed)) ||
+        (old->phase==NET_CONNECT ? s.phase>NET_VOTE :
+         s.phase<old->phase || s.phase>old->phase+1) ||
+        (old->phase>=NET_VOTE && old->phase<=NET_RACE && s.phase!=NET_VOTE &&
+         old->seat!=s.seat) ||
+        (old->phase>=NET_LOAD && old->phase<=NET_RACE &&
+         (old->track!=s.track || old->seed!=s.seed)) ||
+        (s.phase==NET_RACE && !linkup.ready) ||
+        (s.phase==NET_RESULTS && !linkup.finished)) return false;
+    for (unsigned i=0;i<s.count;i++) {
+        Racer *p=s.players+i;
+        char **r=v+12+4*i;
+        if (!net_valid_name(r[0]) || !number(r[1],100,&p->level) ||
+            !number(r[2],9999,&p->xp) || p->level!=1+p->xp/100 ||
+            !number(r[3],4,&p->vote)) return false;
+        strcpy(p->name,r[0]);
+    }
+    s.winner=old->winner;
+    s.cpu_mask=old->cpu_mask;
+    *old=s;
+    ports=(s.phase==NET_LOAD || s.phase==NET_RACE) ? s.size : 0;
+    return true;
+}
+
+static int dial(void) {
+    int fd=-1;
+#ifdef SOCK_NONBLOCK
+    fd=socket(AF_INET,SOCK_STREAM|SOCK_NONBLOCK,0);
+#endif
+    if (fd<0) {
+        fd=socket(AF_INET,SOCK_STREAM,0);
+        if (fd<0) return -1;
+        struct timeval t={.tv_sec=3};
+        if (setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&t,sizeof t) ||
+            setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&t,sizeof t)) goto bad;
+    }
+    int yes=1;
+    setsockopt(fd,IPPROTO_TCP,TCP_NODELAY,&yes,sizeof yes);
+    if (connect(fd,(struct sockaddr *)&linkup.address,sizeof linkup.address)) {
+        struct pollfd p={fd,POLLOUT,0};
+        int err=0;
+        socklen_t len=sizeof err;
+        if (errno!=EINPROGRESS || poll(&p,1,3500)<=0 ||
+            getsockopt(fd,SOL_SOCKET,SO_ERROR,&err,&len) || err) goto bad;
+    }
+    return fd;
+bad:
+    close(fd);
+    return -1;
+}
+
+static void *worker(void *unused) {
+    (void)unused;
+    int fd=dial();
+    if (fd<0) {
+        net_fail("Cannot reach the race server. Check your connection.");
+        return NULL;
+    }
+    uint64_t last=millis(),ping=last;
+    char input[512],output[1024];
+    unsigned used=0,pos=0,end=0;
+    for (;;) {
+        uint64_t now=millis();
+        if (now-last>6000) break;
+        pthread_mutex_lock(&lock);
+        bool active=live(),race=linkup.view.phase==NET_RACE;
+        if (active && pos==end) {
+            if (!linkup.length && now-ping>=2000) enqueue("PING\n",0,0);
+            if (linkup.length) {
+                memcpy(output,linkup.sends,linkup.length);
+                end=linkup.length;
+                pos=linkup.length=0;
+                ping=now;
+            }
+        }
+        pthread_mutex_unlock(&lock);
+        if (!active) break;
+        struct pollfd p={fd,POLLIN|(end>pos ? POLLOUT : 0),0};
+        int rc=poll(&p,1,race ? 2 : 15);
+        if (!rc || (rc<0 && errno==EINTR)) continue;
+        if (rc<0 || (p.revents&(POLLERR|POLLNVAL))) break;
+        if (p.revents&POLLOUT) {
+            ssize_t n=send(fd,output+pos,end-pos,MSG_NOSIGNAL);
+            if (n>0) pos+=(unsigned)n;
+            else if (!n || (errno!=EAGAIN && errno!=EINTR)) break;
+        }
+        if (p.revents&(POLLIN|POLLHUP)) {
+            char buf[1024];
+            ssize_t n=recv(fd,buf,sizeof buf,0);
+            if (n<0 && (errno==EAGAIN || errno==EINTR)) continue;
+            if (n<=0) break;
+            pthread_mutex_lock(&lock);
+            for (ssize_t i=0;i<n && live();i++) {
+                if (buf[i]=='\n') {
+                    input[used]=0;
+                    if (!message(input)) fail("Invalid server message. Match ended.");
+                    used=0;
+                    last=millis();
+                } else if (buf[i]<32 || buf[i]>126 || used==sizeof input-1) {
+                    fail("Invalid server message. Match ended.");
+                } else input[used++]=buf[i];
+            }
+            pthread_mutex_unlock(&lock);
+        }
+    }
+    close(fd);
+    net_fail("Lost the race server. Match ended.");
+    return NULL;
+}
+
+void net_close(void) {
+    pthread_mutex_lock(&lock);
+    linkup.view.phase=NET_OFF;
+    ports=0;
+    cpus=0;
+    pthread_mutex_unlock(&lock);
+    if (started) pthread_join(thread,NULL);
+    started=false;
+}
+
+int net_open(const NetProfile *p,unsigned size) {
+    net_close();
+    if (size<2 || size>8 || !p->port || p->port>65535 || !net_valid_name(p->name) ||
+        strlen(p->key)!=32 || strspn(p->key,"abcdef0123456789")!=32) return 0;
+    pthread_mutex_lock(&lock);
+    memset(&linkup,0,sizeof linkup);
+    linkup.address.sin_family=AF_INET;
+    linkup.address.sin_port=htons(p->port);
+    if (inet_pton(AF_INET,p->host,&linkup.address.sin_addr)==1 && linkup.address.sin_addr.s_addr) {
+        linkup.length=snprintf(linkup.sends,sizeof linkup.sends,
+                               "HELLO 3 %s %s %u\n",p->key,p->name,size);
+        linkup.view.phase=NET_CONNECT;
+        linkup.view.size=size;
+        strcpy(linkup.view.players[0].name,p->name);
+        started=pthread_create(&thread,NULL,worker,NULL)==0;
+        if (!started) linkup.view.phase=NET_OFF;
+    }
+    pthread_mutex_unlock(&lock);
+    return started;
+}
+
+void net_poll(OnlineView *view) {
+    pthread_mutex_lock(&lock);
+    unsigned cursor=view->phase==linkup.view.phase ? view->cursor : 0;
+    *view=linkup.view;
+    view->cursor=cursor;
+    pthread_mutex_unlock(&lock);
+}
+
+void net_vote(unsigned track) {
+    pthread_mutex_lock(&lock);
+    if (linkup.view.phase==NET_VOTE && track>=1 && track<=4) enqueue("VOTE %u\n",track,0);
+    pthread_mutex_unlock(&lock);
+}
+
+int net_plan(NetPlan *plan) {
+    if (!ports) return 0;
+    pthread_mutex_lock(&lock);
+    OnlineView *v=&linkup.view;
+    bool loading=v->phase==NET_LOAD;
+    if (loading) *plan=(NetPlan){v->size,v->track,v->seed,v->seat};
+    pthread_mutex_unlock(&lock);
+    return loading;
+}
+
+// Only the guest thread waits, at the grid or when its input buffer runs dry.
+// The display thread remains available for disconnect and timeout messages.
+static bool await_frame(bool grid) {
+    uint64_t until=millis()+(grid ? 10000 : 3000);
+    while ((grid && linkup.view.phase==NET_LOAD) ||
+           (!grid && linkup.view.phase==NET_RACE && linkup.received==linkup.consumed)) {
+        if (millis()>=until) {
+            fail("Timed out waiting for the other racers.");
+            return false;
+        }
+        pthread_mutex_unlock(&lock);
+        struct timespec t={0,500000};
+        nanosleep(&t,NULL);
+        pthread_mutex_lock(&lock);
+    }
+    return linkup.view.phase==NET_RACE;
+}
+
+int net_grid(void) {
+    pthread_mutex_lock(&lock);
+    bool ready=false;
+    if (linkup.view.phase==NET_LOAD && !linkup.ready) {
+        linkup.ready=true;
+        enqueue("READY\n",0,0);
+        ready=await_frame(true);
+        if (ready) for (int i=0;i<2;i++) enqueue("PAD %u 0\n",linkup.sent++,0);
+    }
+    pthread_mutex_unlock(&lock);
+    return ready;
+}
+
+int net_input(uint16_t local,uint16_t frame[8]) {
+    pthread_mutex_lock(&lock);
+    if (linkup.view.phase==NET_RACE) enqueue("PAD %u %u\n",linkup.sent++,local);
+    bool ok=await_frame(false);
+    if (ok) {
+        unsigned mask=linkup.view.cpu_mask;
+        for (unsigned i=0;i<linkup.view.size;i++)
+            if (linkup.cpu_tick[i]>linkup.consumed) mask&=~(1u<<i);
+        cpus=mask;
+        memcpy(frame,linkup.frames[linkup.consumed++%8],sizeof linkup.frames[0]);
+    }
+    pthread_mutex_unlock(&lock);
+    return ok;
+}
+
+void net_check(unsigned state) {
+    pthread_mutex_lock(&lock);
+    if (linkup.view.phase==NET_RACE) enqueue("SYNC %u %u\n",linkup.consumed,state);
+    pthread_mutex_unlock(&lock);
+}
+
+void net_finish(unsigned winner) {
+    pthread_mutex_lock(&lock);
+    if (linkup.view.phase==NET_RACE && !linkup.finished && winner<linkup.view.size) {
+        linkup.view.winner=winner;
+        linkup.finished=true;
+        enqueue("FINISH %u\n",winner,0);
+    }
+    pthread_mutex_unlock(&lock);
+}

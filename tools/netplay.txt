@@ -1,0 +1,7 @@
+--wrap=fn_801598DC
+--wrap=fn_8016A470
+--wrap=fn_801CEC6C
+--wrap=fn_80187980
+--wrap=fn_801CCEE0
+--wrap=fn_8019F74C
+--wrap=fn_801D1410

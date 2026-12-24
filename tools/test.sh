@@ -11,6 +11,10 @@ cc="clang -std=gnu11 $flags"
 cxx="clang++ -std=c++20 $flags"
 $cc tests/ui_test.c src/ui.c -o "$out/ui"
 "$out/ui" "$out/test-$$.ini"
+$cc tests/online_view.c src/ui.c src/online_view.c src/course_preview.c -o "$out/online_view"
+"$out/online_view"
+python3 -B online/test_server.py
+python3 -B tests/net_client.py
 $cc tests/reports_test.c src/reports.c -o "$out/reports"
 "$out/reports"
 $cc -DMKDD_REPORTS_LOOPBACK tests/reports_test.c src/reports.c -o "$out/loopback"

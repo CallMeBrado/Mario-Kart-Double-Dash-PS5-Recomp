@@ -1,0 +1,93 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Run from the project root with python3 -B tests/net_client.py in WSL."""
+import asyncio
+from contextlib import closing
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from online.server import Relay
+
+
+async def run_clients(root, handler, racers, done):
+    async with await asyncio.start_server(handler, "127.0.0.1", 0, limit=128) as listener:
+        port = listener.sockets[0].getsockname()[1]
+        peers = []
+        try:
+            for racer in racers:
+                peers.append(await asyncio.create_subprocess_exec(
+                    root / "client", str(port), str(racer), str(done), cwd=root))
+            codes = await asyncio.wait_for(asyncio.gather(*(p.wait() for p in peers)), 15)
+            if any(codes):
+                raise RuntimeError(f"Client exit codes {codes}")
+        finally:
+            for peer in peers:
+                if peer.returncode is None:
+                    peer.kill()
+                    await peer.wait()
+
+
+async def handoff(root, relay):
+    async with await asyncio.start_server(relay.client, "127.0.0.1", 0, limit=128) as listener:
+        peer, writer = await asyncio.open_connection(*listener.sockets[0].getsockname())
+        try:
+            writer.write(b"HELLO 3 00000000000000000000000000000000 First 8\n")
+            state = await peer.readline()
+            assert state.startswith(b"STATE 2 0 0 8 1 ")
+            fourth = state.split()[11]
+            client = asyncio.create_task(run_clients(root, relay.client, [1], 3))
+            try:
+                assert (await peer.readline()).startswith(b"STATE 2 60 0 8 2 ")
+                assert (await peer.readline()).endswith(b"Racer0000001 1 0 4\n")
+                room, = relay.rooms
+                room.deadline = -1
+                room.heartbeat()
+                assert (await peer.readline()).startswith(b"STATE 3 120 0 2 2 " + fourth + b" ")
+                writer.write(b"READY\n")
+                assert (await peer.readline()).startswith(b"STATE 4 ")
+                writer.write(b"PAD 0 10\nPAD 1 11\nPAD 2 12\n")
+                for t in range(3):
+                    assert (await peer.readline()).startswith(f"FRAME {t} ".encode())
+            finally:
+                writer.close()
+                await client
+        finally:
+            writer.close()
+
+
+async def test(root):
+    subprocess.run(["clang", "-std=gnu11", "-pthread", "-O2", "-Isrc",
+                    "tests/net_client.c", "src/net_client.c", "-o", root / "client"],
+                   env=dict(os.environ, TMPDIR=str(root)), check=True)
+    # Reopen the DB and change connection order to check identity across races.
+    for done, racers in enumerate((range(1, 9), range(8, 0, -1), [8])):
+        with closing(sqlite3.connect(root / "relay.sqlite3")) as db:
+            await run_clients(root, Relay(db).client, racers, done)
+    with closing(sqlite3.connect(":memory:")) as db:
+        await asyncio.wait_for(handoff(root, Relay(db)), 15)
+
+    async def invalid(reader, writer):
+        await reader.readline()
+        # The roster claims a level inconsistent with the reported XP.
+        writer.write(b"STATE 2 0 0 8 1 0 0 13 4 9 7 Racer0000000 100 0 0\n")
+        writer.close()
+
+    async def timeout(reader, writer):
+        await reader.readline()
+        writer.write(b"ERROR TIMEOUT\n")
+        writer.close()
+
+    await run_clients(root, invalid, [0], 0)
+    await run_clients(root, timeout, [0], 1)
+    print("Native relay tests passed for eight racers, XP reload, partial grid, CPU handoff and errors.")
+
+
+if __name__ == "__main__":
+    out = Path("build/tests").resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=out) as tmp:
+        asyncio.run(test(Path(tmp)))

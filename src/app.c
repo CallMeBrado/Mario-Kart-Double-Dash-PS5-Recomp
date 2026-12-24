@@ -10,6 +10,8 @@
 #endif
 #ifdef MKDD_GUEST
 #include "player_menu.h"
+#include "online.h"
+#include "course_preview.h"
 #endif
 #include <stdbool.h>
 #include <stdio.h>
@@ -23,7 +25,7 @@ static struct {
     int stage, sound;
     int32_t save_user;
     const char *failure;
-    bool booted, blocked, first_frame;
+    bool booted, blocked, first_frame, previews;
     bool test_start, setup_active, pack_setup;
     uint64_t test_time, capture_poll;
     unsigned test_step;
@@ -317,6 +319,9 @@ static void save_frame(const uint32_t *pixels,int stride,const char *name) {
     if (gl_display_active()) {
         if (!capture) capture=malloc(1920*1080*4);
         if (capture && gl_display_capture(capture,1920,0)) {
+            // The GL readback contains just the game. Include the online
+            // panel in requested local captures as it appears on screen.
+            online_draw(online_view(),capture,1920);
             pixels=capture;
             stride=1920;
         }
@@ -392,7 +397,20 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
         app.setup_active=false;
         begin_game();
     }
-    int consume = ui_input(&app.ui, buttons, now);
+    int consume = 0;
+#ifdef MKDD_GUEST
+    if (app.stage==RUNNING)
+        consume=online_update(buttons,now,app.data,app.save_user,
+                              !app.ui.open && !app.ui.wait_release && !app.menu.active);
+    const OnlineView *online=online_view();
+    if (online->phase==NET_SELECT && !app.previews) {
+        course_previews_load(app.image);
+        app.previews=true;
+    }
+    if (consume || online->phase==NET_RACE) app.ui.previous=buttons;
+    else
+#endif
+        consume=ui_input(&app.ui,buttons,now);
     if (app.ui.upload_pack) {
         app.ui.upload_pack = 0;
         app.pack_setup = true;
@@ -493,6 +511,12 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
         return;
     }
     UiPanels panels=ui_draw(&app.ui,dst,stride,&app.stats);
+#ifdef MKDD_GUEST
+    if (online->phase!=NET_OFF && online->phase!=NET_RACE && !app.ui.open) {
+        UiRect net=online_draw(online,dst,stride);
+        if (net.w && panels.count<3) panels.rects[panels.count++]=net;
+    }
+#endif
 #ifdef MKDD_OPENGL
     /* Only the opaque panels are transferred. Leave the 3D image on the GPU. */
     for (int i=0;i<panels.count;++i) {
@@ -511,6 +535,8 @@ void app_shutdown(void) {
     if (app.setup_active || app.pack_setup) setup_stop();
     reports_shutdown();
 #ifdef MKDD_GUEST
+    online_stop();
+    course_previews_load(NULL);
     if (app.booted) guest_shutdown();
 #endif
     record("Closing");

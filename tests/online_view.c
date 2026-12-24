@@ -1,0 +1,162 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include "online.h"
+#include "course_preview.h"
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+enum { STRIDE=1952, HEIGHT=1080 };
+static uint32_t pixels[STRIDE*(HEIGHT+2)];
+
+static UiRect draw(const OnlineView *view,const char *dir,const char *name)
+{
+    memset(pixels,0x44,sizeof pixels);
+    uint32_t *dst=pixels+STRIDE;
+    UiRect r=online_draw(view,dst,STRIDE);
+    assert(r.x>=0 && r.y>=0 && r.x+r.w<=1920 && r.y+r.h<=HEIGHT);
+    for (int y=-1;y<=HEIGHT;++y) for (int x=0;x<STRIDE;++x) {
+        uint32_t c=dst[y*STRIDE+x];
+        if (x>=r.x && x<r.x+r.w && y>=r.y && y<r.y+r.h) assert((c>>24)==255);
+        else assert(c==0x44444444);
+    }
+    if (dir && name) {
+        char path[512];
+        int n=snprintf(path,sizeof path,"%s/%s.bgra",dir,name);
+        assert(n>0 && n<(int)sizeof path);
+        FILE *f=fopen(path,"wb");
+        assert(f);
+        for (int y=0;y<HEIGHT;++y)
+            assert(fwrite(dst+y*STRIDE,sizeof *dst,1920,f)==1920);
+        assert(!fclose(f));
+    }
+    return r;
+}
+
+/* Compare a specific region against the previous draw. */
+static int changed(const OnlineView *view,int x,int y,int w,int h)
+{
+    static uint32_t scratch[540*280];
+    assert(w*h<=(int)(sizeof scratch/sizeof *scratch));
+    uint32_t *src=pixels+(y+1)*STRIDE+240+x;
+    for (int j=0;j<h;++j) memcpy(scratch+j*w,src+j*STRIDE,w*sizeof *src);
+    draw(view,NULL,NULL);
+    for (int j=0;j<h;++j)
+        if (memcmp(scratch+j*w,src+j*STRIDE,w*sizeof *src)) return 1;
+    return 0;
+}
+
+static void check_picture(unsigned course_id,int x,int y)
+{
+    const uint32_t *preview=course_preview(course_id-1);
+    assert(preview);
+    for (int j=0;j<184;++j)
+        assert(!memcmp(pixels+(y+1+j)*STRIDE+240+x,preview+j*256,256*sizeof *preview));
+}
+
+int main(int argc,char **argv)
+{
+    const char *out=argc>1 ? argv[1] : NULL;
+    if (argc>2) {
+        course_previews_load(argv[2]);
+        for (int i=0;i<16;++i) assert(course_preview(i));
+    }
+    OnlineView view={.size=4,.count=4,.seconds=15,.winner=2,.seat=0,.cursor=2,.track=0,
+        .choices={13,7,16,5},
+        .players={{"Brad",8,750,3},{"QuickFox",2,150,3},
+                  {"Comet",100,9900,1},{"Rocket",1,0,0},
+                  {"Redline",17,1650,2},{"Burnout",23,2250,1},
+                  {"Apex",3,225,4},{"Skyline",9,875,3}}};
+    assert(!draw(&view,NULL,NULL).w);
+    view.phase=NET_RACE;
+    assert(!draw(&view,NULL,NULL).w);
+    view.phase=NET_HINT;
+    UiRect hint=draw(&view,out,"hint");
+    assert(hint.y>152 && hint.y+hint.h<250);
+    view.phase=NET_SELECT;
+    view.players[0].level=0;
+    draw(&view,out,"select");
+    view.cursor=6;
+    assert(!changed(&view,360,318,500,260)); // No size picker
+    view.phase=NET_CONNECT;
+    draw(&view,out,"connect");
+    view.players[0].level=8;
+    view.cursor=2;
+    view.phase=NET_VOTE;
+    /* Verify all sixteen previews at the full ballot size. */
+    for (unsigned cup=0;cup<4;++cup) {
+        OnlineView ballot=view;
+        char tag[12];
+        snprintf(tag,sizeof tag,"cup%u",cup+1);
+        for (unsigned i=0;i<4;++i) ballot.choices[i]=4*cup+i+1;
+        draw(&ballot,out,tag);
+        if (argc>2) for (unsigned i=0;i<4;++i)
+            check_picture(ballot.choices[i],78+366*(i%2),329+266*(i/2));
+    }
+    view.count=1;
+    view.seconds=0;
+    draw(&view,out,"solo");
+    view.seconds=60;
+    assert(!changed(&view,600,180,210,120)); // Wait for two racers before timing
+    view.count=2;
+    assert(changed(&view,600,180,210,120));
+    view.seconds=59;
+    assert(changed(&view,600,180,210,120));
+    draw(&view,out,"duel");
+    view.count=4;
+    draw(&view,out,"vote");
+    /* A player's vote is a slot. The roster follows the course in that slot. */
+    view.choices[0]=14;
+    assert(!changed(&view,928,344,230,23));
+    view.choices[2]=12;
+    assert(changed(&view,928,344,230,23));
+    view.choices[2]=16;
+    view.track=16;
+    view.cpu_mask=2;
+    strcpy(view.players[1].name,"CPU_2");
+    view.phase=NET_LOAD;
+    draw(&view,out,"load");
+    if (argc>2) check_picture(view.track,422-128,469-92);
+    view.players[1].level=100;
+    view.players[1].xp=9900;
+    assert(!changed(&view,840,440,540,150)); // A CPU has no visible XP
+    view.phase=NET_RESULTS;
+    view.winner=1;
+    draw(&view,out,"results");
+    view.cpu_mask=0;
+    assert(changed(&view,840,440,540,150));
+    view.players[1]=(Racer){"QuickFox",2,150,3};
+    for (unsigned size=2;size<=8;++size) {
+        view.count=view.size=size;
+        view.seat=size-1;
+        view.phase=NET_LOAD;
+        draw(&view,NULL,NULL);
+    }
+    view.phase=NET_VOTE;
+    view.track=0;
+    view.seconds=5;
+    draw(&view,out,"vote8");
+    /* The last player's vote must also update the course totals. */
+    view.players[7].vote=2;
+    assert(changed(&view,344,627,60,90));
+    view.phase=NET_RESULTS;
+    view.track=16;
+    view.winner=7;
+    view.cpu_mask=1;
+    strcpy(view.players[0].name,"CPU_1");
+    draw(&view,out,"results8");
+    view.phase=NET_ERROR;
+    strcpy(view.error,"Set up your matchmaking server before joining an online race.");
+    draw(&view,out,"error");
+    /* Check bounded fields even if a caller supplies an invalid snapshot. */
+    memset(&view,255,sizeof view);
+    for (unsigned i=NET_SEARCH;i<=NET_ERROR;++i) {
+        view.phase=i;
+        draw(&view,NULL,NULL);
+    }
+    course_previews_load(NULL);
+    assert(!course_preview(0) && !course_preview(16));
+    puts("Online lobby panels PASS");
+}

@@ -20,7 +20,7 @@ def test(root):
                         "-c", unit, "-o", root / (unit.stem + ".o")], env=env, check=True)
     subprocess.run(["clang++", "-std=c++20", "-O2", "-pthread", "-fuse-ld=lld",
                     "-Isrc", "-I.local/dd/gcn-recomp/runtime", "tests/save_boot.cpp",
-                    "-Wl,--gc-sections,--wrap=fn_8000A260,--wrap=fn_801D5A60,--wrap=fn_801D5CBC",
+                    "-Wl,--gc-sections,--wrap=fn_8000A260,--wrap=fn_801D5A60,--wrap=fn_801D5CBC,@tools/netplay.txt",
                     *sorted(root.glob("*.o")), "build/host/guest.a", "-o", exe],
                    env=env, check=True)
 

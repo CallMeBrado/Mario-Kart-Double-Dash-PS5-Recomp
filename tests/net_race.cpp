@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// One host instance. Only the normal app controller input drives the game.
+#ifdef __PROSPERO__
+#error Host integration test only
+#endif
+#include "app.h"
+#include "netplay.h"
+#include "online.h"
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <thread>
+#include <unistd.h>
+
+int main(int argc,char **argv) {
+    using namespace std::chrono;
+    if (argc!=7) return 2;
+    const char *name=argv[2];
+    const bool peer=std::atoi(argv[3])!=0;
+    const unsigned size=std::atoi(argv[4]), target=std::atoi(argv[5]);
+    const bool drop=std::atoi(argv[6])!=0;
+    if (size<2 || size>8 || !target) return 2;
+    static uint32_t pixels[1920*1080];
+    std::setbuf(stdout,nullptr);
+    app_init(argv[1],".",60);
+    const auto start=steady_clock::now();
+    auto next=start;
+    unsigned previous=NET_OFF, progress=0;
+    bool voted=false, ready=false, ok=false, leaving=false;
+    for (;;) {
+        const auto now=steady_clock::now();
+        const auto ms=duration_cast<milliseconds>(now-start).count();
+        const auto &v=*online_view();
+        const unsigned tick=net_ticks();
+        if (leaving && v.phase==NET_HINT) {
+            std::printf("Returned to player selection after leaving\n");
+            ok=true;
+            break;
+        }
+        if (ready && !access("../stop",F_OK)) {ok=true; break;}
+        if (ms>180000+25LL*target || (!leaving && (v.phase==NET_ERROR ||
+            (previous==NET_RACE && v.phase!=NET_RACE)))) {
+            std::fprintf(stderr,"%s stopped at phase %u tick %u: %s\n",name,v.phase,tick,v.error);
+            break;
+        }
+        if (v.phase!=previous) {
+            std::printf("%s %lldms phase=%u seat=%u track=%u\n",name,(long long)ms,
+                        v.phase,v.seat,v.track);
+            previous=v.phase;
+            next=now+milliseconds(150); // Release the previous button before the next screen.
+        }
+        AppPad pads[4]={{0,128,128,128,128,0,0,1}};
+        auto &pad=pads[0];
+        if (!leaving && v.phase==NET_OFF && ms>8500 && ms%1400<240) pad.buttons=0x4000;
+        if (now>=next) {
+            if (v.phase==NET_HINT) pad.buttons=0x8000;
+            if (v.phase==NET_SELECT) pad.buttons=0x4000;
+            if (v.phase==NET_VOTE && !voted) {
+                pad.buttons=v.cursor==2 ? 0x4000 : 0x40;
+                voted|=v.cursor==2;
+            }
+            if (pad.buttons) next=now+milliseconds(220);
+        }
+        if (v.phase==NET_RACE) {
+            bool valid=voted && v.count==size && v.seat<size && v.seed &&
+                       !std::strcmp(v.players[v.seat].name,name) && (peer || v.track==v.choices[2]);
+            for (unsigned i=0;i<size;i++)
+                valid=valid && v.players[i].level && (peer || v.players[i].vote==3 || (v.cpu_mask&(1u<<i)));
+            if (drop && !std::strcmp(name,"Racer1") && tick>=540) leaving=true;
+            if (drop && !leaving && tick>690 && !net_cpus()) valid=false;
+            if (!valid) {
+                std::fprintf(stderr,"%s unexpected roster or vote\n",name);
+                break;
+            }
+            if (tick>=progress) {
+                std::printf("%s tick=%u seed=%u seat=%u/%u Lv%u\n",name,tick,v.seed,
+                            v.seat+1,size,v.players[v.seat].level);
+                progress+=300;
+            }
+            // Stagger acceleration, steering and item use by seat.
+            if (tick>=410+18*v.seat) {
+                unsigned elapsed=tick-410-18*v.seat;
+                pad.buttons=0x4000;
+                if (elapsed>80 && elapsed%160<45) pad.lx=(v.seat%2 ? 64 : 168)+3*v.seat;
+                if (elapsed>150 && elapsed%240<12) pad.buttons|=v.seat%2 ? 0x800 : 0x8000;
+            }
+            if (!ready && tick>=target) {
+                // Keep submitting frames until both clients reach the same checkpoint.
+                FILE *f=std::fopen("ready","w");
+                if (!f || std::fclose(f)) break;
+                ready=true;
+                std::printf("%s reached tick %u\n",name,tick);
+            }
+        }
+        if (leaving) pad.buttons=v.phase==NET_RACE ? 0x100000 :
+            v.phase==NET_ERROR && now>=next ? 0x2000 : 0;
+        app_frame(pixels,1920,duration_cast<microseconds>(now.time_since_epoch()).count(),pads);
+        // The guest simulates at its own rate. Sample the display less often
+        // when five or more software renderers share the same test machine.
+        std::this_thread::sleep_until(now+microseconds(size>4 ? 100000 : 16667));
+    }
+    app_shutdown();
+    std::_Exit(ok ? 0 : 1); // Guest workers live until process exit.
+}
