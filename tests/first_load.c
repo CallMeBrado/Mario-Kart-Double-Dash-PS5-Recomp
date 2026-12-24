@@ -23,6 +23,117 @@ static void capture(const char *name) {
     fclose(f);
 }
 
+// The moving star pattern and rotating badges are poor indicators of
+// response. Check the yellow heading and the four stationary ribbons.
+static int yellow(int x0, int x1) {
+    int count=0;
+    for (int y=62;y<121;y+=3) for (int x=x0;x<x1;x+=3) {
+        uint32_t p=screen[y*1920+x];
+        if (((p>>16)&255)>225 && ((p>>8)&255)>185 && (p&255)<155) ++count;
+    }
+    return count;
+}
+
+static int selected_player(void) {
+    if (yellow(445,517)<145 || yellow(1420,1490)<105) return 0;
+    int selected=0;
+    for (int row=1;row<=4;row++) {
+        unsigned red=0,blue=0;
+        for (int j=0;j<4;j++) for (int i=0;i<4;i++) {
+            uint32_t p=screen[(274+208*(row-1)+j*8)*1920+267+i*9];
+            red+=(p>>16)&255;
+            blue+=p&255;
+        }
+        if (blue<16*150) return 0;
+        if (red>16*100) {
+            if (selected) return 0;
+            selected=row;
+        }
+    }
+    return selected;
+}
+
+static int earlier(const void *a, const void *b) {
+    uint64_t x=*(const uint64_t*)a, y=*(const uint64_t*)b;
+    return (x>y)-(x<y);
+}
+
+// Host-only directional inputs. Times end at app_frame return, excluding
+// scanout and controller hardware. No capture files in the measured loop.
+static int menu_test(AppPad pads[4], unsigned seconds, unsigned ports) {
+    uint64_t start=micros(),deadline=start+(uint64_t)seconds*1000000;
+    uint64_t arrived=0,measure=0,press=0,done=0,last_gx=0;
+    uint64_t latency[64],intervals[4096];
+    unsigned events=0,seen=0,shown=0,vi=0,last_vi=0,samples=0;
+    int direction=1,selected=0,expected=0;
+    for (;;) {
+        uint64_t now=micros();
+        if (now>=deadline) break;
+        unsigned ms=(unsigned)((now-start)/1000);
+        pads[0].buttons=(!arrived && ms>8500 && ms%1400<240) ? 0x4000 : 0;
+        if (arrived && !measure && now-arrived>=900000) {
+            shown=guest_presented();
+            vi=guest_retraces();
+            measure=now;
+        }
+        if (measure && !expected && (!press || now-press>=600000) &&
+            deadline-now>500000 && events<sizeof latency/sizeof *latency) {
+            if (selected==1) direction=1;
+            if (selected==(int)ports) direction=-1;
+            expected=selected+direction;
+            press=now;
+        }
+        pads[0].ly=press && now-press<100000 ? (direction>0 ? 255 : 0) : 128;
+        app_frame(screen,1920,now,pads);
+        done=micros();
+        unsigned gx=guest_presented();
+        last_vi=guest_retraces();
+        if (ms>10000 && gx!=seen) {
+            if (measure) {
+                if (last_gx && samples<sizeof intervals/sizeof *intervals)
+                    intervals[samples++]=done-last_gx;
+                last_gx=done;
+            }
+            int row=selected_player();
+            if (!arrived && row==1) {
+                arrived=done;
+                selected=row;
+                printf("player menu at %u ms\n",ms);
+                capture("controllers");
+            } else if (measure && expected && row==expected) {
+                latency[events++]=done-press;
+                selected=row;
+                expected=0;
+            } else if (measure && row && row!=selected) {
+                fprintf(stderr,"Unexpected highlight %d, previously %d\n",row,selected);
+                return 0;
+            }
+        }
+        seen=gx;
+        if (expected && done-press>500000) {
+            fprintf(stderr,"No response from row %d to %d after 500 ms\n",selected,expected);
+            return 0;
+        }
+        int wait=1000000/app_target_fps()-(int)(micros()-now);
+        if (wait>0) usleep(wait);
+    }
+    if (!events || !measure || !samples || !selected_player()) {
+        fprintf(stderr,"Could not measure player selection. Run at least 27 seconds with 2-4 pads.\n");
+        return 0;
+    }
+    double elapsed=(done-measure)/1e6;
+    double rate=(last_vi-vi)/elapsed;
+    qsort(intervals,samples,sizeof *intervals,earlier);
+    qsort(latency,events,sizeof *latency,earlier);
+    printf("Player menu %.2fs, %.2f GX fps, %.2f VI Hz, frame time p95 %.1f ms\n",
+           elapsed,(seen-shown)/elapsed,rate,intervals[samples-1-samples/20]/1000.);
+    printf("%u moves, input to highlight median %.1f ms, p95 %.1f ms, max %.1f ms\n",
+           events,
+           (latency[events/2]+latency[(events-1)/2])/2000.,
+           latency[events-1-events/20]/1000.,latency[events-1]/1000.);
+    return !expected && events>=6 && rate>56 && rate<63;
+}
+
 int main(int argc, char **argv) {
     unsigned hz=argc>1 ? atoi(argv[1]) : 60;
     unsigned seconds=argc>2 ? atoi(argv[2]) : 14;
@@ -39,6 +150,15 @@ int main(int argc, char **argv) {
     for (unsigned i=1;i<ports;++i) pads[i]=pads[0];
     app_init("build/title/PPSA94042/game","build/preview",hz);
     assert(app_target_fps()==(int)hz);
+    if (argc>5 && !strcmp(argv[5],"menu")) {
+        assert(ports>=2);
+        int ok=menu_test(pads,seconds,ports);
+        capture("menu-end");
+        app_shutdown();
+        printf("Player menu %s\n",ok?"PASS":"FAILED");
+        fflush(NULL);
+        _Exit(ok ? 0 : 1);
+    }
     uint64_t start=micros();
     // Do not send Cross during startup. A valid image must boot by itself.
     unsigned prev=0,vi=0,gx=0,frames=0,visible=0,players_at=0;
