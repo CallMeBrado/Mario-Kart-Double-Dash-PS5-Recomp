@@ -20,6 +20,18 @@ void texpack_close(TexPack *pack);
 unsigned texpack_count(const TexPack *pack);
 int texpack_contains(const TexPack *pack, const char *stem);
 
+/* Directory hints for preload scheduling only. Unknown folders remain usable. */
+enum {
+    TEXPACK_UI, TEXPACK_HUD, TEXPACK_EFFECT, TEXPACK_CHARACTER,
+    TEXPACK_COURSE, TEXPACK_OTHER, TEXPACK_LOCALE, TEXPACK_GROUPS
+};
+/* Sorted, unique entries include mip levels. IDs are 1 + index, or 0 for a
+ * miss. Only base entries return a key, valid until the handle is closed.
+ * Optional outputs are the uncompressed ZIP member length and folder group. */
+unsigned texpack_entries(const TexPack *pack);
+unsigned texpack_id(const TexPack *pack, const char *stem);
+const char *texpack_key(const TexPack *pack, unsigned index, unsigned *bytes, unsigned *group);
+
 /* One reader per handle. The key is the Dolphin filename stem without
  * extension or _arb, including _mipN for individual PNG levels.
  * On success free() the returned file bytes. */

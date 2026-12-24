@@ -26,3 +26,12 @@ clang++ -std=c++20 -O2 $inc -ffunction-sections -fdata-sections -Wl,--gc-section
     "$out/gl.o" "$out/display.o" -lEGL -o "$out/render"
 "$out/render" 1440 "$out/cache-$$.bin"
 "$out/render" 2160 "$out/cache-$$.bin"
+python3 -B tools/embed_controller.py
+python3 -B tests/gl_hd_fixture.py "$out/hd-data"
+for name in texpack texpng; do
+    clang -std=gnu11 -O2 $inc -c "src/$name.c" -o "$out/$name.o"
+done
+clang++ -std=c++20 -O2 $inc -Ibuild/art -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections \
+    tests/gl_hd_test.cpp guest/gl_hd.cpp guest/hd.cpp guest/hd_image.cpp guest/player_icons.cpp \
+    guest/prompts.cpp "$out/texpack.o" "$out/texpng.o" "$out/gl.o" "$out/display.o" -lEGL -o "$out/hd"
+"$out/hd" "$out/hd-data"

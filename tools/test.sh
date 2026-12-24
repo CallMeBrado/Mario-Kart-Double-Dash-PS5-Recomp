@@ -28,6 +28,8 @@ $cc tests/texpack_test.c src/texpack.c src/texpng.c -o "$out/texpack"
 "$out/texpack" "$out/texpack-$$.zip"
 $cxx -Iguest tests/texnames_test.cpp guest/texnames.cpp -o "$out/texnames"
 "$out/texnames"
+$cxx -Iguest tests/hd_slice_test.cpp -o "$out/hd_slice"
+"$out/hd_slice"
 python3 -B tests/hd_fixture.py "$out/hd-data"
 for name in texpack texpng; do
     clang -std=gnu11 -O2 -Isrc -c "src/$name.c" -o "$out/$name.o"

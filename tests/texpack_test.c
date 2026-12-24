@@ -75,7 +75,7 @@ int main(int argc, char **argv)
     save(path);
     assert(!texpack_validate(path)); /* An orphan mip cannot enable a pack. */
     add("GM4/AiUpscaled/tex1_4x4_m_0123456789abcdef_14.png",png,sizeof png,0);
-    add("GM4/A_ReRendered/tex1_4x4_m_0123456789abcdef_14_arb.dds",dds,sizeof dds,1);
+    add("GM4/A_ReRendered/Items/tex1_4x4_m_0123456789abcdef_14_arb.dds",dds,sizeof dds,1);
     add("GM4/tex1_4x4_0123456789abcdef_0123456789abcdef_9.png",png,sizeof png,0);
     save(path);
     assert(!texpack_validate_until(path,cancelled));
@@ -83,6 +83,17 @@ int main(int argc, char **argv)
     TexPack *p = texpack_open(path);
     assert(texpack_count(p)==2 && texpack_contains(p,stem));
     assert(!texpack_contains(p,"missing"));
+    assert(texpack_entries(p)==3 && !texpack_entries(NULL));
+    assert(texpack_id(p,stem)==2 && texpack_id(p,"tex1_4x4_m_0123456789abcdef_14_mip1")==3);
+    assert(!texpack_id(p,"missing") && !texpack_id(NULL,stem) && !texpack_id(p,NULL));
+    unsigned size, group;
+    const char *key = texpack_key(p,1,&size,&group);
+    assert(key && !strcmp(key,stem) && size==sizeof dds && group==TEXPACK_HUD);
+    assert(!texpack_key(p,2,&size,&group) && !size && !group);
+    assert(!texpack_key(p,3,NULL,NULL) && !texpack_key(p,~0u,NULL,NULL));
+    assert(!texpack_key(NULL,0,NULL,NULL));
+    assert(texpack_id(p,texpack_key(p,0,&size,&group))==1);
+    assert(size==sizeof png && group==TEXPACK_OTHER);
     size_t n;
     int is_dds;
     unsigned char *bytes = texpack_read(p,stem,&n,&is_dds);
@@ -91,6 +102,27 @@ int main(int argc, char **argv)
     bytes = texpack_read(p,"tex1_4x4_m_0123456789abcdef_14_mip1",&n,&is_dds);
     assert(bytes && !is_dds && n==sizeof png && !memcmp(bytes,png,n));
     free(bytes);
+    assert(texpack_key(p,1,NULL,NULL)==key);
+    texpack_close(p);
+
+    const char *folders[TEXPACK_GROUPS] = {
+        [TEXPACK_UI]="Menus/Controller", [TEXPACK_HUD]="Locale/English/HUD",
+        [TEXPACK_EFFECT]="Effect/feeling", [TEXPACK_CHARACTER]="KARTS",
+        [TEXPACK_COURSE]="CourseLogo", [TEXPACK_OTHER]="NotItems",
+        [TEXPACK_LOCALE]="Locale/French/HUD"
+    };
+    for (unsigned i=0; i<TEXPACK_GROUPS; ++i) {
+        char name[128];
+        snprintf(name,sizeof name,"GM4\\%s\\tex1_8x8_000000000000000%u_2.png",folders[i],i);
+        add(name,png,sizeof png,1);
+    }
+    save(path);
+    p = texpack_open(path);
+    assert(texpack_entries(p)==3+TEXPACK_GROUPS && texpack_count(p)==2+TEXPACK_GROUPS);
+    for (unsigned i=0; i<TEXPACK_GROUPS; ++i) {
+        key = texpack_key(p,3+i,&size,&group);
+        assert(texpack_id(p,key)==4+i && size==sizeof png && group==i);
+    }
     texpack_close(p);
 
     zip[mip+40] ^= 1; /* CRC mismatch */
@@ -118,5 +150,5 @@ int main(int argc, char **argv)
     save(path);
     assert(!texpack_validate(path));
     assert(!remove(path));
-    puts("Texture ZIP indexing, validation, duplicate priority and bounded reads passed.");
+    puts("Texture ZIP indexing, validation, preload groups, duplicate priority and bounded reads passed.");
 }

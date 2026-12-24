@@ -17,7 +17,7 @@ typedef struct {
     char stem[72];
     uint32_t offset, compressed, size, crc, name_crc;
     uint16_t flags, method, name_length;
-    uint8_t priority, dds;
+    uint8_t priority, dds, group, mip;
 } Entry;
 
 struct TexPack {
@@ -146,6 +146,28 @@ static bool number(const char **s, long max, int separator)
     return true;
 }
 
+/* Match whole directory components in the normalized scratch path. Folder
+ * names only hint at use, and never affect the texture's lookup key. */
+static unsigned preload_group(char *path)
+{
+    unsigned group = TEXPACK_OTHER;
+    char *slash;
+    while ((slash = strchr(path, '/'))) {
+        *slash = 0;
+        if (!strcmp(path, "locale") && strncmp(slash+1, "english/", 8))
+            return TEXPACK_LOCALE;
+        if (!strcmp(path, "ui") || !strcmp(path, "text") || !strcmp(path, "title") ||
+            !strcmp(path, "menu") || !strcmp(path, "menus")) group = TEXPACK_UI;
+        else if (!strcmp(path, "hud") || !strcmp(path, "items")) group = TEXPACK_HUD;
+        else if (!strcmp(path, "effect") || !strcmp(path, "effects")) group = TEXPACK_EFFECT;
+        else if (!strcmp(path, "characters") || !strcmp(path, "karts")) group = TEXPACK_CHARACTER;
+        else if (!strcmp(path, "coursepreviews") || !strcmp(path, "courselogo") ||
+                 !strcmp(path, "courses")) group = TEXPACK_COURSE;
+        path = slash+1;
+    }
+    return group;
+}
+
 static bool texture_name(Entry *e, const unsigned char *path)
 {
     char name[MAX_PATH_BYTES+1];
@@ -181,12 +203,14 @@ static bool texture_name(Entry *e, const unsigned char *path)
         if (strncmp(s, "_mip", 4) || e->dds) return false;
         const char *level = s + 4;
         if (!number(&level, 13, 0)) return false;
+        e->mip = 1;
     }
     memmove(suffix, s, strlen(s)+1);
     strcpy(e->stem, base);
     /* The supplied ZIPs contain both hand-rendered and upscaled alternatives,
      * plus duplicates in localized folders. Prefer the generic US artwork. */
     e->priority = strstr(name, "a_rerendered/") ? 2 : strstr(name, "locale/") ? 0 : 1;
+    e->group = preload_group(name);
     return true;
 }
 
@@ -268,7 +292,7 @@ static TexPack *load(const char *path, bool validate, int (*cancelled)(void))
     for (unsigned i = 0; i < p->count; ++i) {
         Entry *e = p->entries+i;
         if (unique && !strcmp(e->stem, p->entries[unique-1].stem)) continue;
-        if (!strstr(e->stem, "_mip")) ++p->bases;
+        if (!e->mip) ++p->bases;
         p->entries[unique++] = *e;
     }
     if (!p->bases) goto fail;
@@ -294,6 +318,17 @@ void texpack_close(TexPack *p)
 
 unsigned texpack_count(const TexPack *p) { return p ? p->bases : 0; }
 
+unsigned texpack_entries(const TexPack *p) { return p ? p->count : 0; }
+
+const char *texpack_key(const TexPack *p, unsigned index, unsigned *bytes, unsigned *group)
+{
+    const Entry *e = index < texpack_entries(p) ? p->entries+index : NULL;
+    if (e && e->mip) e = NULL;
+    if (bytes) *bytes = e ? e->size : 0;
+    if (group) *group = e ? e->group : 0;
+    return e ? e->stem : NULL;
+}
+
 int texpack_validate_until(const char *path, int (*cancelled)(void))
 {
     TexPack *p = load(path, true, cancelled);
@@ -306,7 +341,8 @@ int texpack_validate(const char *path) { return texpack_validate_until(path, NUL
 
 static const Entry *lookup(const TexPack *p, const char *stem)
 {
-    unsigned lo = 0, hi = p ? p->count : 0;
+    if (!stem) return NULL;
+    unsigned lo = 0, hi = texpack_entries(p);
     while (lo < hi) {
         unsigned mid = (lo+hi)/2;
         int c = strcmp(stem, p->entries[mid].stem);
@@ -315,6 +351,12 @@ static const Entry *lookup(const TexPack *p, const char *stem)
         else hi = mid;
     }
     return NULL;
+}
+
+unsigned texpack_id(const TexPack *p, const char *stem)
+{
+    const Entry *e = lookup(p, stem);
+    return e ? (unsigned)(e - p->entries) + 1 : 0;
 }
 
 int texpack_contains(const TexPack *p, const char *stem) { return lookup(p, stem) != NULL; }

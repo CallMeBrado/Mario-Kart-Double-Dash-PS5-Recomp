@@ -35,7 +35,7 @@ struct Loader {
     std::deque<Job> jobs;
     std::deque<Image> ready;
     size_t queued=0, resident=0;
-    bool native_bc7=false;
+    bool native_bc7=false, stream=false;
     std::atomic<bool> active{false};
     unsigned loaded=0, failed=0;
     char log[512]{};
@@ -50,7 +50,7 @@ void *worker(void *) {
         if (!s.active) break;
         Job job=s.jobs.front();
         s.jobs.pop_front();
-        if (!s.live.count(job.id)) continue;
+        if (!s.stream && !s.live.count(job.id)) continue;
         const unsigned loaded=s.loaded, failed=s.failed;
         lock.unlock();
         // PS5 can close the title without a clean shutdown. Record just
@@ -58,7 +58,8 @@ void *worker(void *) {
         if (loaded>=next_report && next_report) {
             next_report=next_report==1 ? 100 : next_report==100 ? 500 : 0;
             if (FILE *f=std::fopen(s.log,"a")) {
-                std::fprintf(f,"HD textures: %u replacements, %u fallbacks so far\n",loaded,failed);
+                std::fprintf(f,"HD textures: %u %s, %u fallbacks so far\n",loaded,
+                             s.stream ? "decoded" : "replacements",failed);
                 std::fclose(f);
             }
         }
@@ -69,6 +70,15 @@ void *worker(void *) {
         size_t bytes=0;
         for (const auto &level:texture->levels) bytes+=level.size()*4;
         lock.lock();
+        if (s.stream) {
+            // Return the key even on failure, so the display thread can
+            // retire the request while leaving the original artwork live.
+            if (!ok) { ++s.failed; texture->levels.clear(); bytes=0; }
+            else ++s.loaded;
+            s.queued+=bytes;
+            s.ready.push_back({std::move(texture),bytes});
+            continue;
+        }
         if (!s.live.count(job.id)) continue;
         if (!ok || s.resident+bytes>resident_limit) {
             s.live.erase(job.id);
@@ -97,10 +107,47 @@ void replace(gx::TexData &t,const char *stem) {
     std::snprintf(job.name,sizeof job.name,"%s",stem);
 }
 
-void start(bool native_bc7) {
+const TexPack *archive() { return enabled() ? loader.pack : nullptr; }
+
+unsigned take_key(uint32_t id) {
+    auto &s=loader;
+    std::lock_guard lock(s.mutex);
+    auto i=s.matching.find(id);
+    if (i==s.matching.end()) return 0;
+    unsigned key=texpack_id(s.pack,i->second.name);
+    s.matching.erase(i);
+    return key;
+}
+
+bool request(unsigned key) {
+    auto &s=loader;
+    const char *name=key ? texpack_key(s.pack,key-1,nullptr,nullptr) : nullptr;
+    if (!name) return false;
+    Job job{key,0,{}};
+    std::snprintf(job.name,sizeof job.name,"%s",name);
+    std::lock_guard lock(s.mutex);
+    if (!s.active || !s.stream || s.jobs.size()>=4096) return false;
+    s.jobs.push_back(job);
+    s.changed.notify_one();
+    return true;
+}
+
+std::shared_ptr<gx::TexData> receive() {
+    auto &s=loader;
+    std::lock_guard lock(s.mutex);
+    if (s.ready.empty()) return {};
+    auto t=std::move(s.ready.front().texture);
+    s.queued-=s.ready.front().bytes;
+    s.ready.pop_front();
+    s.changed.notify_one();
+    return t;
+}
+
+void start(bool native_bc7,bool stream) {
     auto &s=loader;
     if (!s.pack) return;
     s.native_bc7=native_bc7;
+    s.stream=stream;
     s.active=true;
     if (pthread_create(&s.thread,nullptr,worker,nullptr)) s.active=false;
     if (FILE *f=std::fopen(s.log,"a")) {
@@ -170,7 +217,8 @@ void stop() {
     }
     if (running) pthread_join(s.thread,nullptr);
     if (running) if (FILE *f=std::fopen(s.log,"a")) {
-        std::fprintf(f,"HD textures: %u replacements, %u fallbacks\n",s.loaded,s.failed);
+        std::fprintf(f,"HD textures: %u %s, %u fallbacks\n",s.loaded,
+                     s.stream ? "decoded" : "replacements",s.failed);
         std::fclose(f);
     }
     texpack_close(s.pack);

@@ -9,6 +9,7 @@
 #ifdef MKDD_OPENGL
 #include "gl_display.h"
 #include "gl_render.h"
+#include "gl_hd.h"
 #include <glad/gl.h>
 #include "interpolate.h"
 #include <cstdio>
@@ -202,7 +203,10 @@ int guest_boot(const char *image, const char *data_dir, int height, int widescre
         native_bc7=major>4 || (major==4 && minor>=2);
     }
 #endif
-    hd::start(native_bc7);
+    hd::start(native_bc7,gpu);
+#ifdef MKDD_OPENGL
+    if (gpu) gl_hd::start();
+#endif
     feed.started=pthread_create(&feed.thread,nullptr,receive,nullptr)==0;
     bool sound = audio_open();
     threads_start_boot(entry);
@@ -233,17 +237,23 @@ FrameLayout guest_update(const AppPad pads[4], uint32_t *pixels, int stride, int
 #else
     auto batch=latest(midpoint);
 #endif
-    // Both renderers see the same stream. The interpolated endpoint reuses
-    // all resources uploaded with its midpoint.
-    last_work.hd_bytes=0;
-#ifdef MKDD_OPENGL
-    if (!endpoint)
-#endif
-    if (batch) last_work.hd_bytes=unsigned(hd::apply(*batch,last_work.wide));
     const auto ready=now ? now() : 0;
+    last_work.hd_bytes=0;
     bool submitted=false;
 #ifdef MKDD_OPENGL
     if (gpu) {
+        // Drip new blocks on each display refresh. The endpoint samples
+        // exactly the same completed images as its midpoint.
+        last_work.hd_bytes=unsigned(gl_hd::pump(endpoint ? nullptr : batch.get(),
+                                                last_work.wide || midpoint));
+        if (now) {
+            auto stats=gl_hd::stats();
+            last_work.hd_warm=stats.preloaded;
+            last_work.hd_reuse=stats.reused;
+            last_work.hd_binds=stats.binds;
+            last_work.hd_failed=stats.failed;
+            last_work.hd_us=unsigned(now()-ready);
+        }
         submitted=batch && gl_render::submit(*batch,midpoint ? feed.draw_mid.packed.data() : nullptr,endpoint);
         if (midpoint) feed.endpoint=batch;
         last_work.matched=midpoint ? feed.draw_mid.matched : 0;
@@ -252,7 +262,10 @@ FrameLayout guest_update(const AppPad pads[4], uint32_t *pixels, int stride, int
     }
     else
 #endif
-    if (batch) submitted=raster::submit(*batch,true,feed.render_plan.get());
+    if (batch) {
+        last_work.hd_bytes=unsigned(hd::apply(*batch,last_work.wide));
+        submitted=raster::submit(*batch,true,feed.render_plan.get());
+    }
     if (submitted) {
         if (midpoint) ++interpolated;
         else ++frames;
@@ -288,7 +301,10 @@ void guest_shutdown() {
     feed.pending.reset();
 #ifdef MKDD_OPENGL
     feed.endpoint.reset();
-    if (gpu) gl_render::shutdown();
+    if (gpu) {
+        gl_hd::stop();
+        gl_render::shutdown();
+    }
 #endif
     if (!gpu) raster::shutdown();
     audio_close();

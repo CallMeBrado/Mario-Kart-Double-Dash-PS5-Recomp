@@ -91,7 +91,23 @@ def generate(source, header):
     patch('        upload_textures(b);', '        if (!gl_render::replay) upload_textures(b);')
     # HD textures arrive asynchronously under an existing GX ID. Release the
     # old GL object and avoid expanding native BC7 blocks on the CPU.
-    patch('#include "gl_gx.h"', '#include "gl_gx.h"\n#include "hd.h"\n#include "gl_display.h"')
+    patch('#include "gl_gx.h"', '#include "gl_gx.h"\n#include "hd.h"\n#include "gl_hd.h"\n#include "gl_display.h"')
+    patch('uint32_t last_used; uint64_t hash; };', 'uint32_t last_used; uint64_t hash; bool borrowed; };')
+    patch('static std::unordered_map<uint32_t, GlTex> g_textures;',
+          '''static std::unordered_map<uint32_t, GlTex> g_textures;
+void bind_hd(uint32_t id,uint64_t hash,unsigned name,unsigned w,unsigned h,unsigned levels) {
+    auto &t=g_textures[id];
+    if (!t.borrowed && t.tex) glDeleteTextures(1,&t.tex);
+    t={};
+    t.tex=name; t.w=w; t.h=h; t.levels=levels; t.hash=hash; t.borrowed=true;
+}''')
+    patch('            glDeleteTextures(1, &it->second.tex);',
+          '            if (!it->second.borrowed) glDeleteTextures(1, &it->second.tex);')
+    patch('if (!reuse && old != g_textures.end()) glDeleteTextures(1, &old->second.tex);',
+          'if (!reuse && old != g_textures.end() && !old->second.borrowed) glDeleteTextures(1, &old->second.tex);')
+    patch('    GlTex g{};', '''    auto current=g_textures.find(t.id);
+    if (current!=g_textures.end() && current->second.borrowed) return;
+    GlTex g{};''')
     patch('    g.hash = t.hash;', '''    g.hash = t.hash;
     const bool blocks=hd::compressed(t);
     const bool allocated=blocks && gl_display_bc7_storage((int)t.levels.size(),t.width,t.height);''')

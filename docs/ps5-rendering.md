@@ -175,6 +175,24 @@ replacement bytes. Compare `peak_hd_bytes` with `peak_queue_us`,
 count rules out a new upload on that update, though earlier GPU work may
 still be in flight. These measurements stay in the local timing log.
 
+The OpenGL renderer starts preparing driver and kart sheets, HUD sprites
+and other shared textures during startup and menus. It stops scheduling
+speculative reads at 160 MiB of GPU texture data. Active requests take
+priority. A 512 MiB cache retains complete images across changes to GX
+texture IDs and evicts unused images first. The original game image stays
+visible until every mip level is ready. Both halves of an interpolated
+frame use the same image.
+
+During widescreen racing the renderer transfers at most 48 KiB of HD
+data per display update, or 96 KiB during menus. BC7 transfers follow
+4×4 blocks, including partial tiles at image edges. A new texture can
+take several updates to appear. In the timing log, `hd_frame_bytes` and
+`hd_peak_us` record the maximum transfer size and maximum time spent
+servicing the HD cache in each interval. `peak_hd_us` measures cache work
+on the slowest app update. `hd_preloaded`, `hd_reused`, `hd_binds` and
+`hd_failed` are cumulative counts of speculative loads completed, new
+IDs served from the cache, ID bindings and failed replacements.
+
 The widescreen race HUD keeps both scrolling icons, their clipping bounds
 and all four decorative layers together for each item slot. The single-player
 clock uses the same positions as the original 608-pixel view from its left

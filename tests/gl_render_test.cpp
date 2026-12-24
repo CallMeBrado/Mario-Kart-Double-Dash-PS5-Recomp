@@ -3,6 +3,7 @@
 #include "gl_display.h"
 #include "gl_render.h"
 #include "gl_gx.h"
+#include "gl_hd.h"
 #include "gl_batch.h"
 #include <glad/gl.h>
 #include <cassert>
@@ -216,6 +217,27 @@ int main(int argc,char **argv) {
         assert(gl_render::submit(sample) && read()==0);
         sample.new_textures.clear();
         assert(gl_render::submit(sample) && read()==0);
+
+        // Two GX IDs can borrow a single preloaded texture. Discarding
+        // the first ID must not free it or expose the second native upload.
+        GLuint cached=0;
+        glGenTextures(1,&cached);
+        glBindTexture(GL_TEXTURE_2D,cached);
+        uint32_t white=0xffffffff;
+        glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,1,1,0,GL_RGBA,GL_UNSIGNED_BYTE,&white);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAX_LEVEL,0);
+        gx::bind_hd(42,1,cached,1,1,1);
+        assert(gl_render::submit(sample) && read()==255);
+        sample.dead_textures={42};
+        state.tex_id[0]=t->id=43;
+        sample.new_textures={t};
+        gx::bind_hd(43,2,cached,1,1,1);
+        assert(gl_render::submit(sample) && read()==255);
+        sample.dead_textures={43};
+        sample.new_textures.clear();
+        assert(gl_render::submit(sample) && read()==255);
+        assert(gl_render::submit(b) && glIsTexture(cached));
+        glDeleteTextures(1,&cached);
     }
     gl_render::shutdown();
     gl_display_shutdown();

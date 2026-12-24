@@ -57,6 +57,7 @@ typedef struct {
     unsigned detail, wide, results, compact, peak_us, peak_tri, peak_cmds;
     uint64_t triangles, commands, queue_us, render_us, present_us, hd_bytes;
     unsigned peak_hd, peak_queue, peak_render, peak_present, upload_peak_us;
+    unsigned hd_us,peak_hd_us,hd_frame_bytes,hd_warm,hd_reuse,hd_binds,hd_failed;
 } FrameTiming;
 
 static int timing_sample(FrameTiming *t, const uint32_t *pixels, uint64_t start,
@@ -85,10 +86,17 @@ static int timing_sample(FrameTiming *t, const uint32_t *pixels, uint64_t start,
         t->moved+=w.moved;
         t->eligible+=w.eligible;
         t->hd_bytes+=w.hd_bytes;
+        if (w.hd_us>t->hd_us) t->hd_us=w.hd_us;
+        if (w.hd_bytes>t->hd_frame_bytes) t->hd_frame_bytes=w.hd_bytes;
+        t->hd_warm=w.hd_warm;
+        t->hd_reuse=w.hd_reuse;
+        t->hd_binds=w.hd_binds;
+        t->hd_failed=w.hd_failed;
         if (w.hd_bytes && draw-input>t->upload_peak_us) t->upload_peak_us=(unsigned)(draw-input);
         if (draw-input>t->peak_us) {
             t->peak_us=(unsigned)(draw-input);
             t->peak_hd=w.hd_bytes;
+            t->peak_hd_us=w.hd_us;
             t->peak_queue=w.queue_us;
             t->peak_render=w.render_us;
             t->peak_present=w.present_us;
@@ -117,6 +125,10 @@ static int timing_sample(FrameTiming *t, const uint32_t *pixels, uint64_t start,
         if (t->detail) {
             fprintf(f," matched=%u moved=%u eligible=%u",
                     (unsigned)t->matched,(unsigned)t->moved,(unsigned)t->eligible);
+            fprintf(f," hd_peak_us=%u peak_hd_us=%u hd_frame_bytes=%u hd_preloaded=%u"
+                      " hd_reused=%u hd_binds=%u hd_failed=%u",
+                    t->hd_us,t->peak_hd_us,t->hd_frame_bytes,t->hd_warm,t->hd_reuse,
+                    t->hd_binds,t->hd_failed);
             fprintf(f," hd_bytes=%llu peak_hd_bytes=%u hd_max_us=%u"
                       " peak_queue_us=%u peak_render_us=%u peak_present_us=%u",
                     (unsigned long long)t->hd_bytes,t->peak_hd,t->upload_peak_us,

@@ -166,7 +166,7 @@ def compile_guest(target, jobs, config, opengl=False):
         generated = out / "opengl"
         generated.mkdir(exist_ok=True)
         run(sys.executable, "-B", "tools/gl_patch.py", generated/"gx_gl.cpp", generated/"shader_keys.h")
-        graphics = [Path("guest/gl_render.cpp"), generated/"gx_gl.cpp",
+        graphics = [Path("guest/gl_render.cpp"), Path("guest/gl_hd.cpp"), generated/"gx_gl.cpp",
                     RT/"gx/shadergen.cpp", RT/"gx/glad/src/gl.c"]
         units += graphics
     if target == "ps5":
