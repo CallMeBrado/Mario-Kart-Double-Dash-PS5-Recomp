@@ -19,6 +19,10 @@ for name in pads tev; do
     $cxx tests/"$name"_test.cpp -o "$out/$name"
     "$out/$name"
 done
+if grep -qw avx2 /proc/cpuinfo; then
+    $cxx -mavx2 tests/tev_test.cpp -o "$out/tev_avx2"
+    "$out/tev_avx2"
+fi
 $cxx tests/audio_test.cpp platform/gcn_sound.cpp "$rt/audio.cpp" -o "$out/audio"
 "$out/audio"
 $cc tests/scanout_test.c -o "$out/scanout"

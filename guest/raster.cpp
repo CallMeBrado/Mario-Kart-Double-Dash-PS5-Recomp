@@ -321,6 +321,7 @@ static int clip_near(const GpuVertex **v, GpuVertex *crossing, float plane) {
     }
     return size;
 }
+#include "wide.h"
 static void draw(const Batch& batch, const Cmd& cmd, int start_y, int end_y) {
     if (cmd.prim || cmd.state >= batch.states.size()) return;
     const auto &st=batch.states[cmd.state];
@@ -356,6 +357,10 @@ static void draw(const Batch& batch, const Cmd& cmd, int start_y, int end_y) {
     uint32_t tex[16]{}, solid=0;
     bool flat=tev.constant(solid);
     if (sprite(batch,cmd,st,box,sampler,n,tev,flat,solid)) return;
+#ifdef __AVX2__
+    bool wide_ok=!(w&7) && !ztex && tev.has_wide() && !(raster_mask&~1u) &&
+                 !(tex_mask&~3u) && (!(bm&0x801) || (bm&0xfe1)==0x4a1);
+#endif
     float plane=-.01f;
     if (persp && !st.clip_disable && p[4]<1.f) plane=min(plane,p[5]/(1.f-p[4]));
     for (unsigned i=0; i+2<cmd.count; i+=3) {
@@ -390,6 +395,13 @@ static void draw(const Batch& batch, const Cmd& cmd, int start_y, int end_y) {
         int x1=min(box.r,int(ceilf(max({A.x,B.x,C.x}))));
         int y0=max(box.t,int(floorf(min({A.y,B.y,C.y}))));
         int y1=min(box.b,int(ceilf(max({A.y,B.y,C.y}))));
+        if (x1<=x0 || y1<=y0) continue;
+#ifdef __AVX2__
+        if (wide_ok && x1-x0>=6) {
+            wide::triangle(v,u,sampler,tev,bp,{x0,y0,x1,y1},area);
+            continue;
+        }
+#endif
         const float e0=inclusive(B,C)?0.f:1e-9f, e1=inclusive(C,A)?0.f:1e-9f,
                     e2=inclusive(A,B)?0.f:1e-9f;
         for (int y=y0;y<y1;++y) for (int x=x0;x<x1;++x) {
@@ -433,7 +445,9 @@ static struct Work {
     size_t first,last;
     unsigned generation, pending, lanes=1;
     bool stop;
-    pthread_t thread[4];
+    // Seven bands including the caller at high resolutions. Preserve
+    // spare CPU time for the guest and audio at lower render sizes.
+    pthread_t thread[6];
     void render(unsigned lane) const {
         for (size_t i=first;i<last;++i)
             draw(*batch,batch->cmds[i],h*lane/lanes,h*(lane+1)/lanes);
@@ -454,6 +468,7 @@ static void *worker(void *arg) {
 }
 static void start_workers() {
     for (auto &tid:work.thread) {
+        if (h<1080 && work.lanes>=5) break;
         if (pthread_create(&tid,nullptr,worker,(void*)(uintptr_t)work.lanes)) break;
         ++work.lanes;
     }

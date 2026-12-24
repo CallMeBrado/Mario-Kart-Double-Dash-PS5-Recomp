@@ -54,6 +54,14 @@ static void test_specialized() {
             st.bp[0xc1] |= 2;
             Tev scalar(st);
             st.bp[0xc1] &= ~2u;
+#if defined(__AVX2__)
+            assert(fast.has_wide() == (program.size() <= 4));
+            assert(!scalar.has_wide());
+            uint32_t v[8], t[8], u[8], expected[8];
+            auto load = [](const uint32_t *src) {
+                return _mm256_loadu_si256(reinterpret_cast<const __m256i *>(src));
+            };
+#endif
             for (unsigned j=0; j<128; ++j) {
                 uint32_t tex[16] = {rnd(), rnd(), rnd()};
                 uint32_t raster = rnd(), a, b;
@@ -61,6 +69,20 @@ static void test_specialized() {
                 if (j == 1) raster = tex[0] = 0;
                 bool ok = fast.shade(raster, 0, tex, a);
                 assert(scalar.shade(raster, 0, tex, b) == ok && a == b);
+#if defined(__AVX2__)
+                assert(ok == fast.passes_alpha(a));
+                if (!fast.has_wide()) continue;
+                unsigned lane = j & 7;
+                v[lane] = raster;
+                t[lane] = tex[0];
+                u[lane] = tex[1];
+                expected[lane] = b;
+                if (lane == 7) {
+                    __m256i actual = fast.shade_wide(load(v), load(t), load(u));
+                    auto same = _mm256_cmpeq_epi32(actual, load(expected));
+                    assert(_mm256_movemask_epi8(same) == -1);
+                }
+#endif
             }
         }
     };
@@ -70,6 +92,12 @@ static void test_specialized() {
     check(0x040, {0x08f8a2, 0x08f2f0});
     check(0x040, {0x38fa88, 0x08fff0});
     check(0x040, {0x08fff4, 0x289f90});
+    check(0x040, {0x08ca8f, 0x08f670});
+    check(0x040, {0x08248f, 0x08ffd0});
+    check(0x3c0, {0x08248f, 0x082a70});
+    check(0x3c0, {0x08248f, 0x082a70, 0x08fa0f, 0x08f470});
+    check(0x3c0, {0x08248f, 0x08ffa0, 0x08fa0f, 0x08f470});
+    check(0x0493c0, {0x08248f, 0x08ffc0, 0x08e680, 0x08ff80});
     check(0x040049, {0x082a8f, 0x00fff0, 0x08f80f, 0x00fff0});
     check(0x049040, {0x08f48f, 0x08ffc0, 0x08f280, 0x08f470});
     for (unsigned a : {0x13fd74, 0x00ffa4})

@@ -6,7 +6,9 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
-#if defined(__SSE2__)
+#if defined(__AVX2__)
+#include <immintrin.h>
+#elif defined(__SSE2__)
 #include <emmintrin.h>
 #endif
 
@@ -155,11 +157,13 @@ private:
     // Other states continue through the scalar interpreter.
     enum class Program {
         General, Raster, Modulate, ModulateBias, ModulateRasterAlpha,
-        Road, Sky, Background, Shadow, DepthBand, DepthAbove
+        Road, Sky, Background, Tint, TintRasterAlpha, TintModulate,
+        TintOverlay, Fade, Shadow, DepthBand, DepthAbove
     };
     Program program = Program::General;
     __m128i material0, material1;
     uint32_t alpha, shadow_rgb, low, high;
+    uint32_t overlay_lo, overlay_hi;
 
     static __m128i lanes(uint32_t rgba) {
         return _mm_unpacklo_epi8(_mm_cvtsi32_si128(rgba), _mm_setzero_si128());
@@ -182,6 +186,21 @@ private:
         auto delta = _mm_mullo_epi16(_mm_sub_epi16(b, a), weight(c));
         return rounded(_mm_add_epi16(_mm_slli_epi16(a, 8), delta));
     }
+#if defined(__AVX2__)
+    static __m256i weight(__m256i v) {
+        return _mm256_add_epi16(v, _mm256_srli_epi16(v, 7));
+    }
+    static __m256i rounded(__m256i v) {
+        return _mm256_srli_epi16(_mm256_add_epi16(v, _mm256_set1_epi16(128)), 8);
+    }
+    static __m256i mul(__m256i b, __m256i c) {
+        return rounded(_mm256_mullo_epi16(b, weight(c)));
+    }
+    static __m256i mix(__m256i a, __m256i b, __m256i c) {
+        auto delta = _mm256_mullo_epi16(_mm256_sub_epi16(b, a), weight(c));
+        return rounded(_mm256_add_epi16(_mm256_slli_epi16(a, 8), delta));
+    }
+#endif
     void specialize() {
         const auto &s = stages[0];
         if (count == 3 && tex_mask == 7 &&
@@ -207,6 +226,33 @@ private:
             program = Program::Shadow;
             return;
         }
+        // J2D panels use the sampled texel as four independent weights
+        // between two material colours. Some add a second animated layer.
+        if (s.color == 0x08248f && s.textured && s.tex_swap == 0xe4) {
+            if (count == 1 && s.alpha == 0x082a70) {
+                program = Program::Tint;
+            } else if (count == 1 && s.alpha == 0x08ffd0 &&
+                       s.channel == 0 && s.ras_swap == 0xe4) {
+                program = Program::TintRasterAlpha;
+            } else if (tinted && stages[1].channel == 0 && stages[1].ras_swap == 0xe4 &&
+                       (s.alpha == 0x082a70 || s.alpha == 0x08ffa0)) {
+                program = Program::TintModulate;
+                material0 = lanes(tint_lo);
+                material1 = lanes(tint_hi);
+                return;
+            } else if (count == 2 && s.alpha == 0x08ffc0 && stages[1].textured &&
+                       stages[1].tex_swap == 0xe4 && stages[1].color == 0x08e680 &&
+                       stages[1].alpha == 0x08ff80) {
+                program = Program::TintOverlay;
+                overlay_lo = stages[1].konst;
+                overlay_hi = pack(initial[3]);
+            } else {
+                return;
+            }
+            material0 = lanes(pack(initial[1]));
+            material1 = lanes(pack(initial[2]));
+            return;
+        }
         if (ras_mask != 1 || s.ras_swap != 0xe4) return;
         if (count == 1 && s.color == 0x08fffa && s.alpha == 0x08ffd0) {
             program = Program::Raster;
@@ -223,6 +269,8 @@ private:
                 program = Program::ModulateBias;
             } else if (s.color == 0x38fa88 && s.alpha == 0x08fff0) {
                 program = Program::Sky;
+            } else if (s.color == 0x08ca8f && s.alpha == 0x08f670) {
+                program = Program::Fade;
             }
         } else if (count == 2 && stages[1].textured && stages[1].tex_swap == 0xe4) {
             const auto &b = stages[1];
@@ -306,6 +354,99 @@ public:
     }
     unsigned rasters() const { return ras_mask; }
     unsigned textures() const { return tex_mask; }
+#if defined(__AVX2__)
+    // Eight native RGBA8 pixels per vector. Widening the low and high
+    // halves separately lets packus restore pixel order without a shuffle.
+    bool has_wide() const {
+        return program >= Program::Raster && program <= Program::Shadow;
+    }
+    bool passes_alpha(uint32_t pixel) const { return passes(pixel >> 24); }
+    __m256i shade_wide(__m256i raster0, __m256i tex0, __m256i tex1) const {
+        const auto zero = _mm256_setzero_si256();
+        const auto rgb = _mm256_set1_epi32(0xffffff);
+        auto lo = [zero](__m256i p) { return _mm256_unpacklo_epi8(p, zero); };
+        auto hi = [zero](__m256i p) { return _mm256_unpackhi_epi8(p, zero); };
+        switch (program) {
+        case Program::Raster:
+            return raster0;
+        case Program::ModulateRasterAlpha:
+            tex0 = _mm256_or_si256(tex0, _mm256_set1_epi32(-16777216));
+            [[fallthrough]];
+        case Program::Modulate:
+            return _mm256_packus_epi16(mul(lo(tex0), lo(raster0)), mul(hi(tex0), hi(raster0)));
+        case Program::ModulateBias: {
+            auto bias = _mm256_broadcastq_epi64(material0);
+            auto a = _mm256_add_epi16(bias, mul(lo(tex0), lo(raster0)));
+            auto b = _mm256_add_epi16(bias, mul(hi(tex0), hi(raster0)));
+            return _mm256_packus_epi16(a, b);
+        }
+        case Program::Road: {
+            auto base = _mm256_broadcastq_epi64(material0);
+            auto a = mul(lo(tex1), mix(base, lo(raster0), lo(tex0)));
+            auto b = mul(hi(tex1), mix(base, hi(raster0), hi(tex0)));
+            return _mm256_and_si256(_mm256_packus_epi16(a, b), rgb);
+        }
+        case Program::Sky: {
+            auto sky = [](__m256i t, __m256i v) {
+                auto lit = _mm256_srli_epi16(_mm256_mullo_epi16(v, weight(t)), 8);
+                return _mm256_srli_epi16(_mm256_add_epi16(t, lit), 1);
+            };
+            auto a = sky(lo(tex0), lo(raster0));
+            auto b = sky(hi(tex0), hi(raster0));
+            return _mm256_and_si256(_mm256_packus_epi16(a, b), rgb);
+        }
+        case Program::Background: {
+            // Alpha comes from RAS * TEX0, independent of both materials.
+            auto base = _mm256_broadcastq_epi64(material0);
+            auto add = _mm256_blend_epi16(_mm256_broadcastq_epi64(material1), zero, 0x88);
+            auto bg = [base, add](__m256i t, __m256i u, __m256i v) {
+                return _mm256_add_epi16(mul(_mm256_blend_epi16(base, v, 0x88), t), mul(add, u));
+            };
+            auto a = bg(lo(tex0), lo(tex1), lo(raster0));
+            auto b = bg(hi(tex0), hi(tex1), hi(raster0));
+            return _mm256_packus_epi16(a, b);
+        }
+        case Program::Fade: {
+            auto white = lo(rgb);
+            auto a = mix(white, lo(raster0), lo(tex0));
+            auto b = mix(white, hi(raster0), hi(tex0));
+            return _mm256_packus_epi16(a, b);
+        }
+        case Program::Tint:
+        case Program::TintRasterAlpha:
+        case Program::TintModulate:
+        case Program::TintOverlay: {
+            auto base = _mm256_broadcastq_epi64(material0);
+            auto end = _mm256_broadcastq_epi64(material1);
+            auto a = mix(base, end, lo(tex0));
+            auto b = mix(base, end, hi(tex0));
+            if (program == Program::TintModulate) {
+                a = mul(lo(raster0), a);
+                b = mul(hi(raster0), b);
+            } else if (program == Program::TintOverlay) {
+                auto x = _mm256_broadcastq_epi64(lanes(overlay_lo));
+                auto y = _mm256_broadcastq_epi64(lanes(overlay_hi));
+                a = _mm256_add_epi16(a, mix(x, y, lo(tex1)));
+                b = _mm256_add_epi16(b, mix(x, y, hi(tex1)));
+            }
+            auto pixel = _mm256_packus_epi16(a, b);
+            if (program == Program::TintRasterAlpha || program == Program::TintOverlay) {
+                auto src = program == Program::TintOverlay ? tex0 : raster0;
+                return _mm256_or_si256(_mm256_and_si256(pixel, rgb), _mm256_andnot_si256(rgb, src));
+            }
+            return pixel;
+        }
+        case Program::Shadow: {
+            auto v = _mm256_add_epi32(_mm256_srli_epi32(tex0, 24), _mm256_set1_epi32(initial[1][3]));
+            v = _mm256_max_epi32(zero, _mm256_slli_epi32(v, 2));
+            v = _mm256_min_epi32(v, _mm256_set1_epi32(255));
+            return _mm256_or_si256(_mm256_set1_epi32(shadow_rgb), _mm256_slli_epi32(v, 24));
+        }
+        default:
+            return zero; // Call only when has_wide() is true.
+        }
+    }
+#endif
     bool constant(uint32_t &out) const {
         if (!fixed || !visible) return false;
         out = fill;
@@ -344,6 +485,27 @@ public:
             unsigned c = tex[0] >> 24;
             unsigned opacity = ((col0 >> 24) * (c + (c >> 7)) + 128) >> 8;
             result = (rgba8(_mm_add_epi16(a,b)) & 0xffffff) | (opacity << 24);
+            break;
+        }
+        case Program::Fade:
+            result = rgba8(mix(lanes(0x00ffffff), lanes(col0), lanes(tex[0])));
+            break;
+        case Program::Tint:
+        case Program::TintRasterAlpha:
+        case Program::TintModulate:
+        case Program::TintOverlay: {
+            auto pixel = mix(material0, material1, lanes(tex[0]));
+            if (program == Program::TintModulate) {
+                pixel = mul(lanes(col0), pixel);
+            } else if (program == Program::TintOverlay) {
+                auto layer = mix(lanes(overlay_lo), lanes(overlay_hi), lanes(tex[1]));
+                pixel = _mm_add_epi16(pixel, layer);
+            }
+            result = rgba8(pixel);
+            if (program == Program::TintRasterAlpha || program == Program::TintOverlay) {
+                auto src = program == Program::TintOverlay ? tex[0] : col0;
+                result = (result & 0xffffff) | (src & 0xff000000);
+            }
             break;
         }
         case Program::Shadow: {

@@ -169,6 +169,10 @@ def compile_guest(target, jobs, config):
     def compile_one(p):
         cmd = cc + flags + (["-std=c++20", "-fno-exceptions", "-fno-rtti"] if p.suffix == ".cpp"
                             else ["-std=gnu11"])
+        if p.name == "raster.cpp":
+            if target == "ps5" or (Path("/proc/cpuinfo").exists() and
+                                    "avx2" in Path("/proc/cpuinfo").read_text().split()):
+                cmd += ["-mavx2"]
         obj = out / (p.stem + ".o")
         key = obj.with_suffix(".args")
         signature = repr(cmd)
