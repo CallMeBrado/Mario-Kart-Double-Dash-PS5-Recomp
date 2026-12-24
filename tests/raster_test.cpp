@@ -58,7 +58,7 @@ static void check_axis(int source,int target) {
 static void check_worker_rows() {
     // Every row has exactly one owner even with fewer workers, a partial
     // final strip or a triangle starting in the gap between owned strips.
-    for (int height : {448,720,1080,1296,1440}) for (int n=1;n<=7;++n) {
+    for (int height : {448,720,1080,1296,1440}) for (int n=1;n<=10;++n) {
         for (int count : {1,449,450,4000}) for (int top : {0,17,24,105,447}) {
             std::vector<int> seen(height);
             for (int lane=0;lane<n;++lane) {

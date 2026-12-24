@@ -152,6 +152,7 @@ private:
     }
 
 #if defined(__SSE2__)
+public:
     // Programs observed on the track and in the menus. Only specialize
     // exact register operations, enabled samples and identity swizzles.
     // Other states continue through the scalar interpreter.
@@ -165,6 +166,9 @@ private:
         Icon, IconLayers, LitIcon, GroundAdd, Glow, GlowLayers,
         Highlight, Shadow, DepthBand, DepthAbove
     };
+    Program mode() const { return program; }
+
+private:
     Program program = Program::General;
     __m128i material0{}, material1{}, flash_bias{};
     uint32_t alpha, shadow_rgb, low, high;
@@ -236,7 +240,7 @@ private:
 #endif
     // Share the exact stage boundaries and signed arithmetic between the
     // one-pixel and wide paths for the character and player selection panels.
-    template<class V> V menu(V raster, V t0, V t1, V t2) const {
+    template<Program P=Program::General, class V> V menu(V raster, V t0, V t1, V t2) const {
         auto repeat = [](__m128i p) -> V {
 #if defined(__AVX2__)
             if constexpr (sizeof(V)==32) return _mm256_broadcastq_epi64(p);
@@ -245,7 +249,7 @@ private:
                 return p;
         };
         auto a = repeat(material0), b = repeat(material1);
-        switch (program) {
+        switch (P==Program::General ? program : P) {
         case Program::Palette:
             return with_alpha(mix(a, b, t0), mul(t0, raster));
         case Program::Icon:
@@ -654,13 +658,16 @@ public:
         return program >= Program::Raster && program <= Program::Shadow;
     }
     bool passes_alpha(uint32_t pixel) const { return passes(pixel >> 24); }
+    // Known passes can select the same operations at compile time.
+    // General uses the program decoded from the current pixel state.
+    template<Program P=Program::General>
     __m256i shade_wide(__m256i raster0, __m256i tex0, __m256i tex1,
                        __m256i tex2 = _mm256_setzero_si256()) const {
         const auto zero = _mm256_setzero_si256();
         const auto rgb = _mm256_set1_epi32(0xffffff);
         auto lo = [zero](__m256i p) { return _mm256_unpacklo_epi8(p, zero); };
         auto hi = [zero](__m256i p) { return _mm256_unpackhi_epi8(p, zero); };
-        switch (program) {
+        switch (P==Program::General ? program : P) {
         case Program::Raster:
             return raster0;
         case Program::CourseModulate: {
@@ -692,8 +699,8 @@ public:
         case Program::BiasTextureAlpha:
         case Program::BiasRasterAlpha:
         case Program::Highlight: {
-            auto a = menu(lo(raster0), lo(tex0), lo(tex1), lo(tex2));
-            auto b = menu(hi(raster0), hi(tex0), hi(tex1), hi(tex2));
+            auto a = menu<P>(lo(raster0), lo(tex0), lo(tex1), lo(tex2));
+            auto b = menu<P>(hi(raster0), hi(tex0), hi(tex1), hi(tex2));
             return _mm256_packus_epi16(a, b);
         }
         case Program::ModulateRasterAlpha:

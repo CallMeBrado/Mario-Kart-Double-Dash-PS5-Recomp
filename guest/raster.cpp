@@ -551,9 +551,8 @@ static struct Work {
     int stride;
     unsigned generation, pending, lanes=1;
     bool stop;
-    // Seven bands including the caller at high resolutions. Preserve
-    // spare CPU time for the guest and audio at lower render sizes.
-    pthread_t thread[6];
+    // Include the caller. Limit parallelism at smaller render sizes.
+    pthread_t thread[9];
     void render(unsigned lane) const {
         if (output) {
             present_rows(output,stride,output_h*lane/lanes,output_h*(lane+1)/lanes);
@@ -592,8 +591,9 @@ static void *worker(void *arg) {
     }
 }
 static void start_workers() {
+    const unsigned limit=h<1080 ? 5 : h<=1080 ? 7 : 10;
     for (auto &tid:work.thread) {
-        if (h<1080 && work.lanes>=5) break;
+        if (work.lanes>=limit) break;
         if (pthread_create(&tid,nullptr,worker,(void*)(uintptr_t)work.lanes)) break;
         ++work.lanes;
     }
