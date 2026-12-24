@@ -54,6 +54,38 @@ exceeded 21 ms. The three course changes had isolated gaps of 110,
 35 and 131 ms respectively. No new HD uploads were submitted on those
 three updates. These are application timings from one run.
 
+## Local multiplayer
+
+One PS5 ran Luigi Circuit with widescreen, High AA, sharpness off, the
+BC7 HD pack and 120 Hz output. A temporary test build supplied virtual
+controllers to the normal game input conversion and used a separate
+memory card. The game reported two player views in Grand Prix, three
+player views plus a spectator camera in three-player Versus, and four
+player views in four-player Versus.
+
+| Players | Mode | Resolution | Rendered FPS | Lowest five seconds | Game clock | Longest update |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| 2 | Grand Prix | 4K | 119.73 | 119.49 | 59.94 Hz | 18.58 ms |
+| 3 | Versus | 4K | 119.65 | 119.46 | 59.94 Hz | 20.21 ms |
+| 4 | Versus | 4K | 118.60 | 114.66 | 59.95 Hz | 19.37 ms |
+| 4 | Versus | 1440p | 118.84 | 117.08 | 59.94 Hz | 21.11 ms |
+
+The table uses complete one-second samples from 8 to 35 seconds after
+grid entry, about 26 seconds per run. The inputs included acceleration,
+steering, both drift triggers, item use and driver changes. Some karts
+hit barriers and stopped. These short tests include interpolation and
+do not establish full-lap performance or physical controller support.
+
+The four-player countdown and opening seconds were slower. Complete
+samples in the first eight seconds averaged 66.93 FPS at 4K and
+81.29 FPS at 1440p. The slowest seconds were 62.69 and 66.47 FPS,
+respectively. No screenshots were taken in either measured window.
+
+After the driving samples, the game resumed reading virtual P2 and P4
+on their original ports after separate 3.7-second disconnections.
+Multiple physical DualSense controllers and PS5 user assignment still
+need a hardware test.
+
 ## Luigi Circuit grid results
 
 One PS5 ran the same 45-second automated test on four builds at two

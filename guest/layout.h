@@ -153,17 +153,22 @@ static void place_overlay(View& camera,const Batch& batch,const Cmd& cmd,
         return;
     }
     auto bp=st.bp;
+    // Stage 0's GX dimensions describe the authored sprite. The bound image
+    // may switch to a larger HD replacement midway through the countdown.
+    const unsigned map=bp[0x28]&7;
+    const unsigned size=bp[(map<4 ? 0x88 : 0xa4)+map]&0xfffff;
+    auto native_size=[&](unsigned width,unsigned height) {
+        return (bp[0x28]&64) && size==((width-1) | ((height-1)<<10));
+    };
     if (textured && (bp[0x40]&31)==6 && (bp[0x41]&0xfff)==0x4a9) {
         // Each name reel clips its two scrolling glyphs to a 32px slot.
         // Keep both the mask and glyph in the boxes' original coordinates
         // instead of treating each scissor as a separate player viewport.
         const int width=int((bp[0x21]>>12)&2047)+1-int((bp[0x20]>>12)&2047);
         const int height=int(bp[0x21]&2047)+1-int(bp[0x20]&2047);
-        const unsigned map=bp[0x28]&7;
-        const unsigned size=bp[(map<4 ? 0x88 : 0xa4)+map]&0xfffff;
         // The unused 560x64 award banner extends into the widescreen
         // margin. Use its native size even with replacement artwork.
-        if ((width==32 && height>=0 && height<=32) || size==(559u | (63u<<10))) {
+        if ((width==32 && height>=0 && height<=32) || native_size(560,64)) {
             camera=view(st,false);
             return;
         }
@@ -175,7 +180,7 @@ static void place_overlay(View& camera,const Batch& batch,const Cmd& cmd,
     // The two layers of a split-screen player badge at the starting grid
     // use the banner blend mode but belong at the outer corners.
     bool badge=(bp[0x41]&0xfff)==0x4b9 && image &&
-        ((image->width==88 && image->height==48) || (image->width==64 && image->height==32));
+        (native_size(88,48) || native_size(64,32));
     if ((bp[0x41]&0xfef)!=0x4ad && !badge) {
         // Intro text can be parked just outside the authored picture.
         // Keep it hidden while leaving the centred START banner intact.
@@ -193,9 +198,7 @@ static void place_overlay(View& camera,const Batch& batch,const Cmd& cmd,
     if (panel) {
         // Identify the shade and row highlight by their original GX size.
         // An HD replacement may no longer be 8x8 when it reaches the GPU.
-        const unsigned map=bp[0x28]&7;
-        const unsigned size=bp[(map<4 ? 0x88 : 0xa4)+map]&0xfffff;
-        if ((bp[0x28]&64) && size==(7u | (7u<<10)) && left<=-1 && right>=1) {
+        if (native_size(8,8) && left<=-1 && right>=1) {
             camera.span=w;
             camera.offset=0;
         } else camera=view(st,false);
@@ -203,7 +206,7 @@ static void place_overlay(View& camera,const Batch& batch,const Cmd& cmd,
     }
     // The fourth view in a three-player race has a transparent frame
     // covering the lower-right quadrant. Its course logo is a separate draw.
-    if (image && image->width==W/2 && image->height==H/2 &&
+    if (image && native_size(W/2,H/2) &&
         fabsf(left)<.01f && fabsf(right-1.f)<.01f) {
         camera.span=w;
         camera.offset=0;

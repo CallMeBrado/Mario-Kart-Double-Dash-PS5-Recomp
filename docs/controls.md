@@ -60,4 +60,10 @@ Press **R1** to switch drivers. In shared-kart play, both players press **R1** t
 | R1 | Z |
 | Options | Start |
 
-Sign each controller into a separate user and check the four slots in Debug info. Disconnected slots report neutral inputs. The 15-count dead zone on either side of stick center reduces drift. The left stick uses the [Double Dash recomp's steering ranges](https://github.com/ethannicholas/mariokartdd-recomp/blob/3c56e8379e6eef2e5db7ad68908e6c24ced358de/docs/dev/controls.md). Four virtual controllers reached a split-screen race on the PC. Controller discovery, steering feel and split-screen performance still need console testing.
+## Local multiplayer
+
+Launch from the PS5 user who owns the save. Sign each extra controller into a separate user and check the four slots in **System → Debug info**. Select the number of players. For two separate karts, choose **P1 vs P2**. Co-op puts both players in the same kart.
+
+Two-player races use the top and bottom halves of the screen. Three-player races put a spectator camera in the lower-right corner. Four-player races use all four views for players. The player badges and spectator border use the game's original dimensions even when an HD pack supplies larger textures.
+
+Disconnected slots report neutral inputs. The 15-count dead zone on either side of stick center reduces drift. The left stick uses the [Double Dash recomp's steering ranges](https://github.com/ethannicholas/mariokartdd-recomp/blob/3c56e8379e6eef2e5db7ad68908e6c24ced358de/docs/dev/controls.md). [PS5 testing with virtual controllers](ps5-rendering.md#local-multiplayer) covers separate karts and simulated disconnects. Pairing and reconnecting several physical controllers still need testing.

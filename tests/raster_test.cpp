@@ -422,12 +422,31 @@ static void check_projection(bool widescreen) {
             } else assert(!space.clip.l && space.clip.r==w);
         }
     }
-    tex.width=304;
-    tex.height=224;
-    auto border=overlay(0,1,0,1);
-    assert(border.border && border.span==w && border.offset==0);
-    assert(results_start(scene)==scene.cmds.size());
     st.bp[0x28]=64;
+    // Either badge layer can finish uploading first. Both player numbers
+    // and frames stay anchored to the same edge throughout the countdown.
+    for (int scale:{1,4}) {
+        st.bp[0x41]=0x4b9;
+        st.bp[0x88]=0x20bc57; // 88x48 player box
+        tex.width=88*scale;
+        tex.height=48*scale;
+        assert(hud(13.5f,15,49,25).offset==0);
+        assert(hud(544.5f,240,49,25).offset==2*pad);
+        st.bp[0x88]=0x207c3f; // 64x32 player number
+        tex.width=64*scale;
+        tex.height=32*scale;
+        assert(hud(20,16,38,20).offset==0);
+        assert(hud(551,241,38,20).offset==2*pad);
+        assert(hud(260,16,38,20).offset==pad);
+        st.bp[0x41]=0x4bd;
+        st.bp[0x88]=303|(223<<10);
+        tex.width=304*scale;
+        tex.height=224*scale;
+        auto border=hud(305,225,304,224);
+        assert(border.border && border.span==w && border.offset==0);
+        assert(!hud(0,0,304,224).border);
+    }
+    assert(results_start(scene)==scene.cmds.size());
     st.bp[0x88]=7|(7<<10);
     tex.width=tex.height=8;
     auto dim=overlay(-1-20.f/W,1+20.f/W,-1-20.f/H,1+20.f/H,true);
