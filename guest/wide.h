@@ -86,20 +86,26 @@ static void triangle(const GpuVertex *const *v,const Point *u,const Sample *samp
     bool test_alpha=at!=0x3f && at!=0x7f;
     unsigned mask=((bm&8)?0xffffffu:0)|((bm&16)?0xff000000u:0);
     bool force=(bp[0x42]&0x100) && (bm&16) && (bp[0x43]&7)==1;
+    bool third=tev.textures()&4;
+    bool repeat=third && sampler[1].image==sampler[2].image &&
+                sampler[1].mode==sampler[2].mode && sampler[1].coord==sampler[2].coord;
     F e0=real(inclusive(B,C)?0.f:1e-9f);
     F e1=real(inclusive(C,A)?0.f:1e-9f);
     F e2=real(inclusive(A,B)?0.f:1e-9f);
     for (int y=box.t;y<box.b;y++) {
         for (int x=box.l&~7;x<box.r;x+=8) {
-            F fx=real(x)+_mm256_setr_ps(.5f,1.5f,2.5f,3.5f,4.5f,5.5f,6.5f,7.5f);
+            F fx=visible_only ? _mm256_loadu_ps(columns.center.data()+x) :
+                 real(x)+_mm256_setr_ps(.5f,1.5f,2.5f,3.5f,4.5f,5.5f,6.5f,7.5f);
             auto line=[&](Point s,Point t) {
-                return real((t.x-s.x)*(y+.5f-s.y))-real(t.y-s.y)*(fx-real(s.x));
+                return real((t.x-s.x)*(sample_y(y)-s.y))-real(t.y-s.y)*(fx-real(s.x));
             };
             F a=line(B,C),b=line(C,A),c=line(A,B);
             I keep=bits(_mm256_cmp_ps(a,e0,_CMP_GE_OQ)) & bits(_mm256_cmp_ps(b,e1,_CMP_GE_OQ)) &
                    bits(_mm256_cmp_ps(c,e2,_CMP_GE_OQ));
-            if (x<box.l) keep&=bits(_mm256_cmp_ps(fx,real(box.l),_CMP_GE_OQ));
-            if (x+8>box.r) keep&=bits(_mm256_cmp_ps(fx,real(box.r),_CMP_LT_OQ));
+            if (x<box.l || x+8>box.r) {
+                I lane=_mm256_add_epi32(word(x),_mm256_setr_epi32(0,1,2,3,4,5,6,7));
+                keep&=_mm256_cmpgt_epi32(lane,word(box.l-1)) & _mm256_cmpgt_epi32(word(box.r),lane);
+            }
             if (!_mm256_movemask_ps(floats(keep))) continue;
             int pixel=y*w+x;
             F z=(a*real(A.z)+b*real(B.z)+c*real(C.z))/real(area);
@@ -112,7 +118,8 @@ static void triangle(const GpuVertex *const *v,const Point *u,const Sample *samp
             a*=inv; b*=inv; c*=inv;
             I col=tev.rasters()?vertex_color(v,a,b,c):word(0);
             I t0=fetch(sampler[0],v,a,b,c),t1=fetch(sampler[1],v,a,b,c);
-            I value=tev.shade_wide(col,t0,t1);
+            I t2=!third ? word(0) : repeat ? t1 : fetch(sampler[2],v,a,b,c);
+            I value=tev.shade_wide(col,t0,t1,t2);
             if (test_alpha) {
                 if ((bp[0xf3]&0xffffff)==0x640000) {
                     // Both comparisons require alpha > 0.

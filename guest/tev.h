@@ -158,7 +158,8 @@ private:
     enum class Program {
         General, Raster, Modulate, ModulateBias, ModulateRasterAlpha,
         Road, Sky, Background, Tint, TintRasterAlpha, TintModulate,
-        TintOverlay, Fade, Shadow, DepthBand, DepthAbove
+        TintOverlay, Fade, Palette, PaletteMask, InverseTint, RasterMix,
+        LayeredBias, Highlight, Shadow, DepthBand, DepthAbove
     };
     Program program = Program::General;
     __m128i material0, material1;
@@ -186,6 +187,18 @@ private:
         auto delta = _mm_mullo_epi16(_mm_sub_epi16(b, a), weight(c));
         return rounded(_mm_add_epi16(_mm_slli_epi16(a, 8), delta));
     }
+    static __m128i add(__m128i a, __m128i b) { return _mm_add_epi16(a, b); }
+    static __m128i clip(__m128i a) {
+        return _mm_min_epi16(_mm_max_epi16(a, _mm_setzero_si128()), _mm_set1_epi16(255));
+    }
+    static __m128i with_alpha(__m128i rgb, __m128i alpha) {
+        const auto mask = _mm_set_epi16(-1,0,0,0,-1,0,0,0);
+        return _mm_or_si128(_mm_andnot_si128(mask, rgb), _mm_and_si128(mask, alpha));
+    }
+    static __m128i subtract_modulation(__m128i a, __m128i b, __m128i c) {
+        auto p = _mm_add_epi16(_mm_mullo_epi16(b, weight(c)), _mm_set1_epi16(127));
+        return _mm_sub_epi16(a, _mm_srli_epi16(p, 8));
+    }
 #if defined(__AVX2__)
     static __m256i weight(__m256i v) {
         return _mm256_add_epi16(v, _mm256_srli_epi16(v, 7));
@@ -200,7 +213,54 @@ private:
         auto delta = _mm256_mullo_epi16(_mm256_sub_epi16(b, a), weight(c));
         return rounded(_mm256_add_epi16(_mm256_slli_epi16(a, 8), delta));
     }
+    static __m256i add(__m256i a, __m256i b) { return _mm256_add_epi16(a, b); }
+    static __m256i clip(__m256i a) {
+        return _mm256_min_epi16(_mm256_max_epi16(a, _mm256_setzero_si256()), _mm256_set1_epi16(255));
+    }
+    static __m256i with_alpha(__m256i rgb, __m256i alpha) {
+        return _mm256_blend_epi16(rgb, alpha, 0x88);
+    }
+    static __m256i subtract_modulation(__m256i a, __m256i b, __m256i c) {
+        auto p = _mm256_add_epi16(_mm256_mullo_epi16(b, weight(c)), _mm256_set1_epi16(127));
+        return _mm256_sub_epi16(a, _mm256_srli_epi16(p, 8));
+    }
 #endif
+    // Share the exact stage boundaries and signed arithmetic between the
+    // one-pixel and wide paths for the character and player selection panels.
+    template<class V> V menu(V raster, V t0, V t1, V t2) const {
+        auto repeat = [](__m128i p) -> V {
+#if defined(__AVX2__)
+            if constexpr (sizeof(V)==32) return _mm256_broadcastq_epi64(p);
+            else
+#endif
+                return p;
+        };
+        auto a = repeat(material0), b = repeat(material1);
+        switch (program) {
+        case Program::Palette:
+            return with_alpha(mix(a, b, t0), mul(t0, raster));
+        case Program::PaletteMask: {
+            auto mask = mul(a, t0);
+            return with_alpha(mul(b, t0), mul(t1, mask));
+        }
+        case Program::InverseTint: {
+            auto base = mix(a, b, t0);
+            return with_alpha(mix(base, t1, repeat(lanes(overlay_lo))), raster);
+        }
+        case Program::RasterMix:
+            return with_alpha(add(mix(a, t0, raster), b), mul(t0, a));
+        case Program::LayeredBias:
+            return add(clip(add(mul(t0, raster), a)), mul(b, t1));
+        case Program::Highlight: {
+            auto first = clip(add(mix(a, repeat(lanes(0xffffffff)), t0), b));
+            auto second = clip(add(first, mix(repeat(lanes(overlay_lo)), V{}, t1)));
+            auto last = subtract_modulation(second, repeat(lanes(overlay_hi)), t2);
+            return with_alpha(last, mul(t0, raster));
+        }
+        default: return V{};
+        }
+    }
+
     void specialize() {
         const auto &s = stages[0];
         if (count == 3 && tex_mask == 7 &&
@@ -226,11 +286,64 @@ private:
             program = Program::Shadow;
             return;
         }
+        if (s.textured && s.tex_swap == 0xe4 && s.ras_swap == 0xe4) {
+            auto bias = [&] {
+                return _mm_set_epi16(0, 0, 0, 0, 0, initial[1][2], initial[1][1], initial[1][0]);
+            };
+            if (count == 1 && s.channel == 0 && s.color == 0x0828a2 && s.alpha == 0x08f0f0) {
+                material0 = lanes(pack(initial[1]));
+                material1 = bias();
+                program = Program::RasterMix;
+                return;
+            }
+            if (count >= 2 && stages[1].textured && stages[1].tex_swap == 0xe4) {
+                const auto &b = stages[1];
+                if (count == 2 && s.color == 0x08fc8f && s.alpha == 0x08ea70 &&
+                    b.color == 0x08f20f && b.alpha == 0x00f070) {
+                    material0 = lanes(pack(initial[2]));
+                    material1 = lanes(pack(initial[1]));
+                    program = Program::PaletteMask;
+                    return;
+                }
+                if (count == 2 && s.color == 0x0c428c && s.alpha == 0x08bff0 &&
+                    b.color == 0x00083f && b.alpha == 0x00bff0 &&
+                    s.channel == 0 && b.channel == 0 && b.ras_swap == 0xe4) {
+                    // Invert endpoints instead of subtracting a rounded mix.
+                    // Subtract uses +127, so an inverted mix with +128 is exact.
+                    material0 = lanes(~pack(initial[2]));
+                    material1 = lanes(~pack(initial[1]));
+                    overlay_lo = (pack(initial[1]) >> 24) * 0x01010101u;
+                    program = Program::InverseTint;
+                    return;
+                }
+                if (count == 2 && s.color == 0x08f8a2 && s.alpha == 0x08f2f0 &&
+                    s.channel == 0 && b.color == 0x08f480 && b.alpha == 0x00ff80) {
+                    material0 = bias();
+                    material1 = lanes(pack(initial[2]) & 0xffffff);
+                    program = Program::LayeredBias;
+                    return;
+                }
+                if (count == 3 && s.color == 0x083c82 && s.alpha == 0x08f2f0 &&
+                    s.channel == 0 && b.color == 0x086f80 && b.alpha == 0x081ff0 &&
+                    stages[2].color == 0x0cfe80 && stages[2].alpha == 0x00ff80 &&
+                    stages[2].textured && stages[2].tex_swap == 0xe4) {
+                    material0 = lanes((pack(initial[1]) >> 24) * 0x01010101u);
+                    material1 = bias();
+                    overlay_lo = pack(initial[3]);
+                    overlay_hi = stages[2].konst;
+                    program = Program::Highlight;
+                    return;
+                }
+            }
+        }
         // J2D panels use the sampled texel as four independent weights
         // between two material colours. Some add a second animated layer.
         if (s.color == 0x08248f && s.textured && s.tex_swap == 0xe4) {
             if (count == 1 && s.alpha == 0x082a70) {
                 program = Program::Tint;
+            } else if (count == 1 && s.alpha == 0x08f2f0 &&
+                       s.channel == 0 && s.ras_swap == 0xe4) {
+                program = Program::Palette;
             } else if (count == 1 && s.alpha == 0x08ffd0 &&
                        s.channel == 0 && s.ras_swap == 0xe4) {
                 program = Program::TintRasterAlpha;
@@ -361,7 +474,8 @@ public:
         return program >= Program::Raster && program <= Program::Shadow;
     }
     bool passes_alpha(uint32_t pixel) const { return passes(pixel >> 24); }
-    __m256i shade_wide(__m256i raster0, __m256i tex0, __m256i tex1) const {
+    __m256i shade_wide(__m256i raster0, __m256i tex0, __m256i tex1,
+                       __m256i tex2 = _mm256_setzero_si256()) const {
         const auto zero = _mm256_setzero_si256();
         const auto rgb = _mm256_set1_epi32(0xffffff);
         auto lo = [zero](__m256i p) { return _mm256_unpacklo_epi8(p, zero); };
@@ -369,6 +483,16 @@ public:
         switch (program) {
         case Program::Raster:
             return raster0;
+        case Program::Palette:
+        case Program::PaletteMask:
+        case Program::InverseTint:
+        case Program::RasterMix:
+        case Program::LayeredBias:
+        case Program::Highlight: {
+            auto a = menu(lo(raster0), lo(tex0), lo(tex1), lo(tex2));
+            auto b = menu(hi(raster0), hi(tex0), hi(tex1), hi(tex2));
+            return _mm256_packus_epi16(a, b);
+        }
         case Program::ModulateRasterAlpha:
             tex0 = _mm256_or_si256(tex0, _mm256_set1_epi32(-16777216));
             [[fallthrough]];
@@ -457,6 +581,14 @@ public:
         switch (program) {
         case Program::Raster:
             result = col0;
+            break;
+        case Program::Palette:
+        case Program::PaletteMask:
+        case Program::InverseTint:
+        case Program::RasterMix:
+        case Program::LayeredBias:
+        case Program::Highlight:
+            result = rgba8(menu(lanes(col0), lanes(tex[0]), lanes(tex[1]), lanes(tex[2])));
             break;
         case Program::Modulate:
             result = rgba8(mul(lanes(tex[0]), lanes(col0)));

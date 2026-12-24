@@ -55,9 +55,9 @@ static void test_specialized() {
             Tev scalar(st);
             st.bp[0xc1] &= ~2u;
 #if defined(__AVX2__)
-            assert(fast.has_wide() == (program.size() <= 4));
+            assert(fast.has_wide() == (st.bp[0xc0] != 0x1382cf));
             assert(!scalar.has_wide());
-            uint32_t v[8], t[8], u[8], expected[8];
+            uint32_t v[8], t[8], u[8], w[8], expected[8];
             auto load = [](const uint32_t *src) {
                 return _mm256_loadu_si256(reinterpret_cast<const __m256i *>(src));
             };
@@ -76,9 +76,10 @@ static void test_specialized() {
                 v[lane] = raster;
                 t[lane] = tex[0];
                 u[lane] = tex[1];
+                w[lane] = tex[2];
                 expected[lane] = b;
                 if (lane == 7) {
-                    __m256i actual = fast.shade_wide(load(v), load(t), load(u));
+                    __m256i actual = fast.shade_wide(load(v), load(t), load(u), load(w));
                     auto same = _mm256_cmpeq_epi32(actual, load(expected));
                     assert(_mm256_movemask_epi8(same) == -1);
                 }
@@ -100,6 +101,12 @@ static void test_specialized() {
     check(0x0493c0, {0x08248f, 0x08ffc0, 0x08e680, 0x08ff80});
     check(0x040049, {0x082a8f, 0x00fff0, 0x08f80f, 0x00fff0});
     check(0x049040, {0x08f48f, 0x08ffc0, 0x08f280, 0x08f470});
+    check(0x040, {0x08248f, 0x08f2f0});
+    check(0x040, {0x0828a2, 0x08f0f0});
+    check(0x049040, {0x08fc8f, 0x08ea70, 0x08f20f, 0x00f070});
+    check(0x052040, {0x0c428c, 0x08bff0, 0x00083f, 0x00bff0});
+    check(0x049040, {0x08f8a2, 0x08f2f0, 0x08f480, 0x00ff80});
+    check(0x052040, {0x083c82, 0x08f2f0, 0x086f80, 0x081ff0, 0x0cfe80, 0x00ff80});
     for (unsigned a : {0x13fd74, 0x00ffa4})
         check(0x3c23c2, {0x1382cf, 0x53ff74, 0x1348cf, a, 0x00fff8, 0x00e0f0});
 }

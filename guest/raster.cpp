@@ -24,6 +24,34 @@ static std::unordered_map<uint32_t, unsigned> copies;
 static unsigned frame;
 static std::vector<int> xs;
 static constexpr int W = 608, H = 448;
+// The output selects 1440 x 1080 nearest-neighbour samples from a 4:3
+// picture. A self-contained screen with no texture readbacks only needs
+// the samples that survive the output conversion. Keep the projection
+// and exact sample centres on the user's original high-resolution grid.
+static constexpr int output_w=1440, output_h=1080;
+struct Axis {
+    std::vector<float> center;
+    std::vector<int> lower;
+    void configure(int source,int dest) {
+        center.resize(dest);
+        lower.resize(source+1);
+        for (int i=0;i<dest;++i)
+            center[i]=float((2*i+1)*source/(2*dest))+.5f;
+        for (int i=0,k=0;i<=source;++i) {
+            while (k<dest && center[k]<i) ++k;
+            lower[i]=k;
+        }
+    }
+};
+static Axis columns,rows;
+static bool visible_only, front_visible, clean=true;
+static inline float sample_x(int i) { return visible_only ? columns.center[i] : i+.5f; }
+static inline float sample_y(int i) { return visible_only ? rows.center[i] : i+.5f; }
+static void map_bounds(int& x0,int& x1,int& y0,int& y1) {
+    if (!visible_only) return;
+    x0=columns.lower[x0]; x1=columns.lower[x1];
+    y0=rows.lower[y0]; y1=rows.lower[y1];
+}
 static void start_workers();
 
 void configure(int height) {
@@ -34,6 +62,8 @@ void configure(int height) {
     depth.assign(w*h, 16777215.f);
     xs.resize(1440);
     for (int i=0; i<1440; ++i) xs[i] = (2*i+1)*w/2880;
+    columns.configure(w,output_w);
+    rows.configure(h,output_h);
     start_workers();
 }
 
@@ -43,9 +73,9 @@ static inline uint32_t swap_rb(uint32_t c) {
 
 void present(uint32_t *out, int stride) {
     for (int y = 0; y < 1080; ++y, out += stride) {
-        auto src = front.data() + (2*y+1)*h/2160*w;
+        auto src = front.data() + (front_visible ? y : (2*y+1)*h/2160)*w;
         std::fill_n(out, 240, 0xff000000);
-        if (w == 1440) {
+        if (front_visible || w == output_w) {
             for (int x=0; x<1440; ++x) out[240+x] = swap_rb(src[x]);
         } else {
             for (int x=0; x<1440; ++x) out[240+x] = swap_rb(src[xs[x]]);
@@ -207,6 +237,8 @@ static bool sprite(const Batch& batch,const Cmd& cmd,const PixelState& st,Bounds
     int x0=max(box.l,int(ceilf(x[left]-.5f))), x1=min(box.r,int(ceilf(x[right]-.5f)));
     int y0=max(box.t,int(ceilf(y[top]-.5f))), y1=min(box.b,int(ceilf(y[bottom]-.5f)));
     if (x0>=x1 || y0>=y1) return true;
+    map_bounds(x0,x1,y0,y1);
+    if (x0>=x1 || y0>=y1) return true;
     uint32_t tex[16],col0,col1;
     memcpy(&col0,a.col[0],4); memcpy(&col1,a.col[1],4);
     std::fill_n(tex,16,0xffffffff);
@@ -253,9 +285,9 @@ static bool sprite(const Batch& batch,const Cmd& cmd,const PixelState& st,Bounds
                 uv(i)[1]!=(y[i]==y[top]?v0:v1)) return false;
         float du=(u1-u0)/(x[right]-x[left]), dv=(v1-v0)/(y[bottom]-y[top]);
         for (int j=x0;j<x1;++j)
-            plane.columns[j]=wrap(u0+(j+.5f-x[left])*du,s.image->width,s.mode&3);
+            plane.columns[j]=wrap(u0+(sample_x(j)-x[left])*du,s.image->width,s.mode&3);
         for (int i=y0;i<y1;++i)
-            plane.rows[i]=wrap(v0+(i+.5f-y[top])*dv,s.image->height,(s.mode>>2)&3)*s.image->width;
+            plane.rows[i]=wrap(v0+(sample_y(i)-y[top])*dv,s.image->height,(s.mode>>2)&3)*s.image->width;
     }
     if (!active) {
         if (!flat && !tev.shade(col0,col1,tex,solid)) return true;
@@ -359,7 +391,7 @@ static void draw(const Batch& batch, const Cmd& cmd, int start_y, int end_y) {
     if (sprite(batch,cmd,st,box,sampler,n,tev,flat,solid)) return;
 #ifdef __AVX2__
     bool wide_ok=!(w&7) && !ztex && tev.has_wide() && !(raster_mask&~1u) &&
-                 !(tex_mask&~3u) && (!(bm&0x801) || (bm&0xfe1)==0x4a1);
+                 !(tex_mask&~7u) && (!(bm&0x801) || (bm&0xfe1)==0x4a1);
 #endif
     float plane=-.01f;
     if (persp && !st.clip_disable && p[4]<1.f) plane=min(plane,p[5]/(1.f-p[4]));
@@ -396,6 +428,8 @@ static void draw(const Batch& batch, const Cmd& cmd, int start_y, int end_y) {
         int y0=max(box.t,int(floorf(min({A.y,B.y,C.y}))));
         int y1=min(box.b,int(ceilf(max({A.y,B.y,C.y}))));
         if (x1<=x0 || y1<=y0) continue;
+        map_bounds(x0,x1,y0,y1);
+        if (x1<=x0 || y1<=y0) continue;
 #ifdef __AVX2__
         if (wide_ok && x1-x0>=6) {
             wide::triangle(v,u,sampler,tev,bp,{x0,y0,x1,y1},area);
@@ -405,7 +439,8 @@ static void draw(const Batch& batch, const Cmd& cmd, int start_y, int end_y) {
         const float e0=inclusive(B,C)?0.f:1e-9f, e1=inclusive(C,A)?0.f:1e-9f,
                     e2=inclusive(A,B)?0.f:1e-9f;
         for (int y=y0;y<y1;++y) for (int x=x0;x<x1;++x) {
-            float a=edge(B,C,x+.5f,y+.5f), b=edge(C,A,x+.5f,y+.5f), c=edge(A,B,x+.5f,y+.5f);
+            float fx=sample_x(x), fy=sample_y(y);
+            float a=edge(B,C,fx,fy), b=edge(C,A,fx,fy), c=edge(A,B,fx,fy);
             if (a<e0 || b<e1 || c<e2) continue;
             int at=y*w+x;
             float z=(a*A.z+b*B.z+c*C.z)/area;
@@ -513,9 +548,25 @@ static void copy(const EfbCopyCmd& cc) {
     }
 }
 
+static bool clears_buffer(const Cmd &cmd) {
+    const auto &cc=cmd.copy;
+    return cmd.type==CmdType::EfbCopy && cc.to_xfb && cc.clear &&
+           cc.clear_color && cc.clear_z && !cc.src_x && !cc.src_y &&
+           cc.src_w==W && cc.src_h==H;
+}
+static bool display_only(const Batch &b) {
+    size_t count=b.cmds.size();
+    if (h<=output_h || !clean || count<3 || !clears_buffer(b.cmds.back()) ||
+        b.cmds[count-2].type!=CmdType::Present) return false;
+    for (size_t i=0;i<count-2;i++)
+        if (b.cmds[i].type!=CmdType::Draw) return false;
+    return true;
+}
 bool submit(const Batch& b, bool render) {
     for (auto &texture:b.new_textures) textures[texture->id]=texture;
     bool shown=false;
+    visible_only=render && display_only(b);
+    if (render && !b.cmds.empty()) clean=clears_buffer(b.cmds.back());
     if (render) for (size_t i=0;i<b.cmds.size();) {
         auto &cmd=b.cmds[i++];
         switch(cmd.type) {
@@ -526,6 +577,7 @@ bool submit(const Batch& b, bool render) {
                 break;
             }
             case CmdType::Present:
+                front_visible=visible_only;
                 if (cmd.copy.clear && cmd.copy.clear_color && !cmd.copy.src_x && !cmd.copy.src_y &&
                     cmd.copy.src_w==W && cmd.copy.src_h==H) front.swap(color);
                 else front=color;
