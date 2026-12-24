@@ -182,9 +182,12 @@ static void place_overlay(View& camera,const Batch& batch,const Cmd& cmd,
     bool badge=(bp[0x41]&0xfff)==0x4b9 && image &&
         (native_size(88,48) || native_size(64,32));
     if ((bp[0x41]&0xfef)!=0x4ad && !badge) {
-        // Intro text can be parked just outside the authored picture.
-        // Keep it hidden while leaving the centred START banner intact.
-        if ((bp[0x41]&0xfff)==0x4a9 && image && image->width<W/2) camera=view(st,false);
+        // The battle intro parks a digit sheet beyond the left edge and
+        // slides the arena title off the right. Keep the full-viewport
+        // title layer clipped to its original canvas throughout the wipe.
+        const bool title=(bp[0x41]&0xfff)==0x4b9 && bp[0]==0x11;
+        if (title || ((bp[0x41]&0xfff)==0x4a9 && image && image->width<W/2))
+            camera=view(st,false);
         return;
     }
     auto p=st.proj;

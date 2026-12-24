@@ -117,6 +117,25 @@ Two known DDS and PNG replacements discard intensity from transparent
 texels. For those exact archive members, the game uses the disc lamp
 texture. Other replacements and the user's ZIP remain unchanged.
 
+### Battle Mode visual checks
+
+The arena flyover keeps unused digits to the left of the original frame
+and slides its title out to the right. In widescreen the renderer now
+clips this title layer to the original canvas. The arena still fills
+the display and player badges keep their positions at the outer edges.
+
+Short PS5 tests at 4K and 120 Hz with High AA, the HD pack and virtual
+controllers covered the flyovers and early gameplay on a separate save.
+
+| Arena | Mode | Players | Checked during play |
+| --- | --- | ---: | --- |
+| Cookie Land | Balloon Battle | 4 | Balloons, player labels and map |
+| Block City | Shine Thief | 2 | Timers and Shine marker |
+| Pipe Plaza | Bob-omb Blast | 3 | Score stars and spectator frame |
+| Nintendo GameCube | Balloon Battle | 4 | Split views and map markers |
+
+These checks did not cover the two unlockable arenas or match results.
+
 ## Luigi Circuit grid results
 
 One PS5 ran the same 45-second automated test on four builds at two

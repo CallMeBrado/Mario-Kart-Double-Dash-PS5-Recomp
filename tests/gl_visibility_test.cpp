@@ -127,4 +127,18 @@ int main() {
     };
     assert(headline(-623) && headline(671));
     assert(!headline(25) && !headline(-552) && !headline(600));
+    // Full-screen battle title sprites, including the digits at the left
+    // and the arena title leaving the scene at the right.
+    s.bp[0]=0x11;
+    s.bp[0x41]=0x34b9;
+    s.bp[0x88]=0x207c1f;
+    auto intro=[&](float x,float width) {
+        for (int i=0;i<4;++i) b.verts[2+i].pos[0]=x+width*(i&1);
+        return outside();
+    };
+    assert(intro(-111,32) && intro(-63,32) && !intro(88,32));
+    s.bp[0x88]=0x519ccf;
+    assert(intro(687,205) && !intro(550,205));
+    s.bp[0x88]=0x20bc57;
+    assert(!intro(687,49)); // the separately anchored player badge
 }

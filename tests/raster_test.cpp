@@ -425,8 +425,21 @@ static void check_projection(bool widescreen) {
     st.bp[0x28]=64;
     // Either badge layer can finish uploading first. Both player numbers
     // and frames stay anchored to the same edge throughout the countdown.
+    st.bp[0]=0x11;
     for (int scale:{1,4}) {
         st.bp[0x41]=0x4b9;
+        st.bp[0x88]=0x207c1f; // battle intro's parked 8 and 9
+        tex.width=tex.height=32*scale;
+        for (int x : {-111,-63}) {
+            auto hidden=hud(x,34,32,32);
+            assert(hidden.clip.l==pad && hidden.x(x+32)<pad);
+        }
+        st.bp[0x88]=0x519ccf; // arena title passing through the right edge
+        tex.width=208*scale;
+        tex.height=104*scale;
+        auto title=hud(550,332,205,102);
+        assert(title.offset==pad && title.clip.r==w-pad);
+        assert(title.x(550)<title.clip.r && title.x(755)>title.clip.r);
         st.bp[0x88]=0x20bc57; // 88x48 player box
         tex.width=88*scale;
         tex.height=48*scale;
@@ -446,6 +459,7 @@ static void check_projection(bool widescreen) {
         assert(border.border && border.span==w && border.offset==0);
         assert(!hud(0,0,304,224).border);
     }
+    st.bp[0]=0;
     assert(results_start(scene)==scene.cmds.size());
     st.bp[0x88]=7|(7<<10);
     tex.width=tex.height=8;
