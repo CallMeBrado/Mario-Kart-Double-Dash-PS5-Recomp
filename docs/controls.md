@@ -41,6 +41,10 @@ For softer edges at 1440p, try Low anti-aliasing first. If the image looks too s
 
 ## Game controls
 
+The title screen, menus, records, pause guides and written button instructions use DualSense prompts. **Press Options** starts the game. On the pause screen, the circled **L** means move the left stick to steer. **R3** means click the right stick to switch drivers. L3 works too. In shared-kart play both players must click together.
+
+The random selection shortcut shows **L1 + R1**. The shoulder buttons also give an immediate full press for drifting. L2 and R2 retain their analog range.
+
 | DualSense | GameCube |
 | --- | --- |
 | Left stick | Control Stick |

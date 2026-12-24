@@ -2,6 +2,7 @@
 #include "guest.h"
 #include "pads.h"
 #include "player_icons.h"
+#include "prompts.h"
 #include "runtime.h"
 #include "raster.h"
 #ifdef MKDD_OPENGL
@@ -189,6 +190,7 @@ int guest_boot(const char *image, const char *data_dir, int height, int widescre
         if (!gpu) raster::shutdown();
         return -1;
     }
+    prompts::patch_messages(mem_ptr(prompts::message_base));
     feed.started=pthread_create(&feed.thread,nullptr,receive,nullptr)==0;
     bool sound = audio_open();
     threads_start_boot(entry);

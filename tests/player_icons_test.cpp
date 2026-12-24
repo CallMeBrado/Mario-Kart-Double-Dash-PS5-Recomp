@@ -1,11 +1,108 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "player_icons.h"
+#include "prompts.h"
 #include "gx/render.h"
 #include <cassert>
+#include <cstring>
 
 namespace gx { Batch::~Batch()=default; }
 
+static auto sprite(uint32_t id,unsigned w,unsigned h,uint64_t hash) {
+    auto t=std::make_shared<gx::TexData>();
+    t->id=id;
+    t->hash=hash;
+    t->width=w;
+    t->height=h;
+    t->levels.emplace_back(w*h,0xffff00ff);
+    return t;
+}
+
+static void buttons() {
+    gx::Batch b;
+    auto cross=sprite(1,32,32,0xd9bf097d38c295b5ULL);
+    auto circle=sprite(2,32,32,0xaad5c47d89e3fd81ULL);
+    auto lan=sprite(3,608,48,0x8a875cde7d925d63ULL);
+    auto title=sprite(4,480,40,0x2817b7fcbac14b88ULL);
+    auto other=sprite(5,32,48,cross->hash);
+    b.new_textures={cross,circle,lan,title,other};
+    player_icons::apply(b);
+    auto &t=b.new_textures;
+    for (int i=0;i<4;++i) {
+        assert(t[i]->id==unsigned(i+1) && t[i]->levels.size()==1);
+        assert(t[i]->levels[0].size()==t[i]->width*t[i]->height);
+        assert(t[i]->levels[0][0]==0);
+    }
+    assert(t[4]==other && cross->levels[0][0]==0xffff00ff);
+    const auto center=(t[0]->height/2)*t[0]->width+t[0]->width/2;
+    assert(t[0]->levels[0][center]==0xffffffff && (t[1]->levels[0][center]&255)<80);
+    assert(t[2]->levels[0][24*608+280]==0xffffffff);
+    assert(t[2]->levels[0][24*608+150]==0xffff00ff);
+    assert(t[2]->levels[0][24*608+350]==0xffff00ff);
+    assert(t[3]->levels[0][t[3]->width/2+t[3]->width*t[3]->height/2]!=0);
+}
+
+static void diagram(unsigned lines) {
+    gx::Batch b;
+    auto pad=sprite(7,176,128,0xa3b625e5d8f95423ULL);
+    b.new_textures={pad,sprite(8,8,8,0x7f4deb11bc1383ceULL)};
+    b.states.resize(2);
+    for (unsigned i=0;i<2;++i) {
+        b.states[i].proj[6]=1;
+        b.states[i].tex_id[0]=7+i;
+        b.states[i].num_texgens=1;
+    }
+    unsigned stride=gx::packed_stride(1);
+    b.verts.resize((lines+1)*4);
+    for (auto &v:b.verts) v.pos[0]=v.pos[1]=0; // GpuVertex leaves storage uninitialized
+    b.packed.resize((b.verts.size()+2)*stride);
+    for (unsigned i=0;i<=lines;++i) {
+        gx::Cmd c{};
+        c.type=gx::CmdType::Draw;
+        c.state=i!=0;
+        c.count=6;
+        c.first=b.indices.size();
+        c.vcount=4;
+        c.vfirst=i*4;
+        c.base_vertex=2;
+        b.cmds.push_back(c);
+        for (unsigned j:{0,1,2,0,2,3}) b.indices.push_back(c.vfirst+j);
+    }
+    b.verts[1].pos[0]=167;
+    b.verts[3].pos[1]=122;
+    player_icons::apply(b);
+    assert(b.new_textures.front()!=pad);
+    const bool valid=lines==15 || lines==16;
+    auto *p=b.verts[4].pos;
+    auto *gpu=b.packed.data()+6*stride;
+    assert((p[0]<0)==valid && std::memcmp(p,gpu,8)==0);
+    // Cached textures, moving layout, then a retired ID.
+    b.new_textures.clear();
+    b.verts[1].pos[0]=334;
+    float x=p[0];
+    b.dead_textures={7,8};
+    player_icons::apply(b);
+    assert(p[0]==2*x && std::memcmp(p,gpu,8)==0);
+    p[0]=0;
+    player_icons::apply(b);
+    assert(!p[0]);
+}
+
+static void dialogs() {
+    char table[0x2000]{};
+    std::strcpy(table+0x73a,"press the A Button.");
+    std::strcpy(table+0x968,"press the A Button!"); // mismatch
+    std::strcpy(table+0x1c9d,"Press START / PAUSE\nto begin play with this number.");
+    table[0x74e]='F';
+    prompts::patch_messages(reinterpret_cast<uint8_t*>(table));
+    assert(!std::strcmp(table+0x73a,"press Cross.") && table[0x74e]=='F');
+    assert(!std::strcmp(table+0x968,"press the A Button!"));
+    assert(!std::strcmp(table+0x1c9d,"Press Options\nto begin play with this number."));
+}
+
 int main() {
+    buttons();
+    dialogs();
+    for (unsigned n:{14,15,16,17}) diagram(n);
     gx::Batch batch;
     auto original=std::make_shared<gx::TexData>();
     original->id=559;
