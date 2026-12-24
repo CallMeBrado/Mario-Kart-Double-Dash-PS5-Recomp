@@ -54,6 +54,7 @@ static AppPad sent[4];
 unsigned guest_retraces(void) { return 300; }
 unsigned guest_submitted(void) { return 299; }
 unsigned guest_presented(void) { return 100; }
+GuestWork guest_work(void) { return (GuestWork){1700,32123,1}; }
 static void test_timing(void)
 {
     static uint32_t pixels[FRAME_W*FRAME_H];
@@ -70,6 +71,15 @@ static void test_timing(void)
             assert(!t.frames && !t.slow && t.longest==0);
             assert(t.vi==300 && t.sent==299 && t.gx==100);
         }
+    }
+    t=(FrameTiming){.detail=1};
+    for (unsigned i=0;i<6000;++i) {
+        uint64_t start=1000000ull+50000ull*i;
+        int running=timing_sample(&t,pixels,start,start+20,start+40000,start+42000,start+50000);
+        assert(running==(i<5999) && t.detail);
+        assert(t.frames==(i+1)%20 && t.wide==t.frames);
+        assert(t.commands==1700*t.frames && t.triangles==32123*t.frames);
+        if (t.frames) assert(t.peak_us==39980 && t.peak_cmds==1700 && t.peak_tri==32123);
     }
 }
 static _Atomic unsigned samples;

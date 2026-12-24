@@ -61,6 +61,8 @@ For a 45-second grid start, put a lowercase `g` at the start of `race-test.once`
 
 For a longer passive test, `/data/mkdd/timing-test.once` starts a 150-second trace in `/data/mkdd/timing.log`. Each five-second interval gives elapsed milliseconds, display submissions, retraces, guest frames submitted and drawn, frames on player selection, the last highlighted row and average microseconds spent on input, the app, flip submission and display waiting. The last three fields show the longest interval, the number over 21 ms and the number that took more than 16.683 ms from input through flip submission. Physical input stays active. These measurements stay on the PS5 and this marker saves no images.
 
+For a manual race, start the marker with the digit `1` to sample every second for five minutes. The game consumes the marker at startup and leaves all inputs to the players. Each row adds the number of output frames using the expanded camera, the mean GX command and triangle counts of the displayed batches, and the batch counts at the longest app update. An update includes waiting for a batch, rendering, filters and UI. Repeated frames retain the previous batch counts. The widescreen flag includes grid and course previews. The trace records no course name or kart position. Use the latest time reset in the log to isolate a run and divide total `gx` by elapsed seconds for drawn fps.
+
 ## Installation and normal launch
 
 1. Use the same homebrew setup as [Pokopia](https://github.com/CallMeBrado/Pokopia-PS5-Recomp). Check that `PPSA94042` is unused. If it belongs to another installed title, stop before copying.

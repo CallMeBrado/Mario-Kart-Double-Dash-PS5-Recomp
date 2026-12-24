@@ -49,6 +49,8 @@ static void record(const char *stage, int rc)
 typedef struct {
     uint64_t start, mark, input, draw, submit, wait, longest;
     unsigned frames, menu, slow, vi, gx, sent, over_budget;
+    unsigned detail, wide, peak_us, peak_tri, peak_cmds;
+    uint64_t triangles, commands;
 } FrameTiming;
 
 static int timing_sample(FrameTiming *t, const uint32_t *pixels, uint64_t start,
@@ -62,25 +64,41 @@ static int timing_sample(FrameTiming *t, const uint32_t *pixels, uint64_t start,
     if (submit-start>16683) ++t->over_budget;
     if (end-start>t->longest) t->longest=end-start;
     if (end-start>21000) ++t->slow;
+    if (t->detail) {
+        GuestWork w=guest_work();
+        t->wide+=w.wide;
+        t->triangles+=w.triangles;
+        t->commands+=w.commands;
+        if (draw-input>t->peak_us) {
+            t->peak_us=(unsigned)(draw-input);
+            t->peak_tri=w.triangles;
+            t->peak_cmds=w.commands;
+        }
+    }
     int row=selected_player(pixels,FRAME_W);
     t->menu+=(row!=0);
     ++t->frames;
     uint64_t interval=end-t->mark;
-    if (interval<5000000) return 1;
+    if (interval<(t->detail ? 1000000 : 5000000)) return 1;
     unsigned n=t->frames, vi=guest_retraces(), gx=guest_presented();
     unsigned sent=guest_submitted();
     unsigned elapsed=(unsigned)((end-t->start)/1000);
     FILE *f=fopen(DATA_DIR "/timing.log","a");
     if (f) {
         fprintf(f,"t=%u ms=%u out=%u vi=%u sent=%u gx=%u menu=%u row=%d "
-                "pad_us=%u app_us=%u flip_us=%u wait_us=%u max_us=%u slow=%u over_budget=%u\n",
+                "pad_us=%u app_us=%u flip_us=%u wait_us=%u max_us=%u slow=%u over_budget=%u",
                 elapsed,(unsigned)(interval/1000),n,vi-t->vi,sent-t->sent,gx-t->gx,t->menu,row,
                 (unsigned)(t->input/n),(unsigned)(t->draw/n),(unsigned)(t->submit/n),
                 (unsigned)(t->wait/n),(unsigned)t->longest,t->slow,t->over_budget);
+        if (t->detail)
+            fprintf(f," wide=%u cmds=%u tris=%u peak_app_us=%u peak_cmds=%u peak_tris=%u",
+                    t->wide,(unsigned)(t->commands/n),(unsigned)(t->triangles/n),
+                    t->peak_us,t->peak_cmds,t->peak_tri);
+        fputc('\n',f);
         fclose(f);
     }
-    *t=(FrameTiming){.start=t->start,.mark=end,.vi=vi,.gx=gx,.sent=sent};
-    return elapsed<150000;
+    *t=(FrameTiming){.start=t->start,.mark=end,.vi=vi,.gx=gx,.sent=sent,.detail=t->detail};
+    return elapsed<(t->detail ? 300000u : 150000u);
 }
 #endif
 
@@ -364,6 +382,11 @@ int main(void)
     record("initialized", 0);
 #ifdef MKDD_GUEST
     FrameTiming timing={0};
+    FILE *marker=fopen(DATA_DIR "/timing-test.once","rb");
+    if (marker) {
+        timing.detail=fgetc(marker)=='1';
+        fclose(marker);
+    }
     int measure=remove(DATA_DIR "/timing-test.once")==0;
     if (measure) record("local frame timing armed", 0);
 #endif

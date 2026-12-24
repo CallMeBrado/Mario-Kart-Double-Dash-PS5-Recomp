@@ -13,6 +13,8 @@
 uint32_t boot_load(const char *);
 extern std::atomic<uint32_t> g_vi_retrace_count;
 static std::atomic<unsigned> frames;
+static GuestWork last_work;
+GuestWork guest_work() { return last_work; }
 static bool wide_camera;
 
 // GM4E01 KartCam calls J3DUClipper::calcViewFrustum to decide which
@@ -121,8 +123,13 @@ void guest_set_pads(const AppPad pads[4]) {
 int guest_update(const AppPad pads[4], uint32_t *pixels, int stride, int aa, int sharpness) {
     if (pads) guest_set_pads(pads);
     auto batch=latest();
-    if (batch && raster::submit(*batch,true,feed.render_plan.get())) ++frames;
-    return frames.load() && raster::present(pixels,stride,{aa,sharpness});
+    if (batch && raster::submit(*batch,true,feed.render_plan.get())) {
+        ++frames;
+        last_work.commands=unsigned(batch->cmds.size());
+        last_work.triangles=unsigned(batch->indices.size()/3);
+    }
+    last_work.wide=frames.load() && raster::present(pixels,stride,{aa,sharpness});
+    return last_work.wide;
 }
 void guest_shutdown() {
     feed.stopping.store(true);

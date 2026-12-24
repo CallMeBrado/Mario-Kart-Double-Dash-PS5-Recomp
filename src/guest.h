@@ -9,6 +9,9 @@ int guest_boot(const char *image, const char *data_dir, int height, int widescre
 unsigned guest_retraces(void);
 unsigned guest_submitted(void);
 unsigned guest_presented(void);
+/* Last drawn batch on the display thread, for local timing traces. */
+typedef struct { unsigned commands, triangles, wide; } GuestWork;
+GuestWork guest_work(void);
 unsigned guest_peak(void);
 /* Direct samples go through the runtime's synchronized SI channel API. */
 void guest_set_pads(const AppPad pads[4]);
