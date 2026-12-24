@@ -102,7 +102,24 @@ static inline void map_row(uint32_t *dst,int y) {
         for (int x=0;x<output_w;++x) dst[x]=swap_rb(src[x]);
     } else {
         const auto &map=front_visible ? columns.output : xs;
-        for (int x=0;x<output_w;++x) dst[x]=swap_rb(src[map[x]]);
+        int x=0;
+#ifdef __AVX2__
+        // Compact scanout is contiguous except where a texture copy
+        // needed an extra sample. Its indices are strictly increasing.
+        if (front_visible) {
+            const auto bgr=_mm256_setr_epi8(2,1,0,-1,6,5,4,-1,10,9,8,-1,14,13,12,-1,
+                                             2,1,0,-1,6,5,4,-1,10,9,8,-1,14,13,12,-1);
+            for (;x+8<=output_w;x+=8) {
+                auto v=map[x+7]==map[x]+7
+                    ? _mm256_loadu_si256((const __m256i *)(src+map[x]))
+                    : _mm256_i32gather_epi32((const int *)src,
+                        _mm256_loadu_si256((const __m256i *)(map.data()+x)),4);
+                v=_mm256_or_si256(_mm256_shuffle_epi8(v,bgr),_mm256_set1_epi32(0xff000000));
+                _mm256_storeu_si256((__m256i *)(dst+x),v);
+            }
+        }
+#endif
+        for (;x<output_w;++x) dst[x]=swap_rb(src[map[x]]);
     }
 }
 
@@ -458,6 +475,14 @@ static bool sprite(const Batch& batch,const Cmd& cmd,const PixelState& st,Bounds
         int columns[max_width], rows[max_height];
     } planes[3];
     int active=0;
+    // The race's three-stage screen effects sample the same grid. Validate
+    // the coordinates and wrap modes before sharing one set of offsets.
+    bool common_grid=stages==3 && sampler[0].image;
+    for (int k=1;common_grid && k<3;++k) {
+        const auto &s=sampler[k], &first=sampler[0];
+        common_grid=s.image && s.coord==first.coord && !((s.mode^first.mode)&15) &&
+                    s.image->width==first.image->width && s.image->height==first.image->height;
+    }
     for (int k=0; !flat && k<stages; k++) {
         auto s=sampler[k];
         if (!s.image) continue;
@@ -465,6 +490,7 @@ static bool sprite(const Batch& batch,const Cmd& cmd,const PixelState& st,Bounds
         auto &plane=planes[active++];
         plane.slot=k;
         plane.pixels=s.image->levels[0].data();
+        if (common_grid && k) continue;
         const auto coord=s.coord;
         auto uv=[&](int j){return vertices[j]->tex[coord];};
         float u0=uv(left)[0],u1=uv(right)[0],v0=uv(top)[1],v1=uv(bottom)[1];
@@ -494,22 +520,45 @@ static bool sprite(const Batch& batch,const Cmd& cmd,const PixelState& st,Bounds
         }
         return true;
     }
+#ifdef __SSE2__
+    // Shadow RGB comes from a constant register. Only sampled alpha can
+    // change the result, even where the road texture varies every texel.
+    const bool alpha_only=active==1 && tev.mode()==Tev::Program::Shadow;
+#else
+    const bool alpha_only=false;
+#endif
+    // A shared grid leaves the second plane's column scratch free for
+    // the end of each horizontal run. Reuse the runs across rows.
+    auto next=planes[1].columns;
+    if (common_grid) for (int j=x0;j<x1;) {
+        int end=j+1;
+        while (end<x1 && planes[0].columns[end]==planes[0].columns[j]) ++end;
+        next[j]=end;
+        j=end;
+    }
+    int grids=common_grid ? 1 : active;
     for (int i=y0;i<y1;) {
         int bottom=i+1;
         for (;bottom<y1;bottom++) {
             int k=0;
-            while (k<active && planes[k].rows[bottom]==planes[k].rows[i]) ++k;
-            if (k<active) break;
+            while (k<grids && planes[k].rows[bottom]==planes[k].rows[i]) ++k;
+            if (k<grids) break;
         }
         for (int j=x0;j<x1;) {
             int end=x1;
-            for (int k=0;k<active;k++) {
+            if (common_grid) {
+                int at=planes[0].rows[i]+planes[0].columns[j];
+                for (int k=0;k<3;++k) tex[k]=planes[k].pixels[at];
+                end=next[j];
+            } else for (int k=0;k<active;k++) {
                 const auto &plane=planes[k];
                 auto src=plane.pixels+plane.rows[i];
                 uint32_t t=src[plane.columns[j]];
                 tex[plane.slot]=t;
                 int x=j+1;
-                while (x<end && src[plane.columns[x]]==t) ++x;
+                if (alpha_only) {
+                    while (x<end && (src[plane.columns[x]]>>24)==(t>>24)) ++x;
+                } else while (x<end && src[plane.columns[x]]==t) ++x;
                 end=x;
             }
             if (tev.shade(col0,col1,tex,solid)) {
@@ -907,10 +956,26 @@ static Bounds copy_bounds(const EfbCopyCmd& cc) {
 static bool texture_copy(const EfbCopyCmd& cc) {
     return !cc.to_xfb && cc.dst_w && cc.dst_h && cc.dst_w<=1024 && cc.dst_h<=1024;
 }
-static void copy(const EfbCopyCmd& cc) {
+static void copy(const EfbCopyCmd& cc,const EfbCopyCmd *previous=nullptr) {
     auto [x0,y0,x1,y1]=copy_bounds(cc);
     if (x1<=x0 || y1<=y0) return;
     if (texture_copy(cc)) {
+        // This backend currently samples RGBA for both colour and depth
+        // requests. An adjacent matching read without a clear therefore
+        // has the same immutable pixels. Keep the texture IDs independent.
+        if (previous && !previous->clear && !cc.clear && !previous->to_xfb &&
+            previous->src_x==cc.src_x && previous->src_y==cc.src_y &&
+            previous->src_w==cc.src_w && previous->src_h==cc.src_h &&
+            previous->dst_w==cc.dst_w && previous->dst_h==cc.dst_h) {
+            auto found=textures.find(previous->tex_id);
+            if (found!=textures.end()) {
+                auto image=std::make_shared<TexData>(*found->second);
+                image->id=cc.tex_id;
+                textures[cc.tex_id]=image;
+                copies[cc.tex_id]=frame;
+                return;
+            }
+        }
         auto image=std::make_shared<TexData>();
         image->id=cc.tex_id; image->width=cc.dst_w; image->height=cc.dst_h;
         auto &pixels=image->levels.emplace_back(cc.dst_w*cc.dst_h);
@@ -1003,7 +1068,8 @@ bool submit(const Batch& b, bool render, const Prepared *plan) {
                 // Only the final, whole-screen clear after presentation
                 // can be deferred. The next batch determines its extent.
                 if (visible_only && i==b.cmds.size()) pending_clear=cmd.copy;
-                else copy(cmd.copy);
+                else copy(cmd.copy,i>1 && b.cmds[i-2].type==CmdType::EfbCopy
+                                   ? &b.cmds[i-2].copy : nullptr);
                 break;
         }
     }

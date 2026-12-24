@@ -134,6 +134,10 @@ static void check_filters() {
     std::mt19937 random(27);
     for (auto &v:front) v=random();
     present(base.data(),stride);
+    assert(front_visible);
+    for (int y=0;y<output_h;++y)
+        for (int x=0;x<output_w;++x)
+            assert(base[y*stride+x+pad]==swap_rb(front[rows.output[y]*w+columns.output[x]]));
     for (int aa=0;aa<=2;++aa) for (int sharp=0;sharp<=2;++sharp) {
         post::Settings f{aa,sharp};
         present(out.data(),stride,f);
@@ -201,12 +205,19 @@ static void test_readback(bool widescreen) {
     efb.copy.clear=false;
     // Use an interleaved first batch to exercise the deferred clear.
     auto copy_params=efb.copy;
+    Cmd adjacent=efb;
+    adjacent.copy.depth=false;
+    adjacent.copy.tex_id=24;
+    race.cmds.insert(race.cmds.begin()+2,adjacent);
     race.cmds.insert(race.cmds.begin(),500,screen.cmds.front());
     assert(submit(race,true) && front_visible);
     assert(present(out.data(),1920)==widescreen);
     if (widescreen) assert(out.front()==0xff112233 && out.back()==0xff112233);
     assert(columns.lower.back()>output_w && rows.lower.back()>output_h);
     for (uint32_t p:textures.at(23)->levels[0]) assert(p==0x44332211);
+    assert(textures.at(24)->id==24 && textures.at(23)->id==23);
+    assert(textures.at(24)->levels==textures.at(23)->levels);
+    check_filters(); // extra samples interleaved with scanout
     // Label each sample with its original high-resolution position.
     for (int y=0;y<rows.lower.back();++y)
         for (int x=0;x<columns.lower.back();++x)
