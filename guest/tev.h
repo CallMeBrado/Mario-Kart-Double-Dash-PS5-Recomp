@@ -162,7 +162,7 @@ private:
         LayeredBias, LayeredBiasReverse, BiasTextureAlpha, BiasRasterAlpha,
         TextureAlpha, PaletteAlpha, RaceFlash, PaletteModulate,
         CourseModulate, TextureBias, TextureTint, PaletteAdd,
-        Icon, IconLayers, LitIcon,
+        Icon, IconLayers, LitIcon, GroundAdd, Glow, GlowLayers,
         Highlight, Shadow, DepthBand, DepthAbove
     };
     Program program = Program::General;
@@ -250,6 +250,12 @@ private:
             return with_alpha(mix(a, b, t0), mul(t0, raster));
         case Program::Icon:
             return mix(a,b,t0);
+        case Program::GroundAdd:
+            return add(mix(a,b,t0),repeat(flash_bias));
+        case Program::Glow:
+            return with_alpha(add(a,t0),mul(a,t0));
+        case Program::GlowLayers:
+            return with_alpha(add(t1,mul(a,clip(weight(t0)))),a);
         case Program::IconLayers:
             return add(mul(a,t0),mul(t1,b));
         case Program::LitIcon:
@@ -381,6 +387,34 @@ private:
             auto bias = [&](int a = 0) {
                 return _mm_set_epi16(0, 0, 0, 0, a, initial[1][2], initial[1][1], initial[1][0]);
             };
+            // Course textures add signed C0, then either copy alpha or
+            // write zero. Biasing by -255 uses the final clamp for zero.
+            if (count==1 && s.color==0x08f8c2 && (s.alpha==0x08fff0 || s.alpha==0x08ffc0)) {
+                material0=bias(s.alpha==0x08fff0 ? -255 : 0);
+                program=Program::TextureBias;
+                return;
+            }
+            if (count==1 && s.color==0x086482 && s.alpha==0x08fff0) {
+                material0=lanes(pack(initial[3])&0xffffff);
+                material1=lanes(pack(initial[2])&0xffffff);
+                flash_bias=bias();
+                program=Program::GroundAdd;
+                return;
+            }
+            if (count==1 && s.color==0x08fec8 && s.alpha==0x08fa70) {
+                material0=lanes(s.konst);
+                program=Program::Glow;
+                return;
+            }
+            // Stage zero doubles HALF*TEX and saturates the rounded
+            // result. The next stage uses that result as a fresh weight.
+            if (count==2 && s.color==0x18fd8f && s.alpha==0x08ffe0 &&
+                stages[1].textured && stages[1].tex_swap==0xe4 &&
+                stages[1].color==0x08fe08 && stages[1].alpha==0x08ffe0) {
+                material0=lanes(stages[1].konst);
+                program=Program::GlowLayers;
+                return;
+            }
             // Lit course materials add C0 to TEX*RAS. Subtracting 255
             // before saturation gives an exact zero for GX_CA_ZERO.
             if (s.color == 0x08f8a2 && s.channel == 0 && count == 1) {
@@ -638,6 +672,9 @@ public:
             return _mm256_packus_epi16(add(lo(tex0), bias), add(hi(tex0), bias));
         }
         case Program::Icon:
+        case Program::GroundAdd:
+        case Program::Glow:
+        case Program::GlowLayers:
         case Program::IconLayers:
         case Program::LitIcon:
         case Program::TextureTint:
@@ -755,6 +792,9 @@ public:
             result = rgba8(add(lanes(tex[0]), material0));
             break;
         case Program::Icon:
+        case Program::GroundAdd:
+        case Program::Glow:
+        case Program::GlowLayers:
         case Program::IconLayers:
         case Program::LitIcon:
         case Program::TextureTint:

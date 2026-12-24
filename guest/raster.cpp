@@ -89,8 +89,9 @@ static inline uint32_t swap_rb(uint32_t c) {
     return 0xff000000u | (c & 0xff00) | ((c >> 16) & 255) | (c << 16 & 0xff0000);
 }
 
-void present(uint32_t *out, int stride) {
-    for (int y = 0; y < 1080; ++y, out += stride) {
+static void present_rows(uint32_t *out, int stride, int first, int last) {
+    out += first*stride;
+    for (int y=first; y<last; ++y, out += stride) {
         auto src = front.data() + (front_visible ? rows.output[y] : (2*y+1)*h/2160)*w;
         std::fill_n(out, 240, 0xff000000);
         if ((front_visible && columns.lower.back()==output_w) || w == output_w) {
@@ -120,7 +121,7 @@ struct RowBands {
 
 static RowBands worker_rows(int lane,int lanes,int height,size_t draws) {
     // Race geometry clusters at the horizon. Interleave 24-row strips so
-    // several workers share it. For short batches and small framebuffers,
+    // several workers share it. For simple frames and small framebuffers,
     // a single band per worker avoids repeating sprite setup.
     if (height>=1080 && draws>=450) return {lane*24,24,lanes*24};
     int top=height*lane/lanes;
@@ -310,6 +311,12 @@ static bool sprite(const Batch& batch,const Cmd& cmd,const PixelState& st,Bounds
         }
         z=z_texture(bp,texel,z);
     }
+    // A race often begins with a solid rectangle that repeats the pending
+    // clear, including its depth. Either result of the alpha test is a no-op.
+    if (visible_only && pending_clear.clear && &cmd==batch.cmds.data() &&
+        flat && !(bm&0x801) && !force_alpha &&
+        solid==__builtin_bswap32(pending_clear.clear_rgba) &&
+        z==float(pending_clear.clear_z_value)) return true;
     // An alpha test can discard depth as well as colour.
     bool write_z=(bp[0x40]&17)==17;
     struct Plane {
@@ -540,13 +547,21 @@ static struct Work {
     std::condition_variable wake, done;
     const Batch *batch;
     size_t first,last;
+    uint32_t *output;
+    int stride;
     unsigned generation, pending, lanes=1;
     bool stop;
     // Seven bands including the caller at high resolutions. Preserve
     // spare CPU time for the guest and audio at lower render sizes.
     pthread_t thread[6];
     void render(unsigned lane) const {
-        const auto bands=worker_rows(lane,lanes,h,last-first);
+        if (output) {
+            present_rows(output,stride,output_h*lane/lanes,output_h*(lane+1)/lanes);
+            return;
+        }
+        // Texture copies split the geometry into runs. The short sky and
+        // particle runs still need the same load distribution as the road.
+        const auto bands=worker_rows(lane,lanes,h,batch->cmds.size());
         // Clear once per batch, never between draws that feed a texture copy.
         if (visible_only && pending_clear.clear && first==0) {
             auto rgba=__builtin_bswap32(pending_clear.clear_rgba);
@@ -591,9 +606,10 @@ void shutdown() {
     }
     for (unsigned i=1;i<work.lanes;++i) pthread_join(work.thread[i-1],nullptr);
 }
-static void draws(const Batch& b, size_t first,size_t last) {
+static void dispatch(const Batch *batch,size_t first,size_t last,uint32_t *output,int stride) {
     std::unique_lock lk(work.mutex);
-    work.batch=&b; work.first=first; work.last=last;
+    work.batch=batch; work.first=first; work.last=last;
+    work.output=output; work.stride=stride;
     work.pending=work.lanes-1;
     ++work.generation;
     work.wake.notify_all();
@@ -601,6 +617,20 @@ static void draws(const Batch& b, size_t first,size_t last) {
     work.render(0);
     lk.lock();
     work.done.wait(lk,[]{return !work.pending;});
+}
+static void draws(const Batch& b,size_t first,size_t last) {
+    dispatch(&b,first,last,nullptr,0);
+}
+void present(uint32_t *out,int stride) {
+    // The compiler already vectorizes a contiguous row. Avoid the worker
+    // handoff there and split only the costlier indexed conversions.
+    if (w==output_w || (front_visible && columns.lower.back()==output_w)) {
+        present_rows(out,stride,0,output_h);
+        return;
+    }
+    // Convert independent rows in parallel, including the side bars.
+    // Returning only after the barrier lets the UI draw over any row.
+    dispatch(nullptr,0,0,out,stride);
 }
 static Bounds copy_bounds(const EfbCopyCmd& cc) {
     return {min(w,int(cc.src_x)*w/W),min(h,int(cc.src_y)*h/H),
