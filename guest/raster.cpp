@@ -55,6 +55,8 @@ static void map_bounds(int& x0,int& x1,int& y0,int& y1) {
 static void start_workers();
 
 void configure(int height) {
+    visible_only=front_visible=false;
+    clean=true;
     h = height;
     w = h==H ? W : h * 4 / 3;
     color.assign(w*h, 0xff000000);
@@ -391,7 +393,7 @@ static void draw(const Batch& batch, const Cmd& cmd, int start_y, int end_y) {
     if (sprite(batch,cmd,st,box,sampler,n,tev,flat,solid)) return;
 #ifdef __AVX2__
     bool wide_ok=!(w&7) && !ztex && tev.has_wide() && !(raster_mask&~1u) &&
-                 !(tex_mask&~7u) && (!(bm&0x801) || (bm&0xfe1)==0x4a1);
+                 !(tex_mask&~7u) && wide::supports_blend(bm);
 #endif
     float plane=-.01f;
     if (persp && !st.clip_disable && p[4]<1.f) plane=min(plane,p[5]/(1.f-p[4]));

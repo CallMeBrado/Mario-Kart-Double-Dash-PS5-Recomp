@@ -159,12 +159,18 @@ private:
         General, Raster, Modulate, ModulateBias, ModulateRasterAlpha,
         Road, Sky, Background, Tint, TintRasterAlpha, TintModulate,
         TintOverlay, Fade, Palette, PaletteMask, InverseTint, RasterMix,
-        LayeredBias, Highlight, Shadow, DepthBand, DepthAbove
+        LayeredBias, LayeredBiasReverse, BiasTextureAlpha, BiasRasterAlpha,
+        Highlight, Shadow, DepthBand, DepthAbove
     };
     Program program = Program::General;
-    __m128i material0, material1;
+    __m128i material0{}, material1{};
     uint32_t alpha, shadow_rgb, low, high;
     uint32_t overlay_lo, overlay_hi;
+    unsigned depth_r_shift, depth_g_shift;
+
+    unsigned depth_value(uint32_t texel) const {
+        return ((texel >> depth_r_shift) & 255) | (((texel >> depth_g_shift) & 255) << 8);
+    }
 
     static __m128i lanes(uint32_t rgba) {
         return _mm_unpacklo_epi8(_mm_cvtsi32_si128(rgba), _mm_setzero_si128());
@@ -251,6 +257,12 @@ private:
             return with_alpha(add(mix(a, t0, raster), b), mul(t0, a));
         case Program::LayeredBias:
             return add(clip(add(mul(t0, raster), a)), mul(b, t1));
+        case Program::LayeredBiasReverse:
+            return add(clip(add(mul(t0, raster), a)), mul(t1, b));
+        case Program::BiasTextureAlpha:
+            return with_alpha(add(mul(t0, raster), a), t0);
+        case Program::BiasRasterAlpha:
+            return with_alpha(add(mul(t0, raster), a), raster);
         case Program::Highlight: {
             auto first = clip(add(mix(a, repeat(lanes(0xffffffff)), t0), b));
             auto second = clip(add(first, mix(repeat(lanes(overlay_lo)), V{}, t1)));
@@ -275,6 +287,11 @@ private:
             low = pack(initial[1]) & 0xffff;
             high = pack(initial[2]) & 0xffff;
             alpha = modulate(pack(initial[2]), s.konst) & 0xff000000;
+            // Both compare stages use swap table 1. Only the selected R
+            // and G bytes enter the unsigned GR16 compare.
+            unsigned r = s.tex_swap & 3, g = (s.tex_swap >> 2) & 3;
+            depth_r_shift = r * 8;
+            depth_g_shift = g * 8;
             program = stages[1].alpha == 0x13fd74 ? Program::DepthBand : Program::DepthAbove;
             return;
         }
@@ -287,9 +304,20 @@ private:
             return;
         }
         if (s.textured && s.tex_swap == 0xe4 && s.ras_swap == 0xe4) {
-            auto bias = [&] {
-                return _mm_set_epi16(0, 0, 0, 0, 0, initial[1][2], initial[1][1], initial[1][0]);
+            auto bias = [&](int a = 0) {
+                return _mm_set_epi16(0, 0, 0, 0, a, initial[1][2], initial[1][1], initial[1][0]);
             };
+            // Lit course materials add C0 to TEX*RAS. Subtracting 255
+            // before saturation gives an exact zero for GX_CA_ZERO.
+            if (s.color == 0x08f8a2 && s.channel == 0 && count == 1) {
+                if (s.alpha == 0x08fff0 || s.alpha == 0x08f2f0) program = Program::ModulateBias;
+                else if (s.alpha == 0x08ffc0) program = Program::BiasTextureAlpha;
+                else if (s.alpha == 0x08bff0) program = Program::BiasRasterAlpha;
+                else return;
+                material0 = bias(s.alpha == 0x08fff0 ? -255 : 0);
+                material1 = _mm_setzero_si128();
+                return;
+            }
             if (count == 1 && s.channel == 0 && s.color == 0x0828a2 && s.alpha == 0x08f0f0) {
                 material0 = lanes(pack(initial[1]));
                 material1 = bias();
@@ -321,6 +349,16 @@ private:
                     material0 = bias();
                     material1 = lanes(pack(initial[2]) & 0xffffff);
                     program = Program::LayeredBias;
+                    return;
+                }
+                if (count == 2 && s.color == 0x08f8a2 && s.alpha == 0x08fff0 &&
+                    s.channel == 0 && ((b.color == 0x08f380 && b.alpha == 0x00fff0) ||
+                                      (b.color == 0x08f830 && b.alpha == 0x08fff0))) {
+                    // The highlight uses A0 as a uniform weight. The
+                    // rounding of GX's multiplier depends on input order.
+                    material0 = bias(-255);
+                    material1 = lanes((pack(initial[1]) >> 24) * 0x010101u);
+                    program = b.color == 0x08f380 ? Program::LayeredBias : Program::LayeredBiasReverse;
                     return;
                 }
                 if (count == 3 && s.color == 0x083c82 && s.alpha == 0x08f2f0 &&
@@ -377,9 +415,6 @@ private:
                 program = Program::Modulate;
             } else if (s.color == 0x08f8af && s.alpha == 0x08bff0) {
                 program = Program::ModulateRasterAlpha;
-            } else if (s.color == 0x08f8a2 && s.alpha == 0x08f2f0) {
-                material0 = _mm_set_epi16(0, 0, 0, 0, 0, initial[1][2], initial[1][1], initial[1][0]);
-                program = Program::ModulateBias;
             } else if (s.color == 0x38fa88 && s.alpha == 0x08fff0) {
                 program = Program::Sky;
             } else if (s.color == 0x08ca8f && s.alpha == 0x08f670) {
@@ -488,6 +523,9 @@ public:
         case Program::InverseTint:
         case Program::RasterMix:
         case Program::LayeredBias:
+        case Program::LayeredBiasReverse:
+        case Program::BiasTextureAlpha:
+        case Program::BiasRasterAlpha:
         case Program::Highlight: {
             auto a = menu(lo(raster0), lo(tex0), lo(tex1), lo(tex2));
             auto b = menu(hi(raster0), hi(tex0), hi(tex1), hi(tex2));
@@ -587,6 +625,9 @@ public:
         case Program::InverseTint:
         case Program::RasterMix:
         case Program::LayeredBias:
+        case Program::LayeredBiasReverse:
+        case Program::BiasTextureAlpha:
+        case Program::BiasRasterAlpha:
         case Program::Highlight:
             result = rgba8(menu(lanes(col0), lanes(tex[0]), lanes(tex[1]), lanes(tex[2])));
             break;
@@ -647,8 +688,8 @@ public:
         }
         case Program::DepthBand:
         case Program::DepthAbove: {
-            bool inside = (swap(tex[0], stages[0].tex_swap) & 0xffff) > low &&
-                (program == Program::DepthAbove || (swap(tex[1], stages[1].tex_swap) & 0xffff) < high);
+            bool inside = depth_value(tex[0]) > low &&
+                (program == Program::DepthAbove || depth_value(tex[1]) < high);
             result = (tex[2] & 0xffffff) | (inside ? alpha : 0);
             break;
         }

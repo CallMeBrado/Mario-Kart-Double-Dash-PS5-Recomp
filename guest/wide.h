@@ -78,6 +78,20 @@ static inline I over8(I src,I dst) {
     return pairs(src,dst)|_mm256_slli_epi16(pairs(_mm256_srli_epi16(src,8),_mm256_srli_epi16(dst,8)),8);
 }
 
+static inline bool supports_blend(unsigned bm) {
+    // A subtract operation ignores both factors. For additive blending
+    // with both factors set to one, the GX clamp is byte saturation.
+    return !(bm&1) || (bm&0x800) || (bm&0x7e0)==0x120 || (bm&0x7e0)==0x4a0;
+}
+static inline I blend8(I src,I dst,unsigned bm,unsigned mask) {
+    if (bm&0x800) src=_mm256_subs_epu8(dst,src);
+    else if (bm&1) {
+        if ((bm&0x7e0)==0x120) src=_mm256_adds_epu8(src,dst);
+        else src=over8(src,dst);
+    }
+    return (src&word(mask))|(dst&word(~mask));
+}
+
 static void triangle(const GpuVertex *const *v,const Point *u,const Sample *sampler,
                      const Tev &tev,const uint32_t *bp,Bounds box,float area) {
     const Point A=u[0],B=u[1],C=u[2];
@@ -108,8 +122,9 @@ static void triangle(const GpuVertex *const *v,const Point *u,const Sample *samp
             }
             if (!_mm256_movemask_ps(floats(keep))) continue;
             int pixel=y*w+x;
-            F z=(a*real(A.z)+b*real(B.z)+c*real(C.z))/real(area);
+            F z=real(0);
             if (zm&1) {
+                z=(a*real(A.z)+b*real(B.z)+c*real(C.z))/real(area);
                 keep&=bits(zpass(zm,z,_mm256_loadu_ps(depth.data()+pixel)));
                 if (!_mm256_movemask_ps(floats(keep))) continue;
             }
@@ -130,13 +145,13 @@ static void triangle(const GpuVertex *const *v,const Point *u,const Sample *samp
                     for(int i=0;i<8;++i) valid[i]=tev.passes_alpha(values[i])?~0u:0;
                     keep&=_mm256_load_si256((const I*)valid);
                 }
+                if (!_mm256_movemask_ps(floats(keep))) continue;
             }
             if ((zm&17)==17) _mm256_maskstore_ps(depth.data()+pixel,keep,z);
             auto dst=reinterpret_cast<int*>(color.data()+pixel);
             if ((bm&0x801) || mask!=0xffffffffu) {
                 I old=_mm256_loadu_si256((const I*)dst);
-                if (bm&0x801) value=over8(value,old);
-                value=(value&word(mask))|(old&word(~mask));
+                value=blend8(value,old,bm,mask);
             }
             if (force) value=(value&word(0xffffff))|word(bp[0x42]<<24);
             _mm256_maskstore_epi32(dst,keep,value);

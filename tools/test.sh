@@ -22,7 +22,11 @@ done
 if grep -qw avx2 /proc/cpuinfo; then
     $cxx -mavx2 tests/tev_test.cpp -o "$out/tev_avx2"
     "$out/tev_avx2"
+    $cxx -mavx2 tests/raster_test.cpp -o "$out/raster_avx2"
+    "$out/raster_avx2"
 fi
+$cxx tests/raster_test.cpp -o "$out/raster"
+"$out/raster"
 $cxx tests/audio_test.cpp platform/gcn_sound.cpp "$rt/audio.cpp" -o "$out/audio"
 "$out/audio"
 $cc tests/scanout_test.c -o "$out/scanout"

@@ -46,7 +46,7 @@ static void test_specialized() {
             // Vary all constant selections, depth texture swap and inputs.
             st.bp[0xf6] = (rnd() & ~15u) | 4;
             st.bp[0xf7] = (rnd() & ~15u) | 14;
-            st.bp[0xf8] = rnd();
+            st.bp[0xf8] = (rnd() & ~15u) | (iter & 15u);
             st.bp[0xf9] = rnd();
             st.bp[0xfa] = 4;
             st.bp[0xfb] = 14;
@@ -91,6 +91,11 @@ static void test_specialized() {
     check(0x040, {0x08f8af, 0x08f2f0});
     check(0x040, {0x08f8af, 0x08bff0});
     check(0x040, {0x08f8a2, 0x08f2f0});
+    check(0x040, {0x08f8a2, 0x08fff0});
+    check(0x040, {0x08f8a2, 0x08ffc0});
+    check(0x040, {0x08f8a2, 0x08bff0});
+    check(0x049040, {0x08f8a2, 0x08fff0, 0x08f380, 0x00fff0});
+    check(0x049040, {0x08f8a2, 0x08fff0, 0x08f830, 0x08fff0});
     check(0x040, {0x38fa88, 0x08fff0});
     check(0x040, {0x08fff4, 0x289f90});
     check(0x040, {0x08ca8f, 0x08f670});
