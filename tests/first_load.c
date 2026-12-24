@@ -27,42 +27,20 @@ int main(int argc, char **argv) {
     unsigned hz=argc>1 ? atoi(argv[1]) : 60;
     unsigned seconds=argc>2 ? atoi(argv[2]) : 14;
     unsigned ports=argc>3 ? atoi(argv[3]) : 1;
+    unsigned height=argc>4 ? atoi(argv[4]) : 448;
     assert(ports>=1 && ports<=4);
     assert(hz==60 || hz==120);
     // Give each smoke run an explicit configuration. Never touch PS5 settings.
     FILE *settings=fopen("build/preview/port-settings.ini","w");
     assert(settings);
-    fprintf(settings,"frame_cap = %u\nrender_height = 448\n",hz);
+    fprintf(settings,"frame_cap = %u\nrender_height = %u\ndebug_info = 1\n",hz,height);
     assert(fclose(settings)==0);
     AppPad pads[4]={{0,128,128,128,128,0,0,1}};
     for (unsigned i=1;i<ports;++i) pads[i]=pads[0];
     app_init("build/title/PPSA94042/game","build/preview",hz);
     assert(app_target_fps()==(int)hz);
     uint64_t start=micros();
-    app_frame(screen,1920,start,pads);
-    capture("ready");
-    pads[0].buttons=0x100000;
-    app_frame(screen,1920,start+1,pads);
-    app_frame(screen,1920,start+1000001,pads);
-    capture("settings");
-    pads[0].buttons=0;
-    app_frame(screen,1920,start+1010000,pads);
-    pads[0].buttons=0x800; // R1 to System
-    app_frame(screen,1920,start+1011000,pads);
-    pads[0].buttons=0x40;  // Down to Debug info
-    app_frame(screen,1920,start+1012000,pads);
-    pads[0].buttons=0x4000; // Cross toggles it on
-    app_frame(screen,1920,start+1013000,pads);
-    assert(screen[24*1920+24]==0xff585858); // HUD border
-    capture("system");
-    pads[0].buttons=0x2000;
-    app_frame(screen,1920,start+1020000,pads);
-    pads[0].buttons=0;
-    app_frame(screen,1920,start+1030000,pads);
-    pads[0].buttons=0x4000;
-    app_frame(screen,1920,micros(),pads);
-    pads[0].buttons=0;
-    start=micros();
+    // Do not send Cross during startup. A valid image must boot by itself.
     unsigned prev=0,vi=0,gx=0,frames=0,visible=0,players_at=0;
     uint64_t last=start;
     while (micros()-start < (uint64_t)seconds*1000000) {
@@ -99,6 +77,7 @@ int main(int argc, char **argv) {
         app_frame(screen,1920,now,pads);
         frames++;
         if (now-last>=1000000u) {
+            if (!prev) assert(guest_retraces()>0);
             unsigned retraces=guest_retraces(), shown=guest_presented();
             printf("%5ums   UI %3u   VI %3u   GX %3u   total %u\n",ms,frames-prev,retraces-vi,shown-gx,shown);
             fflush(stdout);
@@ -134,6 +113,11 @@ int main(int argc, char **argv) {
     }
     assert(screen[220*1920+500]==0xff263480);
     capture("in-game-settings");
+    pads[0].buttons=0;
+    app_frame(screen,1920,micros(),pads);
+    pads[0].buttons=0x800;
+    app_frame(screen,1920,micros(),pads);
+    capture("system");
     app_shutdown();
     printf("GX output %s, %u nonuniform samples\n",ok?"PASS":"FAILED",visible);
     fflush(NULL);

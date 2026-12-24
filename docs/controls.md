@@ -2,9 +2,9 @@
 
 Hold the first controller's touchpad for one second to open **Port settings**. Use L1 and R1 to switch tabs, Up and Down to select a row, and Left, Right or Cross to change it. Circle or a touchpad press closes the menu. Changes save immediately. Restart the title to apply a different render resolution.
 
-**Graphics** offers a 30, 60 or 120 fps cap and native 608×448, 720p, 900p, 1080p, 1296p or 1440p rendering. Start at native 448p and 60 fps. Higher settings increase CPU work. The 4:3 picture is centered on a 1920×1080 output. A 120 fps cap allows faster presentation if the display supports it. The current renderer does not generate intermediate game frames.
+**Graphics** offers a 30, 60 or 120 fps cap and native 608Ã—448, 720p, 900p, 1080p, 1296p or 1440p rendering. Start at native 448p and 60 fps. Higher settings increase CPU work. The 4:3 picture is centered on a 1920Ã—1080 output. A 120 fps cap allows faster presentation if the display supports it. The current renderer does not generate intermediate game frames.
 
-**System** controls the FPS counter at the top right, the debug panel at the top left and [anonymous diagnostic uploads](reports.md). The FPS counter starts on. Debug info and uploads start off. The menu consumes player one's input while open. The game continues to run and players two through four retain control. Press Options first if you want to pause a race.
+**System** controls the FPS counter at the top right, the debug panel at the top left and [anonymous diagnostic uploads](reports.md). The FPS counter and anonymous logs default to On. Debug info starts off. A saved Off choice for logs takes precedence. The menu consumes player one's input while open. The game continues to run and players two through four retain control. Press Options first if you want to pause a race.
 
 | Debug field | Reading |
 | --- | --- |
@@ -32,4 +32,4 @@ Hold the first controller's touchpad for one second to open **Port settings**. U
 | L3 or R3 | Z |
 | Options | Start |
 
-Sign each controller into a separate user and check the four slots on the first-load screen before starting. Disconnected slots report neutral inputs. The 15-count dead zone on either side of stick center reduces drift. The left stick uses the [Double Dash recomp's steering ranges](https://github.com/ethannicholas/mariokartdd-recomp/blob/3c56e8379e6eef2e5db7ad68908e6c24ced358de/docs/dev/controls.md). Four virtual controllers reached a split-screen race on the PC. Controller discovery, steering feel and split-screen performance still need console testing.
+Sign each controller into a separate user and check the four slots in Debug info. Disconnected slots report neutral inputs. The 15-count dead zone on either side of stick center reduces drift. The left stick uses the [Double Dash recomp's steering ranges](https://github.com/ethannicholas/mariokartdd-recomp/blob/3c56e8379e6eef2e5db7ad68908e6c24ced358de/docs/dev/controls.md). Four virtual controllers reached a split-screen race on the PC. Controller discovery, steering feel and split-screen performance still need console testing.

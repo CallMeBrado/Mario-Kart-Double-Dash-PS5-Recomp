@@ -1,8 +1,8 @@
 # Mario Kart Double Dash!! for PS5
 
-**First-load build · GM4E01 · installed PS5 title PPSA94042**
+**First-load build Â· GM4E01 Â· installed PS5 title PPSA94042**
 
-[PS5 title folder](build/title/PPSA94042/) · [Controls](docs/controls.md) · [Anonymous reports](docs/reports.md) · [PC split-screen capture](build/preview/four-player.png)
+[Browser setup](docs/setup.md) Â· [Controls](docs/controls.md) Â· [Anonymous reports](docs/reports.md) Â· [PC split-screen capture](build/preview/four-player.png)
 
 This folder contains a native PS5 test build made from the supplied North American disc. The game code has run on the PC through a Grand Prix start and a four-player race on Luigi Circuit. The PS5 loaded the game and played its opening movie.
 
@@ -10,17 +10,17 @@ This folder contains a native PS5 test build made from the supplied North Americ
 
 ShadowMountPlus installed the complete folder under `/data/homebrew/PPSA94042`. All five file hashes matched the PC build after FTP transfer. The console accepted 120 Hz output and all five measured refresh intervals passed. The game ran at native 448p with a 60 fps cap. At 30 seconds it had processed 1,797 video interrupts and drawn 1,539 frames, averaging 59.9 Hz and 51.3 fps over startup. Audio samples were present. No controller was detected in these samples.
 
-[15-second capture](build/console/ps5-15.png) · [30-second capture](build/console/ps5-30.png) · [Boot log](build/console/boot.log) · [Display log](build/console/platform.log)
+[15-second capture](build/console/ps5-15.png) Â· [30-second capture](build/console/ps5-30.png) Â· [Boot log](build/console/boot.log) Â· [Display log](build/console/platform.log)
 
-This run used a one-shot `/data/mkdd/boot-test.once` marker to start without a controller. The app consumes the file before starting and writes two local framebuffer captures to `/data/mkdd/boot-15.bgra` and `boot-30.bgra`. They are never sent to the log server. Ordinary launches still wait for Cross and skip these captures.
+This run used a one-shot `/data/mkdd/boot-test.once` marker to start without a controller. The app consumes the file before starting and writes two local framebuffer captures to `/data/mkdd/boot-15.bgra` and `boot-30.bgra`. They are never sent to the log server. Current builds boot automatically. Ordinary launches skip these captures.
 
 ## Installation and normal launch
 
 1. Use the same homebrew setup as [Pokopia](https://github.com/CallMeBrado/Pokopia-PS5-Recomp). Check that `PPSA94042` is unused. If it belongs to another installed title, stop before copying.
-2. Copy the **whole** `build/title/PPSA94042` folder into `/data/homebrew/`. Check for `/data/homebrew/PPSA94042/eboot.bin` and `/data/homebrew/PPSA94042/game/game.iso`. The disc is already included. Keep the build private.
-3. Run ShadowMountPlus and launch **Mario Kart: Double Dash!!**. Expect [GameCube disc ready](build/preview/ready.png) and a connected P1. Press **Cross** to start. **Options** maps to Start.
+2. For a new installation, copy the entire `build/setup/PPSA94042` folder into `/data/homebrew/`. This version excludes the ISO. The alternative private build in `build/title/PPSA94042` contains your game image. Both use the same title ID. Install only one.
+3. Run ShadowMountPlus and launch the title. A valid `game/game.iso` or `/data/mkdd/game.iso` starts the game immediately. Otherwise use the [first-launch browser uploader](docs/setup.md) on your phone or computer. After verification the server closes and the game starts automatically. **Options** maps to Start.
 4. Keep **Native 448p** and **60 fps** for the first race. Hold P1's touchpad for one second to open [Port settings](build/preview/settings.png). Tap R1 for **System** and enable **Debug info**. Close with Circle. Resolution changes take effect at the next launch.
-5. Confirm the title screen, music, steering and a race start. For split screen, sign additional controllers into separate users and verify P1–P4. For a 120 Hz test, confirm **DISPLAY 120 HZ** before changing the cap. **VI** should stay near 60. **GAME** counts newly drawn game frames.
+5. Confirm the title screen, music, steering and a race start. For split screen, sign additional controllers into separate users and verify P1â€“P4. For a 120 Hz test, confirm **DISPLAY 120 HZ** before changing the cap. **VI** should stay near 60. **GAME** counts newly drawn game frames.
 
 If the game fails to start, check the following files under `/data/mkdd/`. The local logs work independently of report uploads.
 
@@ -32,7 +32,7 @@ If the game fails to start, check the following files under `/data/mkdd/`. The l
 | `port-settings.ini` | Saved settings. Rename it while the app is closed to reset to defaults |
 | `memcard_a.raw` | Virtual memory card shared across users in this prototype. Back up before testing saves |
 
-**Send anonymous logs** is off by default. Enabling it sends a limited diagnostic report to the Pokopia Docker endpoint with the new project key `mkdd-ps5`. The collector may need that key enabled. The connection uses plain HTTP and the server can see the source IP. The [reporting guide](docs/reports.md) lists the fields, schedule, local server override and privacy limits. Testing used loopback only.
+**Send anonymous logs** defaults to On. An existing Off setting is respected. When enabled, the port sends a limited diagnostic report to the Pokopia Docker endpoint with the new project key `mkdd-ps5`. The collector may need that key enabled. The connection uses plain HTTP and the server can see the source IP. The [reporting guide](docs/reports.md) lists the fields, schedule, local server override and privacy limits. Automated tests use loopback only.
 
 ## What works on the PC
 
@@ -78,10 +78,11 @@ The Pokopia builder's Zig and PS5 tools are under `.local/zig/` and `.local/tool
 
 The first build fetches pinned upstream sources into `.local/dd/` if absent. Generated game code, the disc copy, binaries, captures and local test saves stay under `build/`. Keep that folder, the source disc and `.local/` out of source control.
 
-Run the host tests after building. This machine has Clang and LLD in the PS5Build WSL distribution. The smoke test arguments set display Hz, seconds and number of pads. It writes raw 1920×1080 BGRA captures, a test settings file and a separate virtual card in `build/preview/`.
+Run the host tests after building. This machine has Clang and LLD in the PS5Build WSL distribution. The smoke test arguments set display Hz, seconds, number of pads and optional render height. It writes raw 1920Ã—1080 BGRA captures, a test settings file and a separate virtual card in `build/preview/`.
 
 ```powershell
 wsl.exe -d PS5Build --exec sh tools/test.sh
+wsl.exe -d PS5Build --exec python3 -B tests/setup_test.py
 wsl.exe -d PS5Build --exec sh tools/smoke.sh 60 10 1
 wsl.exe -d PS5Build --exec sh tools/smoke.sh 120 61 4
 ```

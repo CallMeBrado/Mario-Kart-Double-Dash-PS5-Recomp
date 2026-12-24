@@ -1,7 +1,8 @@
 # Anonymous boot logs
 
-On PS5, **Send anonymous logs** starts **Off**. Enable it in Port settings
-to send the first report after five seconds and one per minute after that.
+On PS5, **Send anonymous logs** defaults to **On**. A saved Off preference stays off.
+Change it in Port settings under System. The first report goes out after five
+seconds of gameplay startup and one per minute after that. Setup does not send reports.
 Disabling reports cancels pending work. The collector may already have
 received a report in transit. Host builds stay offline.
 
@@ -11,8 +12,7 @@ The client follows the [Pokopia reporting protocol](https://github.com/CallMeBra
 It posts JSON to `http://logs.callmebrado.xyz/api/v1/ingest` with the
 project key **mkdd-ps5**. If your collector filters projects, add that key
 to its allowlist and dashboard. Any HTTP 2xx status counts as delivery.
-The client ignores the response body and redirects. No live server has
-been contacted during development.
+The client ignores the response body and redirects. Automated tests use a local loopback server.
 
 To point the title at a different Docker host, put a single line such as
 `192.168.1.20:8080` in `/data/mkdd/telemetry-server.txt` on PS5. Use the host's

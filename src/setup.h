@@ -20,3 +20,4 @@ int setup_valid_disc(const char *file);
 int setup_start(const char *data_dir);
 void setup_poll(SetupStatus *out);
 void setup_stop(void);
+void setup_draw(uint32_t *dst, int stride, const SetupStatus *status);

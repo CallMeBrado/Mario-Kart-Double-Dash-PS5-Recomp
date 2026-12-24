@@ -34,13 +34,16 @@ def test(directory, iso):
     env = dict(os.environ, TMPDIR=str(directory))
     so = directory / "server.so"
     subprocess.run(["clang", "-O2", "-Wall", "-Wextra", "-Werror", "-std=gnu11",
-                    "-Isrc", "-fPIC", "-shared", "-pthread", "src/disc.c", "src/setup.c",
+                    "-Isrc", "-fPIC", "-shared", "-pthread", "-DMKDD_GUEST",
+                    "tests/setup_boot.c", *sorted(Path("src").glob("*.c")),
                     "-o", so], check=True, env=env)
     server = c.CDLL(str(so))
     server.setup_start.argtypes = [c.c_char_p]
     server.setup_valid_disc.argtypes = [c.c_char_p]
     server.setup_poll.argtypes = [c.POINTER(Status)]
     server.setup_poll.restype = server.setup_stop.restype = None
+    server.app_init.argtypes = [c.c_char_p,c.c_char_p,c.c_uint]
+    server.app_init.restype = server.app_shutdown.restype = None
 
     def poll():
         data = Status()
@@ -127,7 +130,10 @@ def test(directory, iso):
             assert time.monotonic() - before < 2
             assert not part.exists() and image.read_bytes() == b"old incomplete file"
         print("Disc validation, PIN, size cap, interruption and cancellation passed", flush=True)
-        address, key = start()
+        server.app_init(bytes(directory/"empty"),bytes(directory),60)
+        state = poll()
+        address, key = (state.host.decode(), state.port), state.key.decode()
+        assert server.boot_tick() == 0
         with iso.open("rb") as body:
             code, msg = request("PUT", "/iso?key=" + key, body, iso.stat().st_size)
             assert code == 200, (code, msg)
@@ -137,8 +143,12 @@ def test(directory, iso):
             time.sleep(.01)
         result = poll()
         assert result.complete and result.received == result.total == iso.stat().st_size
-        server.setup_stop()
+        assert server.boot_tick() == 1 and server.boot_tick() == 1
+        server.app_shutdown()
         assert digest(image) == digest(iso) and not part.exists()
+        server.app_init(bytes(directory/"empty"),bytes(directory),60)
+        assert server.boot_tick() == 2
+        server.app_shutdown()
         # A repeat launch must recognize this file without opening a listener.
         assert server.setup_start(bytes(directory))
         assert poll().complete and not poll().port
