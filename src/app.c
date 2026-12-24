@@ -4,6 +4,9 @@
 #include "reports.h"
 #include "setup.h"
 #include "ui.h"
+#ifdef MKDD_GUEST
+#include "player_menu.h"
+#endif
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
@@ -18,6 +21,11 @@ static struct {
     bool test_start, setup_active;
     uint64_t test_time;
     unsigned test_step;
+    struct {
+        bool active;
+        uint64_t start, found, measure, last, longest;
+        unsigned vi, gx, seen, slow;
+    } menu;
     unsigned previous, samples, last_vi, last_gx, audio_peak;
     uint64_t mark;
 } app;
@@ -41,6 +49,13 @@ static void begin_game(void) {
         app.test_start=true;
         record("One-shot boot diagnostics armed");
     }
+#ifdef MKDD_GUEST
+    n=snprintf(marker,sizeof marker,"%s/menu-test.once",app.data);
+    if (n>0 && n<(int)sizeof marker && !remove(marker)) {
+        app.menu.active=true;
+        record("One-shot player menu test armed");
+    }
+#endif
 }
 
 void app_init(const char *game_dir, const char *data_dir, unsigned hz) {
@@ -78,6 +93,61 @@ static const char *status(void) {
 }
 
 #ifdef MKDD_GUEST
+// Only a local one-shot marker enables this test. Stop sending title
+// inputs on the first player selection frame or any user intervention.
+static bool menu_intro(AppPad pads[4], uint64_t now, bool consumed) {
+    if (!app.menu.start) app.menu.start=now;
+    unsigned ms=(unsigned)((now-app.menu.start)/1000);
+    for (unsigned i=0;i<4;i++) {
+        AppPad p=pads[i];
+        if (p.connected && (p.buttons || p.lx<96 || p.lx>160 || p.ly<96 || p.ly>160))
+            consumed=true;
+    }
+    if (consumed || ms>35000 || (!app.menu.found && ms>22000)) {
+        app.menu.active=false;
+        record(consumed ? "Menu test yielded to controller" : "Menu test timed out");
+        return false;
+    }
+    if (app.menu.found) return false;
+    pads[0]=(AppPad){ms>8500 && ms%1400<240 ? 0x4000u : 0,128,128,128,128,0,0,1};
+    return true;
+}
+
+static void menu_progress(const uint32_t *pixels,int stride,uint64_t now,unsigned vi,unsigned gx) {
+    if (gx==app.menu.seen) return;
+    app.menu.seen=gx;
+    if (now-app.menu.start<10000000) return;
+    if (!selected_player(pixels,stride)) {
+        if (app.menu.found && now-app.menu.found>1000000) {
+            app.menu.active=false;
+            record("Menu test lost player selection");
+        }
+        return;
+    }
+    if (!app.menu.found) {
+        app.menu.found=now;
+        record("Player selection detected");
+    }
+    if (now-app.menu.found<1000000) return;
+    if (!app.menu.measure) {
+        app.menu.measure=app.menu.last=now;
+        app.menu.vi=vi;
+        app.menu.gx=gx;
+        return;
+    }
+    uint64_t gap=now-app.menu.last, elapsed=now-app.menu.measure;
+    app.menu.last=now;
+    if (gap>app.menu.longest) app.menu.longest=gap;
+    if (gap>21000) ++app.menu.slow;
+    if (elapsed<10000000) return;
+    char line[192];
+    snprintf(line,sizeof line,"Player menu %up %u ms VI=%u GX=%u over21ms=%u longest_us=%u",
+             app.stats.active_height,(unsigned)(elapsed/1000),vi-app.menu.vi,gx-app.menu.gx,
+             app.menu.slow,(unsigned)app.menu.longest);
+    record(line);
+    app.menu.active=false;
+}
+
 // The boot test records only this game's own framebuffer. No network use.
 static void boot_progress(const uint32_t *pixels, int stride, uint64_t now, unsigned vi, unsigned gx) {
     static const unsigned seconds[] = {1, 5, 15, 30};
@@ -143,12 +213,17 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
         if (!buttons) app.blocked=false;
         if (consume || app.blocked) input[0]=(AppPad){0,128,128,128,128,0,0,pads[0].connected};
         const AppPad *frame_input = input;
+        // The worker takes over as soon as the one-shot intro ends.
+        bool intro=app.menu.active && menu_intro(input,now,consume || app.blocked);
 #ifdef __PROSPERO__
-        if (ps5_capture_pad(consume || app.blocked)) frame_input = NULL;
+        if (!intro && ps5_capture_pad(consume || app.blocked)) frame_input=NULL;
+#else
+        (void)intro;
 #endif
         guest_update(frame_input,dst,stride);
         vi = guest_retraces();
         gx = guest_presented();
+        if (app.menu.active) menu_progress(dst,stride,now,vi,gx);
         unsigned peak=guest_peak();
         if (peak>app.audio_peak) app.audio_peak=peak;
         if (gx && !app.first_frame) {

@@ -1,5 +1,6 @@
 /* Exercise the same boot flow as PS5 with a virtual pad and no network. */
 #include "guest.h"
+#include "player_menu.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,36 +22,6 @@ static void capture(const char *name) {
     FILE *f=fopen(path,"wb");
     assert(f && fwrite(screen,1,sizeof screen,f)==sizeof screen);
     fclose(f);
-}
-
-// The moving star pattern and rotating badges are poor indicators of
-// response. Check the yellow heading and the four stationary ribbons.
-static int yellow(int x0, int x1) {
-    int count=0;
-    for (int y=62;y<121;y+=3) for (int x=x0;x<x1;x+=3) {
-        uint32_t p=screen[y*1920+x];
-        if (((p>>16)&255)>225 && ((p>>8)&255)>185 && (p&255)<155) ++count;
-    }
-    return count;
-}
-
-static int selected_player(void) {
-    if (yellow(445,517)<145 || yellow(1420,1490)<105) return 0;
-    int selected=0;
-    for (int row=1;row<=4;row++) {
-        unsigned red=0,blue=0;
-        for (int j=0;j<4;j++) for (int i=0;i<4;i++) {
-            uint32_t p=screen[(274+208*(row-1)+j*8)*1920+267+i*9];
-            red+=(p>>16)&255;
-            blue+=p&255;
-        }
-        if (blue<16*150) return 0;
-        if (red>16*100) {
-            if (selected) return 0;
-            selected=row;
-        }
-    }
-    return selected;
 }
 
 static int earlier(const void *a, const void *b) {
@@ -94,7 +65,7 @@ static int menu_test(AppPad pads[4], unsigned seconds, unsigned ports) {
                     intervals[samples++]=done-last_gx;
                 last_gx=done;
             }
-            int row=selected_player();
+            int row=selected_player(screen,1920);
             if (!arrived && row==1) {
                 arrived=done;
                 selected=row;
@@ -117,7 +88,7 @@ static int menu_test(AppPad pads[4], unsigned seconds, unsigned ports) {
         int wait=1000000/app_target_fps()-(int)(micros()-now);
         if (wait>0) usleep(wait);
     }
-    if (!events || !measure || !samples || !selected_player()) {
+    if (!events || !measure || !samples || !selected_player(screen,1920)) {
         fprintf(stderr,"Could not measure player selection. Run at least 27 seconds with 2-4 pads.\n");
         return 0;
     }
@@ -148,8 +119,30 @@ int main(int argc, char **argv) {
     assert(fclose(settings)==0);
     AppPad pads[4]={{0,128,128,128,128,0,0,1}};
     for (unsigned i=1;i<ports;++i) pads[i]=pads[0];
+    int probe=argc>5 && !strcmp(argv[5],"probe");
+    if (probe) {
+        FILE *marker=fopen("build/preview/menu-test.once","w");
+        assert(marker && !fclose(marker));
+        memset(pads,0,sizeof pads);
+    }
     app_init("build/title/PPSA94042/game","build/preview",hz);
     assert(app_target_fps()==(int)hz);
+    if (probe) {
+        assert(access("build/preview/menu-test.once",F_OK)<0);
+        uint64_t end=micros()+seconds*1000000ull;
+        while (micros()<end) {
+            uint64_t now=micros();
+            app_frame(screen,1920,now,pads);
+            int wait=1000000/app_target_fps()-(int)(micros()-now);
+            if (wait>0) usleep(wait);
+        }
+        capture("probe-end");
+        int ok=selected_player(screen,1920)==1;
+        app_shutdown();
+        printf("Player menu one-shot %s\n",ok?"PASS":"FAILED");
+        fflush(NULL);
+        _Exit(ok ? 0 : 1);
+    }
     if (argc>5 && !strcmp(argv[5],"menu")) {
         assert(ports>=2);
         int ok=menu_test(pads,seconds,ports);
