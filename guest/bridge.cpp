@@ -238,10 +238,31 @@ unsigned guest_presented() { return frames.load(); }
 unsigned guest_interpolated() { return interpolated.load(); }
 unsigned guest_peak() { return audio_peak(); }
 
+static std::atomic<unsigned> controls{(100u<<8)|15};
+#ifdef MKDD_OPENGL
+static bool interpolation_enabled=true;
+#endif
+int guest_options(int volume,int dead_zone,int sensitivity,int interpolate,int anisotropy) {
+    audio_set_volume(volume);
+    controls.store((unsigned(sensitivity)<<8)|unsigned(dead_zone),std::memory_order_relaxed);
+#ifdef MKDD_OPENGL
+    interpolation_enabled=interpolate!=0;
+    if (gpu) {
+        gl_render::set_anisotropy(anisotropy);
+        return gl_render::anisotropy_limit();
+    }
+#else
+    (void)interpolate;
+    (void)anisotropy;
+#endif
+    return 0;
+}
+
 void guest_set_pads(const AppPad pads[4]) {
     const unsigned ports=net_ports();
+    const unsigned tuning=controls.load(std::memory_order_relaxed);
     for (unsigned i = 0; i < 4; ++i) {
-        PadState p=game_pad(pads[i]);
+        PadState p=game_pad(pads[i],tuning&255,tuning>>8);
         if (ports) {
             if (i) p=PadState{};
             p.connected=i<ports;
@@ -257,7 +278,7 @@ FrameLayout guest_update(const AppPad pads[4], uint32_t *pixels, int stride, int
     const auto start=now ? now() : 0;
     bool midpoint=false;
 #ifdef MKDD_OPENGL
-    feed.smooth.store(gpu && gl_display_refresh()>=120 && app_target_fps()==120);
+    feed.smooth.store(gpu && interpolation_enabled && gl_display_refresh()>=120 && app_target_fps()==120);
     // Finish a pair even if the player just changed the cap. At most
     // one extra refresh is buffered and no guest update is generated.
     const bool endpoint=bool(feed.endpoint);

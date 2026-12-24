@@ -4,6 +4,7 @@
 
 #include <stdint.h>
 #include "app.h"
+#include "picture.h"
 
 typedef struct {
     int open, render_height, widescreen, target_fps, show_fps, show_debug, anonymous_logs;
@@ -13,6 +14,9 @@ typedef struct {
     uint64_t touch_start_us, repeat_us;
     const char *ini_path;
     int hd_textures, pack_installed, pack_active, pack_changed, upload_pack;
+    Picture picture;
+    int anisotropy, interpolation, volume, dead_zone, sensitivity;
+    int max_anisotropy, stick_x, stick_y, gpu;
 } Ui;
 
 typedef struct {

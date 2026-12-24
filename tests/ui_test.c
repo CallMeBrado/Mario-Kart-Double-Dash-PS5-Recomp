@@ -9,7 +9,7 @@
 
 enum {
     UP = 0x10, RIGHT = 0x20, DOWN = 0x40, LEFT = 0x80, L1 = 0x400, R1 = 0x800,
-    CIRCLE = 0x2000, CROSS = 0x4000, TOUCH = 0x100000, STRIDE = 1952, H = 1080
+    CIRCLE = 0x2000, CROSS = 0x4000, SQUARE = 0x8000, TOUCH = 0x100000, STRIDE = 1952, H = 1080
 };
 static uint64_t us;
 
@@ -113,6 +113,43 @@ static void test_menu(Ui *ui, const char *path)
     tap(ui, DOWN);
     assert(ui->row == 0);
     tap(ui, R1);
+    assert(ui->tab==1 && ui->anisotropy==1 && ui->interpolation);
+    tap(ui,RIGHT);
+    assert(ui->anisotropy==1);
+    ui->gpu=1;
+    ui->max_anisotropy=8;
+    tap(ui,LEFT);
+    assert(ui->anisotropy==8);
+    tap(ui,RIGHT);
+    assert(ui->anisotropy==1);
+    tap(ui,RIGHT);
+    tap(ui,DOWN);
+    tap(ui,CROSS);
+    assert(!ui->interpolation && ui->target_fps==120);
+    tap(ui,DOWN);
+    tap(ui,LEFT);
+    tap(ui,DOWN);
+    tap(ui,RIGHT);
+    tap(ui,DOWN);
+    tap(ui,LEFT);
+    ui_init(&saved,path);
+    assert(saved.picture.brightness==95 && saved.picture.contrast==105 && saved.picture.saturation==95);
+    assert(!saved.interpolation && saved.anisotropy==2);
+    tap(ui,SQUARE);
+    assert(ui->picture.saturation==100 && ui->picture.contrast==105);
+    tap(ui,R1);
+    assert(ui->tab==2 && ui->volume==100 && ui->dead_zone==15 && ui->sensitivity==100);
+    tap(ui,LEFT);
+    tap(ui,DOWN);
+    tap(ui,RIGHT);
+    tap(ui,DOWN);
+    tap(ui,LEFT);
+    ui_init(&saved,path);
+    assert(saved.volume==95 && saved.dead_zone==16 && saved.sensitivity==95);
+    tap(ui,SQUARE);
+    assert(ui->sensitivity==100 && ui->dead_zone==16 && !ui->anonymous_logs);
+    tap(ui,R1);
+    assert(ui->tab==3);
     tap(ui, CROSS);
     assert(!ui->show_fps);
     tap(ui, DOWN);
@@ -135,7 +172,8 @@ static void test_menu(Ui *ui, const char *path)
     tap(ui, CROSS);
     assert(ui->upload_pack);
     ui->upload_pack = 0;
-    tap(ui, L1);
+    tap(ui, R1);
+    assert(ui->tab==0);
     tap(ui, UP);
     assert(input(ui, CROSS) && !ui->open);
     assert(input(ui, CROSS) && !ui->open);
@@ -259,6 +297,15 @@ static void test_draw(void)
     assert(p[(200 + 184 + 46 * 4 - 3) * STRIDE + 960] == 0xff00a8ff);
     tap(&ui, R1);
     ui_draw(&ui, p, STRIDE, &stats);
+    ui.max_anisotropy=16;ui.gpu=1;
+    ui.stick_x=-128;ui.stick_y=127;
+    for (int i=0;i<4;i++) {
+        for (int j=0;j<8;j++) {
+            ui_draw(&ui,p,STRIDE,&stats);
+            tap(&ui,DOWN);
+        }
+        tap(&ui,R1);
+    }
     assert(ui_label_width(60, "AAA") == 123);
     ui_label(p, STRIDE, -20, 10, 60, 0xffffffff, "Cut at top left");
     ui_text(p, STRIDE, 1910, 1075, 4, 0xffffffff, "Cut at bottom right");
@@ -291,7 +338,9 @@ int main(int argc, char **argv)
     assert(ui.anti_aliasing == 1 && ui.sharpness == 2 && !ui.anonymous_logs);
     file = fopen(argv[1], "w");
     assert(file);
-    fputs("widescreen=2\nwidescreen=-1\nwidescreen=0bad\n"
+    fputs("anisotropy=3\ninterpolation=3\nvolume=101\ndead_zone=33\nsensitivity=151\n"
+          "brightness=49\ncontrast=1000\nsaturation=-1\n"
+          "widescreen=2\nwidescreen=-1\nwidescreen=0bad\n"
           "render_height=999\nframe_cap=121\nanti_aliasing=3\nsharpness=3\n"
           "anti_aliasing=-1\nsharpness=-2\nanti_aliasing=1bad\nsharpness=2.5\n"
           "anonymous_logs=1bad\nanonymous_logs=-1\n"

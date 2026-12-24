@@ -153,6 +153,25 @@ void bind_hd(uint32_t id,uint64_t hash,unsigned name,unsigned w,unsigned h,unsig
     patch('    g_textures[t.id] = g;', '''    auto old=g_textures.find(t.id);
     if (old!=g_textures.end()) glDeleteTextures(1,&old->second.tex);
     g_textures[t.id] = g;''')
+    # Keep the original sampler for copy and HUD passes, even when they
+    # share the world's GX texture ID. A borrowed HD image supplies its
+    # real level count here. Cache each factor instead of mutating bound
+    # samplers or invalidating all texture bindings on a menu adjustment.
+    patch('std::unordered_map<uint32_t, GLuint> g_samplers;',
+          'std::unordered_map<uint64_t, GLuint> g_samplers;')
+    patch('''static GLuint get_sampler(uint32_t mode0, uint32_t mode1, uint32_t levels) {
+    uint32_t key = (mode0 & 0x3FFFFF) ^ (mode1 << 22) ^ (levels << 30);''',
+          '''static GLuint get_sampler(uint32_t mode0, uint32_t mode1, uint32_t levels, bool world) {
+    const bool linear_mips=levels>1 && (mode0&0x90)==0x90 && (mode0&0x60);
+    const unsigned af=world && linear_mips ? gl_render::anisotropy : 1;
+    uint64_t key = (mode0 & 0x3FFFFF) ^ (mode1 << 22) ^ (levels << 30);
+    if (af>1) key = (uint64_t(af)<<38) | (uint64_t(mode1 & 0xffff)<<22) | (mode0 & 0x3fffff);''')
+    patch('    g_samplers[key] = s;',
+          '''    if (af>1) glSamplerParameterf(s,gl_render::texture_anisotropy,GLfloat(af));
+    g_samplers[key] = s;''')
+    patch('get_sampler(mode0, bp[base + 4], gt->efb ? 1 : gt->levels);',
+          '''get_sampler(mode0, bp[base + 4], gt->efb ? 1 : gt->levels,
+                                      perspective && !prim && !view_space && !st.tex_is_efb[m]);''')
     patch('        glTexImage2D(GL_TEXTURE_2D, (GLint)l, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, t.levels[l].data());',
           '''        if (allocated)
             glCompressedTexSubImage2D(GL_TEXTURE_2D,(GLint)l,0,0,w,h,0x8e8c,

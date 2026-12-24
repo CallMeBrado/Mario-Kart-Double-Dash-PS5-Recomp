@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <cstring>
 #include <bitset>
 
 namespace gl_render {
@@ -28,6 +29,34 @@ static GLuint front, output;
 static bool front_wide, front_results;
 static bool check_first_frame;
 static unsigned errors;
+int anisotropy=1;
+static int max_anisotropy=1;
+
+int anisotropy_limit() { return max_anisotropy; }
+void set_anisotropy(int factor) {
+    int selected=1;
+    while (selected<max_anisotropy && selected*2<=factor) selected*=2;
+    anisotropy=selected;
+}
+
+static int query_anisotropy() {
+    GLint major=0,minor=0,count=0;
+    glGetIntegerv(GL_MAJOR_VERSION,&major);
+    glGetIntegerv(GL_MINOR_VERSION,&minor);
+    bool supported=major>4 || (major==4 && minor>=6);
+    if (!supported && glGetStringi) glGetIntegerv(GL_NUM_EXTENSIONS,&count);
+    for (GLint i=0;i<count && !supported;i++) {
+        auto ext=reinterpret_cast<const char *>(glGetStringi(GL_EXTENSIONS,i));
+        supported=ext && (!std::strcmp(ext,"GL_EXT_texture_filter_anisotropic") ||
+                          !std::strcmp(ext,"GL_ARB_texture_filter_anisotropic"));
+    }
+    if (!supported || !glGetFloatv || !glSamplerParameterf) return 1;
+    GLfloat limit=1;
+    glGetFloatv(max_texture_anisotropy,&limit);
+    int factor=1;
+    while (factor<16 && factor*2<=limit) factor*=2;
+    return factor;
+}
 
 static void log_file(bool reset, const char *message, va_list args) {
 #ifdef __PROSPERO__
@@ -165,6 +194,9 @@ bool configure(int height, bool widescreen, const char *cache_path) {
         error("Unsupported texture size or dual source blend (%d,%d)",limit,dual);
         return false;
     }
+    max_anisotropy=query_anisotropy();
+    anisotropy=1;
+    log_start(false,"Anisotropic filtering limit %dx",max_anisotropy);
     glDisable(GL_SCISSOR_TEST);
     glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
     glDepthMask(GL_TRUE);
@@ -269,5 +301,6 @@ void shutdown() {
     if (front) glDeleteTextures(1,&front);
     output=front=0;
     front_wide=front_results=false;
+    max_anisotropy=anisotropy=1;
 }
 }

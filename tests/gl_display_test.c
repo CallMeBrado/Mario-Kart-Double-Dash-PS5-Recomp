@@ -11,6 +11,36 @@ static void note(const char *key,int value)
     printf("%s %d\n",key,value);
     if (key[0]=='E' && key[1]=='G' && value>0) surface=value;
 }
+
+static void check_picture(GLuint tex,uint32_t *pixels,int h)
+{
+    const uint32_t source=0xff4a82c3; // RGBA texture bytes
+    const uint32_t bgra=0xffc3824a;
+    const Picture presets[]={
+        {150,100,100},{100,150,100},{100,100,50},{60,80,145},{100,100,100}
+    };
+    glBindTexture(GL_TEXTURE_2D,tex);
+    glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,1,1,0,GL_RGBA,GL_UNSIGNED_BYTE,&source);
+    for (unsigned i=0;i<sizeof presets/sizeof *presets;i++) {
+        gl_display_picture(presets[i]);
+        gl_display_game(tex,0,2,2);
+        assert(gl_display_capture(pixels,1920,0));
+        uint32_t got=pixels[960];
+        assert(pixels[0]==0xff000000 && pixels[1919]==0xff000000);
+        pixels[960]=bgra;
+        picture_apply(presets[i],pixels,1920,0);
+        for (int j=0;j<24;j+=8)
+            assert(abs((int)((got>>j)&255)-(int)((pixels[960]>>j)&255))<=1);
+        if (i==4) assert(got==bgra);
+        else assert(got!=bgra);
+        // Port UI must keep the same colors while a filter is active.
+        for (int y=0;y<12;y++) for (int x=944;x<976;x++) pixels[1920*y+x]=0xff4080c0;
+        gl_display_overlay(pixels,944,0,32,12);
+        uint32_t overlay;
+        glReadPixels(h*8/9,h-5,1,1,GL_RGBA,GL_UNSIGNED_BYTE,&overlay);
+        assert(overlay==0xffc08040);
+    }
+}
 int main(void)
 {
     uint32_t *pixels=calloc(1920*1080,4);
@@ -71,6 +101,7 @@ int main(void)
         gl_display_game(tex,0,2,2);
         assert(gl_display_capture(pixels,1920,1));
         assert(pixels[0]==0xff000000 && pixels[960]==0xff0000ff);
+        check_picture(tex,pixels,h);
         assert(glGetError()==GL_NO_ERROR);
         gl_display_shutdown();
         assert(!gl_display_active() && !gl_display_refresh());

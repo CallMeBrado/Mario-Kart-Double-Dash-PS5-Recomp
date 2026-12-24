@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <cstring>
 #include <pthread.h>
 #include <time.h>
 
@@ -23,9 +24,10 @@ int sceKernelUsleep(unsigned int us);
 
 namespace {
 constexpr unsigned rate = 48000;
-constexpr unsigned frames = 256;
+constexpr unsigned frames = AudioGain::frames;
 std::atomic<bool> running{false};
 std::atomic<unsigned> peak{0};
+std::atomic<int> volume{100};
 pthread_t mixer;
 
 #ifdef __PROSPERO__
@@ -51,12 +53,14 @@ uint64_t now_us()
 void *mix(void *)
 {
     alignas(64) int16_t blocks[2][frames * 2];
+    AudioGain gain;
     unsigned next = 0;
     uint64_t deadline = now_us();
     while (running.load(std::memory_order_relaxed)) {
         auto &block = blocks[next];
         next ^= 1;
         audio_render(block, frames);
+        gain.apply(block);
         unsigned max = 0;
         for (int sample : block) {
             unsigned level = static_cast<unsigned>(sample < 0 ? -sample : sample);
@@ -95,6 +99,33 @@ void *mix(void *)
     return nullptr;
 }
 } // namespace
+
+void audio_set_volume(unsigned percent)
+{
+    volume.store(percent>100 ? 100 : int(percent),std::memory_order_relaxed);
+}
+
+AudioGain::AudioGain() : current(volume.load(std::memory_order_relaxed)) {}
+
+void AudioGain::apply(int16_t (&stereo)[frames * 2])
+{
+    const int target=volume.load(std::memory_order_relaxed);
+    if (current==100 && target==100) return;
+    if (!current && !target) {
+        std::memset(stereo,0,sizeof stereo);
+        return;
+    }
+    // Span one 5.33 ms block, from the last gain to the exact new level.
+    // Multiplication stays within signed 32-bit range even for -32768.
+    constexpr int steps=frames-1;
+    int gain=current*steps;
+    for (unsigned i=0;i<frames*2;i+=2) {
+        stereo[i]=int16_t(stereo[i]*gain/(100*steps));
+        stereo[i+1]=int16_t(stereo[i+1]*gain/(100*steps));
+        gain+=target-current;
+    }
+    current=target;
+}
 
 bool audio_open()
 {

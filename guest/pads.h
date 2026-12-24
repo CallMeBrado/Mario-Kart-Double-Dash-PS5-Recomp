@@ -3,6 +3,7 @@
 
 #include "app.h"
 #include "hw/pad.h"
+#include <algorithm>
 
 // JUT reads a big-endian pair of signed, already clamped axes. Give
 // the real stick priority on each axis and cancel opposite directions.
@@ -17,7 +18,7 @@ inline uint16_t menu_axes(uint16_t axes,uint16_t keys,unsigned mode)
 }
 
 // Pure conversion for each SI channel. Never carry buttons across a disconnect.
-inline PadState game_pad(AppPad p)
+inline PadState game_pad(AppPad p, int dead_zone=15, int sensitivity=100)
 {
     PadState out{};
     if (!p.connected) return out;
@@ -45,17 +46,24 @@ inline PadState game_pad(AppPad p)
     // The game already clamps and quantizes its main stick. Map travel past
     // the dead zone onto the useful offsets measured by the upstream project
     // (mariokartdd-recomp/src/controls.cpp and docs/dev/controls.md).
-    auto axis = [](uint8_t raw, bool invert, int first, int last) -> uint8_t {
-        constexpr int dead = 15;
+    auto axis = [](uint8_t raw, bool invert, int first, int last, int dead=15,
+                   int response=100) -> uint8_t {
         int delta = int(raw) - 128;
         int distance = delta < 0 ? -delta : delta;
         if (distance <= dead) return 128;
         int span = (delta < 0 ? 128 : 127) - dead - 1;
-        int offset = first + ((distance - dead - 1) * (last - first) + span / 2) / span;
+        // For normalized travel x, use x + (response/100 - 1)*x*(1-x).
+        // This changes the initial steering slope while keeping the first
+        // steering step and full lock available at every sensitivity.
+        int travel = distance - dead - 1;
+        int scaled = travel * (100*span + (response-100)*(span-travel));
+        int range = 100*span*span;
+        int offset = first + (scaled * (last-first) + range/2) / range;
         return static_cast<uint8_t>(128 + ((delta < 0) != invert ? -offset : offset));
     };
-    out.stick_x  = axis(p.lx, false, 19, 75);
-    out.stick_y  = axis(p.ly, true,  33, 69);
+    dead_zone = std::clamp(dead_zone,0,32);
+    out.stick_x  = axis(p.lx, false, 19, 75, dead_zone, std::clamp(sensitivity,50,150));
+    out.stick_y  = axis(p.ly, true,  33, 69, dead_zone);
     out.cstick_x = axis(p.rx, false,  1, 100);
     out.cstick_y = axis(p.ry, true,   1, 100);
     return out;

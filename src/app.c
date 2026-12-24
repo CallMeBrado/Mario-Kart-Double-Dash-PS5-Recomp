@@ -138,6 +138,16 @@ static const char *status(void) {
 }
 
 #ifdef MKDD_GUEST
+static void live_options(void) {
+    Ui *u=&app.ui;
+    int limit=guest_options(u->volume,u->dead_zone,u->sensitivity,u->interpolation,u->anisotropy);
+    u->gpu=limit>0;
+    u->max_anisotropy=limit>0 ? limit : 1;
+#ifdef MKDD_OPENGL
+    if (u->gpu) gl_display_picture(u->picture);
+#endif
+}
+
 // Local one-shot tests never override physical input.
 static bool menu_intro(AppPad pads[4], uint64_t now, bool consumed) {
     if (!app.menu.start) app.menu.start=now;
@@ -321,7 +331,8 @@ static void save_frame(const uint32_t *pixels,int stride,const char *name) {
         if (capture && gl_display_capture(capture,1920,0)) {
             // The GL readback contains just the game. Include the online
             // panel in requested local captures as it appears on screen.
-            online_draw(online_view(),capture,1920);
+            if (app.ui.open) ui_draw(&app.ui,capture,1920,&app.stats);
+            else online_draw(online_view(),capture,1920);
             pixels=capture;
             stride=1920;
         }
@@ -427,6 +438,7 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
         record("No registered launch profile");
     }
     if (app.stage==LOADING && !app.booted) {
+        live_options(); // Respect a saved mute from the first audio block.
         if (app.test_start) app.test_time=now;
         record("Starting game");
         app.ui.pack_installed = guest_texture_pack(app.data, app.ui.hd_textures) != 0;
@@ -442,6 +454,9 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
         } else record(!app.booted ? "Bad entry" : app.sound ? "Guest started with audio" : "Guest started silently");
     }
     if (app.booted) {
+        if (!app.first_frame || app.ui.open) live_options();
+        app.ui.stick_x=pads[0].connected ? (int)pads[0].lx-128 : 0;
+        app.ui.stick_y=pads[0].connected ? (int)pads[0].ly-128 : 0;
         AppPad input[4];
         memcpy(input,pads,sizeof input);
         if (!buttons) app.blocked=false;
@@ -469,6 +484,7 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
 #endif
         app.stats.layout=guest_update(frame_input,dst,stride,
             filters ? 2 : app.ui.anti_aliasing,filters ? 2 : app.ui.sharpness);
+        if (!app.ui.gpu) picture_apply(app.ui.picture,dst,stride,app.stats.layout!=FRAME_STANDARD);
         vi = guest_retraces();
         gx = guest_presented();
         interp = guest_interpolated();

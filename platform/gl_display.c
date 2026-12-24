@@ -17,7 +17,9 @@ static struct {
     int width,height,hz,ready,game,wide,aa,sharp;
     GLuint program,vao,ui,scene,linear,read_fbo,read_tex;
     void (GLAD_API_PTR *storage)(GLenum,GLsizei,GLenum,GLsizei,GLsizei);
-    GLint mode,filter;
+    GLint mode,filter,picture;
+    PictureFactors factors;
+    int picture_dirty;
     uint32_t *scratch,*ui_copy;
     void (*record)(const char *,int);
 } g;
@@ -34,7 +36,7 @@ static const char vertex[] =
 static const char fragment[] =
     "#version 330 core\n"
     "in vec2 uv; out vec4 color; uniform sampler2D img;"
-    "uniform int mode; uniform vec2 filters;"
+    "uniform int mode; uniform vec2 filters; uniform vec3 picture;"
     "float delta(vec3 a,vec3 b){return abs(dot(a-b,vec3(1,2,1)));}"
     "void main(){"
     "vec2 p=vec2(uv.x,mode==0?uv.y:1.-uv.y);"
@@ -49,6 +51,15 @@ static const char fragment[] =
     "if(filters.x>0. && edge>(filters.x==1.?168.:96.)/255.)"
     "c=mix(c,avg,filters.x*.25);"
     "else c+=clamp(c-avg,-32./255.,32./255.)*(filters.y*.25);"
+    "}"
+    /* Match src/picture.h. Preserve the original path at neutral and
+     * apply the adjustment after edge filtering, before port overlays. */
+    "if(any(notEqual(picture,vec3(0.)))){"
+    "c=clamp(c,0.,1.);"
+    "float y=dot(c,vec3(.2126,.7152,.0722));"
+    "c=clamp(c+(c-y)*picture.z,0.,1.);"
+    "c+=picture.y*(2.*c-1.)*c*(1.-c);"
+    "c+=picture.x*c*(1.-c);"
     "}"
     "color=vec4(mode==2?c.bgr:c,1);}";
 
@@ -77,6 +88,7 @@ static int program(void)
     if (!ok) return 0;
     g.mode=glGetUniformLocation(g.program,"mode");
     g.filter=glGetUniformLocation(g.program,"filters");
+    g.picture=glGetUniformLocation(g.program,"picture");
     glGenVertexArrays(1,&g.vao);
     glGenSamplers(1,&g.linear);
     glSamplerParameteri(g.linear,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
@@ -201,9 +213,23 @@ static void begin(GLuint texture, int mode)
     glUniform2f(g.filter,(float)g.aa,(float)g.sharp);
 }
 
+void gl_display_picture(Picture picture)
+{
+    PictureFactors f=picture_factors(picture);
+    if (f.brightness!=g.factors.brightness || f.contrast!=g.factors.contrast ||
+        f.saturation!=g.factors.saturation) {
+        g.factors=f;
+        g.picture_dirty=1;
+    }
+}
+
 static void scene(int width,int height,int capture)
 {
     begin(g.scene,capture ? 2 : 0);
+    if (g.picture_dirty) {
+        glUniform3f(g.picture,g.factors.brightness,g.factors.contrast,g.factors.saturation);
+        g.picture_dirty=0;
+    }
     int dx=g.wide ? 0 : width/8;
     if (dx) {
         glClearColor(0,0,0,1);

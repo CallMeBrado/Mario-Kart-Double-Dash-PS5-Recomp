@@ -6,6 +6,25 @@ Hold the first controller's touchpad for one second to open **Port settings**. U
 
 **Graphics** offers a 30, 60 or 120 fps cap and native 448p, 720p, 900p, 1080p, 1296p, 1440p or 2160p rendering. New settings start at native 448p and 60 fps.
 
+Press R1 from Graphics for **Picture**, R1 again for **Gameplay**, or L1
+from Graphics for **System**. Picture and Gameplay settings take effect
+immediately. Press Square to restore the highlighted value to its default.
+
+| Picture | Effect |
+| --- | --- |
+| Anisotropic filtering | Off by default. Try 4x for sharper roads at an angle. The highest option depends on the GPU. Higher levels can cost frame time. |
+| Frame interpolation | On by default. At a 120 fps cap on a 120 Hz OpenGL display, insert intermediate race views. Switch off to see only original frames. |
+| Brightness | Adjust midtones while preserving black and white. |
+| Contrast | Change the separation between highlights and shadows. |
+| Saturation | Change color intensity. All three picture controls default to 100% and range from 50% to 150%. |
+
+**Gameplay** includes master volume (0-100%), left stick dead zone (0-32,
+default 15) and steering sensitivity (50-150%, default 100%). The blue bands
+on the stick meters show the dead zone. Release the left stick and increase
+the dead zone if its position wanders outside either band. Lower sensitivity
+for finer adjustments near the center. Full steering travel stays available.
+These settings apply to all local controllers.
+
 **Widescreen** defaults to On (16:9), including on upgrades that have no saved widescreen preference. Each race camera shows more scenery on the left and right at the original vertical field of view. The kart and HUD retain their proportions. Menus and movies remain centered in 4:3. Choose Off (4:3) and restart to restore the original framing for races.
 
 For a 4K race, open **Graphics**, select **Render resolution**, choose **2160p (4K)** with **Widescreen** on and restart. Check **Current render size** in the menu after launch. If races slow down, try 1440p.

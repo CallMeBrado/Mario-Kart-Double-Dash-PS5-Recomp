@@ -27,6 +27,8 @@ GuestWork guest_work(void);
 unsigned guest_peak(void);
 /* Direct samples go through the runtime's synchronized SI channel API. */
 void guest_set_pads(const AppPad pads[4]);
+/* Zero means software, otherwise the highest OpenGL anisotropy factor. */
+int guest_options(int volume,int dead_zone,int sensitivity,int interpolate,int anisotropy);
 #ifdef __PROSPERO__
 /* Called on the UI thread only after a successful boot. */
 int ps5_capture_pad(int captured);

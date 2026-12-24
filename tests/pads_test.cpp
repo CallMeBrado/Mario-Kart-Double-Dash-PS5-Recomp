@@ -7,8 +7,60 @@
 #include <cstdio>
 #include <initializer_list>
 
+static void test_response()
+{
+    AppPad pad{0x4000,128,128,128,128,81,92,1};
+    for (int raw=0;raw<=255;raw++) {
+        pad.lx=pad.ly=pad.rx=pad.ry=uint8_t(raw);
+        auto original=[raw](int lo,int hi,bool invert) {
+            const int d=raw<128 ? 128-raw : raw-128;
+            if (d<=15) return 128;
+            const int span=(raw<128 ? 128 : 127)-16;
+            const int v=lo+((d-16)*(hi-lo)+span/2)/span;
+            return 128+((raw<128)!=invert ? -v : v);
+        };
+        auto p=game_pad(pad);
+        assert(p.stick_x==original(19,75,false) && p.stick_y==original(33,69,true));
+        assert(p.cstick_x==original(1,100,false) && p.cstick_y==original(1,100,true));
+    }
+
+    for (int dead=0;dead<=32;dead++) {
+        for (int sensitivity=50;sensitivity<=150;sensitivity++) {
+            int previous=0;
+            for (int raw=0;raw<=255;raw++) {
+                pad.lx=pad.ly=uint8_t(raw);
+                auto p=game_pad(pad,dead,sensitivity);
+                assert(int(p.stick_x)>=previous);
+                previous=p.stick_x;
+                bool center=raw>=128-dead && raw<=128+dead;
+                assert((p.stick_x==128)==center && (p.stick_y==128)==center);
+                if (raw==0) assert(p.stick_x==53 && p.stick_y==197);
+                if (raw==255) assert(p.stick_x==203 && p.stick_y==59);
+                assert(p.stick_y==game_pad(pad,dead,100).stick_y);
+                assert(p.buttons==PAD_A && p.trig_l==81 && p.trig_r==92);
+                assert(p.cstick_x==228 && p.cstick_y==28);
+            }
+        }
+    }
+
+    pad.lx=200;
+    assert(game_pad(pad,15,50).stick_x < game_pad(pad).stick_x);
+    assert(game_pad(pad,15,150).stick_x > game_pad(pad).stick_x);
+    assert(game_pad(pad,-5,-20).stick_x==game_pad(pad,0,50).stick_x);
+    assert(game_pad(pad,400,500).stick_x==game_pad(pad,32,150).stick_x);
+    AppPad slots[4]={pad,pad,pad,pad};
+    slots[1].lx=56;
+    slots[2].lx=160;
+    slots[3].connected=0;
+    assert(game_pad(slots[0],32,150).stick_x>128);
+    assert(game_pad(slots[1],32,150).stick_x<128);
+    assert(game_pad(slots[2],32,150).stick_x==128);
+    assert(!game_pad(slots[3],0,150).connected && game_pad(slots[3],0,150).stick_x==128);
+}
+
 int main()
 {
+    test_response();
     assert(menu_axes(0,PAD_UP,1)==0x0036);
     assert(menu_axes(0,PAD_DOWN,1)==0x00ca);
     assert(menu_axes(0,PAD_LEFT,1)==0xca00);

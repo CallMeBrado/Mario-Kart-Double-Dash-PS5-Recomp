@@ -24,6 +24,10 @@ int guest_boot(const char *image, const char *dir, int height, int widescreen, i
     return 0;
 }
 void guest_shutdown(void) {}
+int guest_options(int volume,int dead,int response,int interp,int filter) {
+    assert(volume==100 && dead==15 && response==100 && interp && filter==1);
+    return 0;
+}
 unsigned guest_retraces(void) { return 1; }
 unsigned guest_presented(void) { return 1; }
 unsigned guest_interpolated(void) { return 0; }
@@ -51,7 +55,7 @@ void open_pack_menu(void) {
     step(0x100000);
     step(0x100000);
     tap(0x100000);
-    tap(0x800);
+    tap(0x400);
     for (unsigned i=0;i<3;++i) tap(0x40);
     tap(0x4000);
     assert(screen[0]==0xff101e3b);

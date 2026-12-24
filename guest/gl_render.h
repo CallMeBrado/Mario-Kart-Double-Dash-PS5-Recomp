@@ -7,6 +7,10 @@ struct FrameStats { unsigned draws, culled, pairs, shadows; };
 FrameStats stats();
 // The platform owns the current GL context and loads GLAD before this call.
 bool configure(int height, bool widescreen, const char *cache_path);
+// Display thread. 1 disables anisotropy. The driver limit is rounded
+// down to a supported menu choice, up to 16x.
+int anisotropy_limit();
+void set_anisotropy(int factor);
 // Only a complete race frame with no guest writeback can be drawn twice.
 bool replayable(const gx::Batch &batch);
 // Draw either one normal batch or an intermediate view followed by its

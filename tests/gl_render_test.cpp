@@ -22,6 +22,13 @@ static void GLAD_API_PTR reject_pair(GLsizei,const GLenum *) {
     glDrawBuffer(GL_TEXTURE_2D); // deliberately invalid for the fallback test
 }
 
+static PFNGLBINDSAMPLERPROC bind_sampler;
+static GLuint observed;
+static void GLAD_API_PTR observe_sampler(GLuint unit,GLuint sampler) {
+    if (!unit && sampler) observed=sampler;
+    bind_sampler(unit,sampler);
+}
+
 // Two contiguous triangles which extend beyond the 4:3 projection. The
 // race viewport should show the extra geometry at both edges.
 static gx::Batch frame(bool race,bool full_clear) {
@@ -113,6 +120,80 @@ static void sample_depth(gx::Batch &b) {
     b.cmds.insert(b.cmds.begin()+3,sample);
 }
 
+// Inspect the sampler actually bound to a GX draw. Changing the setting
+// must also affect an existing texture without forcing another upload.
+static void test_anisotropy() {
+    auto f=frame(true,true);
+    sample_depth(f);
+    auto &s=f.states.back();
+    s.tex_id[0]=41;
+    s.tex_is_efb[0]=s.tex_efb_fmt[0]=0;
+    s.bp[0x80]=0xd0; // linear magnification and trilinear minification
+    s.bp[0x84]=0x2000;
+    s.bp[0x88]=3|(3<<10);
+    auto t=std::make_shared<gx::TexData>();
+    t->id=41;
+    t->width=t->height=4;
+    for (auto n:{16,4,1}) t->levels.emplace_back(n,0xffffffff);
+    f.new_textures.push_back(t);
+    const int limit=gl_render::anisotropy_limit();
+    assert(limit==1 || limit==2 || limit==4 || limit==8 || limit==16);
+    bind_sampler=glBindSampler;
+    glBindSampler=observe_sampler;
+    auto draw=[&](int expected) {
+        observed=0;
+        assert(gl_render::submit(f) && observed);
+        if (limit>1) {
+            GLfloat factor=0;
+            glGetSamplerParameterfv(observed,gl_render::texture_anisotropy,&factor);
+            assert(factor==expected);
+        }
+        assert(glGetError()==GL_NO_ERROR);
+        return observed;
+    };
+    const GLuint normal=draw(1);
+    f.new_textures.clear();
+    gl_render::set_anisotropy(32);
+    const GLuint filtered=draw(limit);
+    assert((normal==filtered)==(limit==1));
+    assert(draw(limit)==filtered);
+    s.proj[6]=1;
+    assert(draw(1)==normal);
+    s.proj[6]=0;
+    s.view_space=1;
+    assert(draw(1)==normal);
+    s.view_space=0;
+    s.tex_is_efb[0]=1;
+    assert(draw(1)==normal);
+    s.tex_is_efb[0]=0;
+    for (unsigned mode:{0x90,0xc0,0x50}) { // no mip, nearest mag or nearest min
+        s.bp[0x80]=mode;
+        draw(1);
+    }
+    s.bp[0x80]=0xd0;
+    gl_render::set_anisotropy(1);
+    assert(draw(1)==normal);
+    gl_render::set_anisotropy(limit);
+    assert(draw(limit)==filtered);
+    // One uploaded level cannot use anisotropy. A pack replacement
+    // for the same GX texture can introduce a real mip chain later.
+    t->levels.resize(1);
+    f.new_textures={t};
+    draw(1);
+    f.new_textures.clear();
+    GLuint hd=0;
+    glGenTextures(1,&hd);
+    glBindTexture(GL_TEXTURE_2D,hd);
+    for (unsigned i=0;i<3;i++)
+        glTexImage2D(GL_TEXTURE_2D,i,GL_RGBA8,4>>i,4>>i,0,GL_RGBA,GL_UNSIGNED_BYTE,t->levels[0].data());
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAX_LEVEL,2);
+    gx::bind_hd(41,1,hd,4,4,3);
+    assert(draw(limit)==filtered);
+    gl_render::set_anisotropy(1);
+    glBindSampler=bind_sampler;
+    glDeleteTextures(1,&hd);
+}
+
 int main(int argc,char **argv) {
     assert(argc==3);
     {
@@ -161,6 +242,7 @@ int main(int argc,char **argv) {
     const int h=atoi(argv[1]), w=h*16/9;
     assert(gl_display_init(h,60,note)==60);
     assert(gl_render::configure(h,true,argv[2]));
+    test_anisotropy();
     std::vector<uint32_t> pixels(w*h);
     for (int i=0;i<4;++i) {
         bool race=i!=1;
@@ -308,6 +390,7 @@ int main(int argc,char **argv) {
         glDeleteTextures(1,&cached);
     }
     gl_render::shutdown();
+    assert(gl_render::anisotropy_limit()==1);
     gl_display_shutdown();
     puts("GX OpenGL tests passed");
 }

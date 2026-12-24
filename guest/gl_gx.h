@@ -7,6 +7,10 @@
 namespace gl_render {
 extern FrameStats work;
 extern int w, h;
+// Both the EXT and ARB versions use these same OpenGL constants. The
+// pinned GLAD headers only define symbols in core OpenGL 3.3.
+constexpr unsigned texture_anisotropy=0x84fe, max_texture_anisotropy=0x84ff;
+extern int anisotropy;
 extern const uint8_t *mid_vertices;
 extern bool replay;
 bool select_view(const gx::Batch &, const gx::Cmd &, unsigned tex_w, unsigned tex_h);

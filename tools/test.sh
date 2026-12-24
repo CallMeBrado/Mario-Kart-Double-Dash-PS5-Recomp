@@ -11,6 +11,8 @@ cc="clang -std=gnu11 $flags"
 cxx="clang++ -std=c++20 $flags"
 $cc tests/ui_test.c src/ui.c -o "$out/ui"
 "$out/ui" "$out/test-$$.ini"
+$cc tests/picture_test.c -o "$out/picture"
+"$out/picture"
 $cc tests/online_view.c src/ui.c src/online_view.c src/course_preview.c -o "$out/online_view"
 "$out/online_view"
 python3 -B online/test_server.py

@@ -208,7 +208,7 @@ def compile_guest(target, jobs, config, opengl=False):
     private = [*Path("guest").glob("*.h"), Path("src/app.h"), Path("src/sound.h"), Path("src/guest.h"),
                Path("src/texpack.h"), Path("src/netplay.h"), *Path("src/third_party").glob("*.h")]
     if opengl:
-        private += [generated/"shader_keys.h", Path("platform/gl_display.h")]
+        private += [generated/"shader_keys.h", Path("platform/gl_display.h"), Path("src/picture.h")]
     common_time = max(p.stat().st_mtime_ns for p in headers)
     private_time = max(p.stat().st_mtime_ns for p in private)
 
