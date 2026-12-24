@@ -121,12 +121,14 @@ int main(int argc, char **argv) {
     for (unsigned i=1;i<ports;++i) pads[i]=pads[0];
     int probe=argc>5 && !strcmp(argv[5],"probe2") ? 2 : argc>5 && !strcmp(argv[5],"probe");
     int grid=argc>5 && !strcmp(argv[5],"grid");
-    int race=grid || (argc>5 && !strcmp(argv[5],"race"));
+    int filters=argc>5 && !strcmp(argv[5],"filters");
+    int race=grid || filters || (argc>5 && !strcmp(argv[5],"race"));
     const char *path=race ? "build/preview/race-test.once" : "build/preview/menu-test.once";
     if (probe || race) {
         FILE *marker=fopen(path,"w");
         assert(marker);
         if (grid) fputc('g',marker);
+        else if (filters) fputc('f',marker);
         else if (probe==2) fputc('2',marker);
         else if (!race) memset(pads,0,sizeof pads);
         assert(!fclose(marker));

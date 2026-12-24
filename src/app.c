@@ -22,7 +22,7 @@ static struct {
     uint64_t test_time;
     unsigned test_step;
     struct {
-        bool active, second, race, grid;
+        bool active, second, race, grid, filters;
         int steer;
         uint64_t moving, slow_since, turn_until;
         uint64_t start, found, measure, last, longest;
@@ -71,8 +71,10 @@ static void begin_game(void) {
             if (!remove(marker) && !app.menu.active) {
                 app.menu.active=app.menu.race=true;
                 app.menu.grid=first=='g';
+                app.menu.filters=first=='f';
                 record(app.menu.grid ? "One-shot grid start test armed" :
                                        "One-shot single-player race test armed");
+                if (app.menu.filters) record("Testing high anti-aliasing and sharpness");
             }
         }
     }
@@ -325,7 +327,11 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
 #else
         (void)intro;
 #endif
-        guest_update(frame_input,dst,stride,app.ui.anti_aliasing,app.ui.sharpness);
+        // The filter benchmark has the same inputs as the short race.
+        // Never write its temporary choices to the UI or settings file.
+        bool filters=app.menu.active && app.menu.filters;
+        guest_update(frame_input,dst,stride,filters ? 2 : app.ui.anti_aliasing,
+                     filters ? 2 : app.ui.sharpness);
         vi = guest_retraces();
         gx = guest_presented();
         if (app.menu.active) menu_progress(dst,stride,now,vi,gx);
