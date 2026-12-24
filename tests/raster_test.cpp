@@ -37,6 +37,22 @@ static void check_axis(int source,int target) {
         assert(axis.lower[p]==i && axis.lower[p+1]==i+1);
     }
     assert(axis.lower.front()==0 && axis.lower.back()==target);
+    // A texture can read samples skipped by nearest-neighbour scanout.
+    axis.include(0,source,304);
+    axis.include(13,source-29,224);
+    axis.finish();
+    for (int i=0;i<target;++i) {
+        int p=(2*i+1)*source/(2*target);
+        assert(axis.center[axis.output[i]]==p+.5f);
+    }
+    for (int i=0;i<224;++i) {
+        int p=13+i*(source-42)/224;
+        assert(axis.center[axis.lower[p]]==p+.5f);
+    }
+    for (int i=0;i<304;++i) {
+        int p=i*source/304;
+        assert(axis.center[axis.lower[p]]==p+.5f);
+    }
 }
 
 static void test_readback() {
@@ -52,9 +68,9 @@ static void test_readback() {
     cc.clear_rgba=0x11223344;
     cc.clear_z_value=65537;
     screen.cmds[1].copy=cc;
-    assert(display_only(screen));
+    assert(compact_frame(screen));
     cc.clear_z=false;
-    assert(!display_only(screen));
+    assert(!compact_frame(screen));
     cc.clear_z=true;
     assert(submit(screen,true) && front_visible);
     assert(submit(screen,true) && front_visible);
@@ -62,6 +78,29 @@ static void test_readback() {
     present(out.data(),1920);
     // Scanout forces opaque alpha, while EFB readback retains all channels.
     assert(out[240]==0xff112233 && out[1079*1920+1679]==0xff112233);
+
+    Batch race;
+    race.cmds=screen.cmds;
+    race.cmds.insert(race.cmds.begin()+1,Cmd{});
+    auto &efb=race.cmds[1];
+    efb.type=CmdType::EfbCopy;
+    efb.copy.src_w=W; efb.copy.src_h=H;
+    efb.copy.dst_w=304; efb.copy.dst_h=224; efb.copy.tex_id=23;
+    assert(compact_frame(race));
+    efb.copy.clear=true;
+    assert(!compact_frame(race));
+    efb.copy.clear=false;
+    assert(submit(race,true) && front_visible);
+    assert(columns.lower.back()>output_w && rows.lower.back()>output_h);
+    for (uint32_t p:textures.at(23)->levels[0]) assert(p==0x44332211);
+    // Label each sample with its original high-resolution position.
+    for (int y=0;y<rows.lower.back();++y)
+        for (int x=0;x<columns.lower.back();++x)
+            color[y*w+x]=int(rows.center[y])*w+int(columns.center[x]);
+    raster::copy(efb.copy);
+    auto &image=textures.at(23)->levels[0];
+    for (int y=0;y<224;++y) for (int x=0;x<304;++x)
+        assert(image[y*304+x]==uint32_t((y*h/224)*w+x*w/304));
 
     // A texture copy must see the full EFB, including its bottom right
     // sample, even after compact rendering, empty and skipped batches.
@@ -79,7 +118,7 @@ static void test_readback() {
     assert(!submit(read,true));
     assert(textures.at(12)->levels[0][0]==0x44332211);
     assert(depth.back()==65537);
-    assert(!display_only(screen));
+    assert(!compact_frame(screen));
     assert(submit(screen,true) && !front_visible);
     assert(submit(screen,true) && front_visible);
     shutdown();

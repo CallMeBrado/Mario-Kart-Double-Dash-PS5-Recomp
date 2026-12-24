@@ -25,22 +25,36 @@ static unsigned frame;
 static std::vector<int> xs;
 static constexpr int W = 608, H = 448;
 // The output selects 1440 x 1080 nearest-neighbour samples from a 4:3
-// picture. A self-contained screen with no texture readbacks only needs
-// the samples that survive the output conversion. Keep the projection
-// and exact sample centres on the user's original high-resolution grid.
+// picture. For a self-contained frame, retain every row and column
+// sampled by the display or any intermediate texture copy. The original
+// projection and exact high-resolution sample centres stay unchanged.
 static constexpr int output_w=1440, output_h=1080;
 struct Axis {
     std::vector<float> center;
-    std::vector<int> lower;
+    std::vector<int> lower, output;
+    std::vector<uint8_t> base, needed;
     void configure(int source,int dest) {
-        center.resize(dest);
+        // An AVX2 group can straddle the last retained column.
+        center.resize((source+7)&~7);
         lower.resize(source+1);
+        output.resize(dest);
+        base.assign(source,0);
         for (int i=0;i<dest;++i)
-            center[i]=float((2*i+1)*source/(2*dest))+.5f;
-        for (int i=0,k=0;i<=source;++i) {
-            while (k<dest && center[k]<i) ++k;
+            base[(2*i+1)*source/(2*dest)]=1;
+        needed=base;
+        finish();
+    }
+    void include(int start,int end,int count) {
+        for (int i=0;i<count;++i) needed[start+i*(end-start)/count]=1;
+    }
+    void finish() {
+        int k=0,j=0;
+        for (int i=0;i<(int)needed.size();++i) {
             lower[i]=k;
+            if (base[i]) output[j++]=k;
+            if (needed[i]) center[k++]=i+.5f;
         }
+        lower.back()=k;
     }
 };
 static Axis columns,rows;
@@ -77,12 +91,13 @@ static inline uint32_t swap_rb(uint32_t c) {
 
 void present(uint32_t *out, int stride) {
     for (int y = 0; y < 1080; ++y, out += stride) {
-        auto src = front.data() + (front_visible ? y : (2*y+1)*h/2160)*w;
+        auto src = front.data() + (front_visible ? rows.output[y] : (2*y+1)*h/2160)*w;
         std::fill_n(out, 240, 0xff000000);
-        if (front_visible || w == output_w) {
+        if ((front_visible && columns.lower.back()==output_w) || w == output_w) {
             for (int x=0; x<1440; ++x) out[240+x] = swap_rb(src[x]);
         } else {
-            for (int x=0; x<1440; ++x) out[240+x] = swap_rb(src[xs[x]]);
+            const auto &map=front_visible ? columns.output : xs;
+            for (int x=0; x<1440; ++x) out[240+x] = swap_rb(src[map[x]]);
         }
         std::fill_n(out+1680, 240, 0xff000000);
     }
@@ -489,14 +504,13 @@ static struct Work {
     pthread_t thread[6];
     void render(unsigned lane) const {
         int top=h*lane/lanes, bottom=h*(lane+1)/lanes;
-        // A compact batch contains exactly one uninterrupted run of
-        // draws. Initialize just this worker's rows before the first draw.
-        if (visible_only && pending_clear.clear) {
+        // Clear once per batch, never between draws that feed a texture copy.
+        if (visible_only && pending_clear.clear && first==0) {
             auto rgba=__builtin_bswap32(pending_clear.clear_rgba);
             float z=float(pending_clear.clear_z_value);
             for (int y=rows.lower[top];y<rows.lower[bottom];++y) {
-                std::fill_n(color.data()+y*w,output_w,rgba);
-                std::fill_n(depth.data()+y*w,output_w,z);
+                std::fill_n(color.data()+y*w,columns.lower.back(),rgba);
+                std::fill_n(depth.data()+y*w,columns.lower.back(),z);
             }
         }
         for (size_t i=first;i<last;++i)
@@ -542,16 +556,30 @@ static void draws(const Batch& b, size_t first,size_t last) {
     lk.lock();
     work.done.wait(lk,[]{return !work.pending;});
 }
+static Bounds copy_bounds(const EfbCopyCmd& cc) {
+    return {min(w,int(cc.src_x)*w/W),min(h,int(cc.src_y)*h/H),
+            min(w,int(cc.src_x+cc.src_w)*w/W),min(h,int(cc.src_y+cc.src_h)*h/H)};
+}
+static bool texture_copy(const EfbCopyCmd& cc) {
+    return !cc.to_xfb && cc.dst_w && cc.dst_h && cc.dst_w<=1024 && cc.dst_h<=1024;
+}
 static void copy(const EfbCopyCmd& cc) {
-    int x0=min(w,int(cc.src_x)*w/W), y0=min(h,int(cc.src_y)*h/H);
-    int x1=min(w,int(cc.src_x+cc.src_w)*w/W), y1=min(h,int(cc.src_y+cc.src_h)*h/H);
+    auto [x0,y0,x1,y1]=copy_bounds(cc);
     if (x1<=x0 || y1<=y0) return;
-    if (!cc.to_xfb && cc.dst_w && cc.dst_h && cc.dst_w<=1024 && cc.dst_h<=1024) {
+    if (texture_copy(cc)) {
         auto image=std::make_shared<TexData>();
         image->id=cc.tex_id; image->width=cc.dst_w; image->height=cc.dst_h;
         auto &pixels=image->levels.emplace_back(cc.dst_w*cc.dst_h);
-        for (unsigned y=0;y<cc.dst_h;++y) for (unsigned x=0;x<cc.dst_w;++x)
-            pixels[y*cc.dst_w+x]=color[(y0+y*(y1-y0)/cc.dst_h)*w+x0+x*(x1-x0)/cc.dst_w];
+        int offsets[1024];
+        for (unsigned x=0;x<cc.dst_w;++x) {
+            int original=x0+x*(x1-x0)/cc.dst_w;
+            offsets[x]=visible_only ? columns.lower[original] : original;
+        }
+        for (unsigned y=0;y<cc.dst_h;++y) {
+            int original=y0+y*(y1-y0)/cc.dst_h;
+            auto src=color.data()+(visible_only ? rows.lower[original] : original)*w;
+            for (unsigned x=0;x<cc.dst_w;++x) pixels[y*cc.dst_w+x]=src[offsets[x]];
+        }
         textures[cc.tex_id]=image;
         copies[cc.tex_id]=frame;
     }
@@ -569,18 +597,37 @@ static bool clears_buffer(const Cmd &cmd) {
            cc.clear_color && cc.clear_z && !cc.src_x && !cc.src_y &&
            cc.src_w==W && cc.src_h==H;
 }
-static bool display_only(const Batch &b) {
+static bool compact_frame(const Batch &b) {
     size_t count=b.cmds.size();
     if (h<=output_h || !clean || count<3 || !clears_buffer(b.cmds.back()) ||
-        b.cmds[count-2].type!=CmdType::Present) return false;
-    for (size_t i=0;i<count-2;i++)
-        if (b.cmds[i].type!=CmdType::Draw) return false;
+        b.cmds[count-2].type!=CmdType::Present || b.cmds.front().type!=CmdType::Draw) return false;
+    for (size_t i=0;i<count-2;i++) {
+        const auto &c=b.cmds[i];
+        if (c.type==CmdType::Draw) continue;
+        if (c.type!=CmdType::EfbCopy || c.copy.clear || !texture_copy(c.copy)) return false;
+    }
     return true;
+}
+static void plan_samples(const Batch &b) {
+    columns.needed=columns.base;
+    rows.needed=rows.base;
+    for (size_t i=0;i+2<b.cmds.size();++i) {
+        const auto &cmd=b.cmds[i];
+        if (cmd.type!=CmdType::EfbCopy) continue;
+        const auto &cc=cmd.copy;
+        auto [l,t,r,bottom]=copy_bounds(cc);
+        if (r<=l || bottom<=t) continue;
+        columns.include(l,r,cc.dst_w);
+        rows.include(t,bottom,cc.dst_h);
+    }
+    columns.finish();
+    rows.finish();
 }
 bool submit(const Batch& b, bool render) {
     for (auto &texture:b.new_textures) textures[texture->id]=texture;
     bool shown=false;
-    visible_only=render && display_only(b);
+    visible_only=render && compact_frame(b);
+    if (visible_only) plan_samples(b);
     if (render && !b.cmds.empty()) {
         // A readback, partial update or other non-compact frame must
         // start with every sample of the original high-resolution EFB.
@@ -609,7 +656,7 @@ bool submit(const Batch& b, bool render) {
             case CmdType::EfbCopy:
                 // Only the final, whole-screen clear after presentation
                 // can be deferred. The next batch determines its extent.
-                if (visible_only) pending_clear=cmd.copy;
+                if (visible_only && i==b.cmds.size()) pending_clear=cmd.copy;
                 else copy(cmd.copy);
                 break;
         }
