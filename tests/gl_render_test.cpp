@@ -139,6 +139,17 @@ int main(int argc,char **argv) {
         next.state=0;
         batch.states[0].proj[6]=1;
         assert(gl_render::triangles(batch,i).count==3 && i==0);
+        gx::PixelState a{},b{};
+        a.bp[0]=0x4010; a.bp[0x41]=0x5935;
+        b.bp[0]=0x8010; b.bp[0x41]=0x5135;
+        a.bp[0x43]=b.bp[0x43]=0x41;
+        assert(gl_render::shadow_switch(a,b) && gl_render::shadow_switch(b,a));
+        assert(!gl_render::shadow_switch(a,a));
+        a.bp[0x40]=1;
+        assert(!gl_render::shadow_switch(a,b));
+        a.bp[0x40]=0;
+        b.tex_id[0]=3;
+        assert(!gl_render::shadow_switch(a,b));
     }
     const int h=atoi(argv[1]), w=h*16/9;
     assert(gl_display_init(h,60,note)==60);
@@ -194,6 +205,45 @@ int main(int argc,char **argv) {
     assert((pixels[w*h/2+w*9/16]&255)==255 && b.packed==original);
     auto expected=pixels;
     assert(gl_render::submit(b) && read()==255 && pixels==expected);
+    // Copy red at depth 0.5 into the paired targets, then sample Z16.
+    // Change formats on the same IDs and follow a single copy with a pair.
+    {
+        auto f=frame(true,true);
+        sample_depth(f);
+        auto &z=f.cmds[2].copy;
+        z.src_w=608; z.src_h=448; z.dst_w=304; z.dst_h=224; z.format=11;
+        f.states[1].tex_efb_fmt[0]=11;
+        f.states[1].bp[0x88]=303|(223<<10);
+        auto rgb=f.cmds[2];
+        rgb.copy.depth=false;
+        rgb.copy.tex_id=8;
+        rgb.copy.format=4;
+        f.cmds.insert(f.cmds.begin()+2,rgb);
+        auto &color=f.cmds[2].copy;
+        auto &depth=f.cmds[3].copy;
+        assert(gl_render::submit(f) && read()==128);
+        assert(gl_render::stats().pairs==unsigned(h==2160));
+        assert((pixels[w*h/2+w*7/16]&0xffffff)==0x808080);
+        f.states[1].tex_id[0]=8;
+        f.states[1].tex_efb_fmt[0]=4;
+        assert(gl_render::submit(f) && read()==255);
+        assert((pixels[w*h/2+w*7/16]&0xffffff)==0xff);
+        color.format=f.states[1].tex_efb_fmt[0]=7;
+        assert(gl_render::submit(f) && gl_render::stats().pairs==0);
+        read();
+        auto mask=pixels;
+        color.clear=true; // no bits set, but requires the general copy path
+        assert(gl_render::submit(f));
+        read();
+        assert(mask==pixels);
+        color.clear=false;
+        color.format=f.states[1].tex_efb_fmt[0]=4;
+        depth.clear=true;
+        assert(gl_render::submit(f) && read()==255 && !gl_render::stats().pairs);
+        depth.clear=false;
+        assert(gl_render::submit(f) && read()==255);
+        assert(gl_render::stats().pairs==unsigned(h==2160));
+    }
     // Replace a live RGBA texture ID with a native BC7 block. Ensure draws
     // bind the new GL object even when the GX texture ID never changed.
     GLint major=0,minor=0;

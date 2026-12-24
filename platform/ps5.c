@@ -49,7 +49,7 @@ static void record(const char *stage, int rc)
 
 #ifdef MKDD_GUEST
 // Optional local test for slowdowns that start after the boot captures.
-// Only observe frame timing. Physical input remains active throughout.
+// Mode 2 also distinguishes manual play from demos using one bit per second.
 typedef struct {
     uint64_t start, mark, input, draw, submit, wait, longest;
     unsigned frames, menu, slow, vi, gx, mid, sent, over_budget, over12;
@@ -58,7 +58,21 @@ typedef struct {
     uint64_t triangles, commands, queue_us, render_us, present_us, hd_bytes;
     unsigned peak_hd, peak_queue, peak_render, peak_present, upload_peak_us;
     unsigned hd_us,peak_hd_us,hd_frame_bytes,hd_warm,hd_reuse,hd_binds,hd_failed;
+    unsigned pad_active;
+    uint64_t gl_draws, gl_culled, gl_pairs, gl_shadows;
 } FrameTiming;
+
+// Sample physical buttons before app_frame can supply scripted inputs.
+// Ignore analog axes and triggers to avoid reporting drift as player input.
+static unsigned pad_activity(const AppPad pads[4])
+{
+    const uint32_t mask=ORBIS_PAD_BUTTON_OPTIONS | ORBIS_PAD_BUTTON_R1 |
+        ORBIS_PAD_BUTTON_UP | ORBIS_PAD_BUTTON_DOWN | ORBIS_PAD_BUTTON_LEFT | ORBIS_PAD_BUTTON_RIGHT |
+        ORBIS_PAD_BUTTON_CROSS | ORBIS_PAD_BUTTON_CIRCLE | ORBIS_PAD_BUTTON_SQUARE | ORBIS_PAD_BUTTON_TRIANGLE;
+    for (int i=0;i<4;++i)
+        if (pads[i].connected && (pads[i].buttons & mask)) return 1;
+    return 0;
+}
 
 static int timing_sample(FrameTiming *t, const uint32_t *pixels, uint64_t start,
                          uint64_t input, uint64_t draw, uint64_t submit, uint64_t end)
@@ -92,6 +106,10 @@ static int timing_sample(FrameTiming *t, const uint32_t *pixels, uint64_t start,
         t->hd_reuse=w.hd_reuse;
         t->hd_binds=w.hd_binds;
         t->hd_failed=w.hd_failed;
+        t->gl_draws+=w.gl_draws;
+        t->gl_culled+=w.gl_culled;
+        t->gl_pairs+=w.gl_pairs;
+        t->gl_shadows+=w.gl_shadows;
         if (w.hd_bytes && draw-input>t->upload_peak_us) t->upload_peak_us=(unsigned)(draw-input);
         if (draw-input>t->peak_us) {
             t->peak_us=(unsigned)(draw-input);
@@ -138,11 +156,16 @@ static int timing_sample(FrameTiming *t, const uint32_t *pixels, uint64_t start,
                     t->wide,(unsigned)(t->commands/n),(unsigned)(t->triangles/n),
                     t->peak_us,t->peak_cmds,t->peak_tri,t->results,t->compact,
                     (unsigned)(t->queue_us/n),(unsigned)(t->render_us/n),(unsigned)(t->present_us/n));
+            if (t->detail==2)
+                fprintf(f," pad_active=%u gl_draws=%u gl_culled=%u gl_pairs=%u gl_shadows=%u",
+                        t->pad_active,(unsigned)t->gl_draws,(unsigned)t->gl_culled,
+                        (unsigned)t->gl_pairs,(unsigned)t->gl_shadows);
         }
         fputc('\n',f);
         fclose(f);
     }
     *t=(FrameTiming){.start=t->start,.mark=end,.vi=vi,.gx=gx,.mid=mid,.sent=sent,.detail=t->detail};
+    if (t->detail==2) return elapsed<900000u;
     return elapsed<(t->detail ? 300000u : 150000u);
 }
 #endif
@@ -453,7 +476,8 @@ int main(void)
     FrameTiming timing={0};
     FILE *marker=fopen(DATA_DIR "/timing-test.once","rb");
     if (marker) {
-        timing.detail=fgetc(marker)=='1';
+        int mode=fgetc(marker);
+        timing.detail=mode=='2' ? 2 : mode=='1';
         fclose(marker);
     }
     int measure=remove(DATA_DIR "/timing-test.once")==0;
@@ -467,6 +491,8 @@ int main(void)
         AppPad pads[4];
         read_pads(now, pads);
 #ifdef MKDD_GUEST
+        if (measure && timing.detail==2 && !timing.pad_active)
+            timing.pad_active=pad_activity(pads);
         uint64_t input=measure ? time_us() : 0;
 #endif
         app_frame(pixels, FRAME_W, now, pads);

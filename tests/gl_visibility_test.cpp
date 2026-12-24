@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "gl_visibility.h"
+#include "gl_batch.h"
+#include <cassert>
+#include <limits>
+
+using namespace gx;
+Batch::~Batch()=default;
+static const size_t stride=packed_stride(2);
+static void vertex(std::vector<uint8_t> &bytes,unsigned i,float x,float y,float z=-1) {
+    const float a[]={x,y,z};
+    std::memcpy(bytes.data()+stride*i,a,sizeof(a));
+}
+
+int main() {
+    Batch b;
+    auto &s=b.states.emplace_back();
+    s.num_texgens=2;
+    s.proj[0]=s.proj[2]=1;
+    s.viewport[0]=304;
+    s.viewport[1]=-224;
+    s.bp[0x59]=171|(171<<10);
+    s.viewport[3]=646;
+    s.viewport[4]=566;
+    b.packed.resize(stride*6);
+    b.verts.resize(8);
+    b.indices={2,3,4,5,7,6};
+    Cmd c{};
+    c.base_vertex=-2;
+    c.count=c.vcount=3;
+    c.vfirst=2;
+    auto outside=[&]{return gl_render::outside(b,c,nullptr);};
+    for (int sign:{-1,1}) {
+        for (int i=0;i<3;++i) vertex(b.packed,i,0,2*sign);
+        assert(outside());
+        vertex(b.packed,0,0,sign);
+        assert(!outside());
+        for (int i=0;i<3;++i) vertex(b.packed,i,2*sign,0);
+        assert(outside());
+        vertex(b.packed,0,sign*4.f/3,0);
+        assert(!outside());
+    }
+    vertex(b.packed,0,-2,0);
+    assert(!outside()); // Individual vertices outside opposite edges.
+    vertex(b.packed,0,2,0);
+    auto mid=b.packed;
+    vertex(mid,1,0,0);
+    assert(outside() && !gl_render::outside(b,c,mid.data()));
+    b.cmds={c,c};
+    b.cmds[1].first=3;
+    b.cmds[1].vfirst=5;
+    size_t i=0;
+    auto run=gl_render::triangles(b,i);
+    assert(i==1 && !gl_render::outside(b,run,nullptr));
+    for (int j=3;j<6;++j) vertex(b.packed,j,2,0);
+    assert(gl_render::outside(b,run,nullptr));
+    s.proj[6]=1;
+    assert(!outside());
+    s.proj[6]=0;
+    s.viewport[0]=152;
+    assert(!outside());
+    s.viewport[0]=304;
+    s.viewport[3]+=1;
+    assert(!outside());
+    s.viewport[3]-=1;
+    vertex(b.packed,2,2,std::numeric_limits<float>::quiet_NaN());
+    assert(!outside());
+    for (int j=0;j<3;++j) vertex(b.packed,j,0,0,1);
+    assert(outside());
+    c.base_vertex=-3;
+    assert(!outside());
+    c.base_vertex=99;
+    assert(!outside());
+}

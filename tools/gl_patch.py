@@ -76,8 +76,24 @@ def generate(source, header):
     patch('glUniform4fv(g_blit_u_rect, 1, rect);\n    glBindVertexArray(g_copy_vao);\n    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);',
           'glUniform4fv(g_blit_u_rect, 1, rect);\n    glBindVertexArray(g_copy_vao);\n    glDrawArrays(GL_TRIANGLES, 0, 3);')
     patch('            do_efb_copy(c.copy);\n            if (frametime_on())',
-          '            if (gl_render::unused_probe(c.copy)) break;\n'
-          '            do_efb_copy(c.copy);\n            if (frametime_on())')
+          '''            if (gl_render::unused_probe(c.copy)) break;
+            static const bool dump_copies = getenv("GCN_COPYDUMP") != nullptr;
+            if (log_copies || dump_copies || !race_copy::draw(b,ci)) do_efb_copy(c.copy);
+            if (frametime_on())''')
+    patch('void render_init(int internal_scale) {',
+          'namespace race_copy { static void init(GLuint); }\nvoid render_init(int internal_scale) {')
+    patch('    g_copy_prog = link(cvs, compile(GL_FRAGMENT_SHADER, kCopyFS));',
+          '    race_copy::init(cvs);\n    g_copy_prog = link(cvs, compile(GL_FRAGMENT_SHADER, kCopyFS));')
+    patch('static void do_efb_copy(const EfbCopyCmd& c) {',
+          '#include "gl_copy_pass.h"\nstatic void do_efb_copy(const EfbCopyCmd& c) {')
+    patch('old->second.efb &&\n', 'old->second.efb && !old->second.narrow &&\n')
+    # Resolve the flat viewport mode before the driver compiles the shader.
+    # This renderer never enters VR. The cache hashes the specialized source.
+    patch('    const std::string vs_src = gen_vertex_shader();',
+          '''    std::string vs_src = gen_vertex_shader();
+    const auto vr = vs_src.find("uniform int u_vr;");
+    if (vr != std::string::npos)
+        vs_src.replace(vr, sizeof("uniform int u_vr;")-1, "const int u_vr=0;");''')
     # GM4E01 always presents the entire visible image. Retain it on the GPU
     # before the game clears the EFB, without upstream's 4:3 window blit.
     patch('    glBindFramebuffer(GL_FRAMEBUFFER, g_efb_fbo);\n    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_efb_color, 0);',
@@ -92,7 +108,7 @@ def generate(source, header):
     # HD textures arrive asynchronously under an existing GX ID. Release the
     # old GL object and avoid expanding native BC7 blocks on the CPU.
     patch('#include "gl_gx.h"', '#include "gl_gx.h"\n#include "hd.h"\n#include "gl_hd.h"\n#include "gl_display.h"')
-    patch('uint32_t last_used; uint64_t hash; };', 'uint32_t last_used; uint64_t hash; bool borrowed; };')
+    patch('uint32_t last_used; uint64_t hash; };', 'uint32_t last_used; uint64_t hash; bool borrowed, narrow; };')
     patch('static std::unordered_map<uint32_t, GlTex> g_textures;',
           '''static std::unordered_map<uint32_t, GlTex> g_textures;
 void bind_hd(uint32_t id,uint64_t hash,unsigned name,unsigned w,unsigned h,unsigned levels) {
@@ -128,12 +144,25 @@ void bind_hd(uint32_t id,uint64_t hash,unsigned name,unsigned w,unsigned h,unsig
     patch('glBufferData(GL_ARRAY_BUFFER, b.packed.size(), b.packed.data(), GL_STREAM_DRAW);',
           '''glBufferData(GL_ARRAY_BUFFER, b.packed.size(),
                      gl_render::mid_vertices ? gl_render::mid_vertices : b.packed.data(), GL_STREAM_DRAW);''')
+    # Each interpolated pair has different positions but identical topology.
+    # Assign separate vertex buffers and a common index buffer to each pair.
+    patch('static constexpr int kVertexRing = 3;', 'static constexpr int kVertexRing = 6;')
+    patch('g_ebos[kVertexRing];','g_ebos[kVertexRing/2];')
+    patch('glGenBuffers(kVertexRing, g_ebos);','glGenBuffers(kVertexRing/2, g_ebos);')
+    patch('g_ebos[r]', 'g_ebos[r/2]')
+    patch('g_ebos[g_vertex_set]', 'g_ebos[g_vertex_set/2]')
+    patch('        g_vertex_set = (g_vertex_set + 1) % kVertexRing;',
+          '''        static const Batch *midpoint_batch = nullptr;
+        const bool shared = gl_render::replay && midpoint_batch == &b;
+        midpoint_batch = gl_render::mid_vertices ? &b : nullptr;
+        g_vertex_set = shared ? g_vertex_set+1 : ((g_vertex_set & ~1)+2) % kVertexRing;''')
+    patch('        upload_indices(b);','        if (!shared) upload_indices(b);')
     patch('if (do_present) present(c.copy);',
           '''if (do_present) {
                 if (!gl_render::mid_vertices) ++g_present_count;
                 gl_render::capture(g_efb_fbo, g_efb_color, c.copy);
             }''')
-    patch('#include "gl_gx.h"', '#include "gl_gx.h"\n#include "gl_batch.h"')
+    patch('#include "gl_gx.h"', '#include "gl_gx.h"\n#include "gl_batch.h"\n#include "gl_visibility.h"')
     # Keep every original depth plane when z-freeze is used and retain
     # per-command behavior for upstream draw filters and diagnostics.
     patch('    for (size_t ci = 0; ci < b.cmds.size(); ci++) {', '''
@@ -142,9 +171,30 @@ void bind_hd(uint32_t id,uint64_t hash,unsigned name,unsigned w,unsigned h,unsig
     for (const auto &state : b.states)
         if (state.bp[0] & (1u<<19)) { join_triangles=false; break; }
     for (size_t ci = 0; ci < b.cmds.size(); ci++) {''')
-    patch('            draw_cmd(b, c);', '''
-            if (join_triangles) draw_cmd(b, gl_render::triangles(b, ci));
-            else draw_cmd(b, c);''')
+    patch('            const auto &s = b.states[c.state];', '''            const auto &s = b.states[c.state];
+            const Cmd run = join_triangles ? gl_render::triangles(b, ci) : c;
+            if (join_triangles && gl_render::outside(b,run,gl_render::mid_vertices)) {
+                touch_textures(s);
+                ++gl_render::work.culled;
+                break;
+            }''')
+    patch('            if (!zfreeze) zfreeze_plane(b, c, g_zplane);',
+          '            if (!join_triangles && !zfreeze) zfreeze_plane(b, c, g_zplane);')
+    patch('''                apply_state(b.states[c.state], c.prim);
+                cur_state = c.state;''',
+          '''                if (join_triangles && !c.prim && !cur_prim && cur_state != UINT32_MAX &&
+                    g_applied.valid && !g_draw_skip && !g_cull_swap && g_gl_cull > 0 &&
+                    gl_render::shadow_switch(b.states[cur_state],s)) {
+                    g_gl_cull = (s.bp[0] >> 14) & 3;
+                    glCullFace(g_gl_cull == 2 ? GL_BACK : GL_FRONT);
+                    glBlendEquation(s.bp[0x41] & 0x800 ? GL_FUNC_REVERSE_SUBTRACT : GL_FUNC_ADD);
+                    g_applied.bp[0] = s.bp[0];
+                    g_applied.bp[0x41] = s.bp[0x41];
+                    ++gl_render::work.shadows;
+                } else apply_state(s, c.prim);
+                cur_state = c.state;''')
+    patch('            draw_cmd(b, c);', '''            draw_cmd(b, run);
+            ++gl_render::work.draws;''')
     write_changed(Path(source), code)
 
     data = (DD / "src/shader_keys.bin").read_bytes()

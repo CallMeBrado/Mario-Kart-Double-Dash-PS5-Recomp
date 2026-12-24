@@ -2,8 +2,10 @@
 // Hooks used by the build's private copy of the pinned GL backend.
 #pragma once
 #include "gx/render.h"
+#include "gl_render.h"
 
 namespace gl_render {
+extern FrameStats work;
 extern int w, h;
 extern const uint8_t *mid_vertices;
 extern bool replay;

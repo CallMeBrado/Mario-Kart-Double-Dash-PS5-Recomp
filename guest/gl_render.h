@@ -3,6 +3,8 @@
 #include "gx/render.h"
 
 namespace gl_render {
+struct FrameStats { unsigned draws, culled, pairs, shadows; };
+FrameStats stats();
 // The platform owns the current GL context and loads GLAD before this call.
 bool configure(int height, bool widescreen, const char *cache_path);
 // Only a complete race frame with no guest writeback can be drawn twice.

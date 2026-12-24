@@ -18,6 +18,8 @@ using std::max;
 int w, h;
 const uint8_t *mid_vertices;
 bool replay;
+FrameStats work;
+FrameStats stats() { return work; }
 static int original_w;
 #include "layout.h"
 
@@ -227,6 +229,7 @@ bool replayable(const Batch &batch) {
 }
 
 bool submit(Batch &batch, const uint8_t *vertices, bool endpoint) {
+    work={};
     scene_wide=wide_scene(batch);
     panel_start=scene_wide ? results_start(batch) : batch.cmds.size();
     sampled.reset();

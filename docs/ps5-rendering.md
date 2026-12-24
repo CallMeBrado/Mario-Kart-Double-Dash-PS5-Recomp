@@ -16,6 +16,22 @@ draws, copy boundaries and depth-freeze behavior. A complete clear allows
 the two color buffers to swap roles, avoiding a copy of every pixel. The
 renderer also skips unused 2 × 2 depth probes with no clear or RAM writeback.
 
+The flat renderer tests indexed positions from the current vertex buffer
+against the camera edges, including the extra width at 16:9. A merged
+triangle run can be dropped only if every vertex lies outside the same
+plane. This test excludes split viewports, HUD draws and batches that use
+depth freeze. Interpolation uses the same indices twice, with separate
+buffers for the midpoint and the endpoint positions. Shadow volumes retain
+both draws and their order. For matching states only the culling direction
+and blend equation need to change.
+
+At 2160p, adjacent 608 × 448 color and Z16 copies to 304 × 224 textures
+can share a single draw with two outputs. Z16 stores two bytes per texel
+and the alpha mask stores one. Texture swizzles restore the original
+channels when sampling. Copies that clear, write back to RAM or use
+different rectangles follow the general path. At lower resolutions the
+two fog passes stay separate to preserve depth rounding.
+
 ## Luigi Circuit grid results
 
 One PS5 ran the same 45-second automated test on four builds at two
@@ -145,6 +161,7 @@ For each launch, these optional files under `/data/mkdd/` are consumed once.
 | --- | --- | --- |
 | `resolution-test.once` | `1440` or `2160` | Override this launch's render height and EGL output size. Saved settings stay unchanged. |
 | `timing-test.once` | `1` | Sample frame counts and stage durations for up to five minutes. |
+| `timing-test.once` | `2` | Collect the detailed local trace for up to 15 minutes, including renderer counters and controller activity. |
 | `race-test.once` | `g` | Enter a race, accelerate and steer using the image. Physical controls cancel the test. |
 | `race-test.once` | `r` | Accelerate straight for ten seconds after the race HUD appears. |
 | `software.once` | Any | Skip EGL for one launch and use direct VideoOut. |
@@ -167,6 +184,14 @@ between new images, including generated views. The trace field `over12500`
 measures intervals between app updates even if the image repeated.
 The OpenGL driver can wait for refresh during a drawing call. Those CPU
 durations include waiting and cannot measure GPU execution time in isolation.
+
+Mode 2 adds one `pad_active` bit per interval. It records whether any
+connected pad used a face button, direction, R1 or Options. It ignores
+sticks and triggers, so a zero can also mean coasting. No button values
+or player identifiers are saved. The local counters `gl_draws`,
+`gl_culled`, `gl_pairs` and `gl_shadows` count submitted geometry draws,
+rejected runs, combined color/depth passes and shadow state switches per
+interval. None of these fields are sent to the reporting service.
 
 For HD packs, `hd_bytes` counts replacement texture bytes submitted during
 the interval. `hd_max_us` is the longest app update that submitted any

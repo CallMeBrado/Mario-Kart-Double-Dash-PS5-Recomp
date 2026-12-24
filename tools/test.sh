@@ -21,6 +21,8 @@ for name in pads tev; do
 done
 $cxx -Iguest tests/interpolate_test.cpp guest/interpolate.cpp -o "$out/interpolate"
 "$out/interpolate"
+$cxx -Iguest tests/gl_visibility_test.cpp -o "$out/gl_visibility"
+"$out/gl_visibility"
 python3 -B tools/embed_controller.py
 $cxx -Iguest -Ibuild/art tests/player_icons_test.cpp guest/player_icons.cpp guest/prompts.cpp -o "$out/player_icons"
 "$out/player_icons"

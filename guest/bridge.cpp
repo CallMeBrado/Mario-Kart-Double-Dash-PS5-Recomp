@@ -255,6 +255,13 @@ FrameLayout guest_update(const AppPad pads[4], uint32_t *pixels, int stride, int
             last_work.hd_us=unsigned(now()-ready);
         }
         submitted=batch && gl_render::submit(*batch,midpoint ? feed.draw_mid.packed.data() : nullptr,endpoint);
+        if (now) {
+            auto stats=batch ? gl_render::stats() : gl_render::FrameStats{};
+            last_work.gl_draws=stats.draws;
+            last_work.gl_culled=stats.culled;
+            last_work.gl_pairs=stats.pairs;
+            last_work.gl_shadows=stats.shadows;
+        }
         if (midpoint) feed.endpoint=batch;
         last_work.matched=midpoint ? feed.draw_mid.matched : 0;
         last_work.moved=midpoint ? feed.draw_mid.moved : 0;

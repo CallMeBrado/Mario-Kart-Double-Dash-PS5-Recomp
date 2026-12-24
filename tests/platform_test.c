@@ -55,7 +55,7 @@ unsigned guest_retraces(void) { return 300; }
 unsigned guest_submitted(void) { return 299; }
 unsigned guest_presented(void) { return 100; }
 unsigned guest_interpolated(void) { return 98; }
-GuestWork guest_work(void) { return (GuestWork){1700,32123,1,1,1,300,23500,2300,1000,901,1020,16384,62,7,2,16,1}; }
+GuestWork guest_work(void) { return (GuestWork){1700,32123,1,1,1,300,23500,2300,1000,901,1020,16384,62,7,2,16,1,123,45,1,15}; }
 static void test_timing(void)
 {
     static uint32_t pixels[FRAME_W*FRAME_H];
@@ -92,6 +92,21 @@ static void test_timing(void)
             assert(t.hd_warm==7 && t.hd_reuse==2 && t.hd_binds==16 && t.hd_failed==1);
             assert(t.peak_render==23500 && t.peak_queue==300 && t.peak_present==2300);
         }
+    }
+    AppPad pads[4]={{.connected=1,.lx=160,.ly=114,.l2=9,.buttons=ORBIS_PAD_BUTTON_L2}};
+    pads[3].buttons=ORBIS_PAD_BUTTON_CROSS;
+    assert(!pad_activity(pads));
+    pads[3].connected=1;
+    assert(pad_activity(pads)==1);
+    t=(FrameTiming){.detail=2,.pad_active=pad_activity(pads)};
+    for (unsigned i=0;i<1800;++i) {
+        uint64_t start=1000000ull+500000ull*i;
+        int running=timing_sample(&t,pixels,start,start+20,start+40000,start+42000,start+500000);
+        assert(running==(i<1799) && t.detail==2);
+        assert(t.frames==(i+1)%2 && t.wide==t.frames);
+        assert(t.gl_draws==123*t.frames && t.gl_culled==45*t.frames);
+        assert(t.gl_pairs==t.frames && t.gl_shadows==15*t.frames);
+        assert(t.pad_active==(i==0));
     }
 }
 static _Atomic unsigned samples;
