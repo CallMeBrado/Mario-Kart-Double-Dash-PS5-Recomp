@@ -4,6 +4,8 @@
 #include "runtime.h"
 #include "gx/render.h"
 #include "sound.h"
+#include <chrono>
+#include <condition_variable>
 #include <mutex>
 #include <pthread.h>
 #include <unordered_map>
@@ -27,6 +29,7 @@ void shutdown();
 // hold up the guest's DVD, audio or 59.94 Hz retraces.
 static struct {
     std::mutex mutex;
+    std::condition_variable ready;
     std::unique_ptr<gx::Batch> pending;
     std::unordered_map<uint32_t,std::shared_ptr<gx::TexData>> changes;
     std::atomic<bool> stopping{false};
@@ -44,13 +47,21 @@ static void *receive(void *) {
             for (auto id:feed.pending->dead_textures) feed.changes[id].reset();
         }
         feed.pending=std::move(b);
+        feed.ready.notify_one();
     }
     return nullptr;
 }
 
 static std::unique_ptr<gx::Batch> latest() {
     if (!feed.started) return gx::take_batch(0);
-    std::lock_guard lock(feed.mutex);
+    std::unique_lock lock(feed.mutex);
+    // The display and guest have independent clocks. If this tick starts
+    // just before GX publishes a frame, allow up to a quarter tick for it
+    // instead of repeating the old frame and dropping the next one.
+    if (!feed.pending && frames.load() && app_target_fps()==60)
+        feed.ready.wait_for(lock,std::chrono::microseconds(4100),[]{
+            return feed.pending!=nullptr;
+        });
     if (feed.pending) {
         // TexData IDs are monotonic. Earlier creations remain valid through
         // this draw, then the renderer releases all dead IDs in submit().
