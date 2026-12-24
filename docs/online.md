@@ -22,6 +22,12 @@ one full-screen camera per console. Local split screen stays separate.
    a fixed team and kart. Hold the touchpad for one second to leave the race.
    Circle backs out of the lobby or dismisses results.
 
+The first finisher starts a 45-second race clock. When the third racer
+finishes, at most 30 seconds remain. The timer counts simulation ticks so
+all consoles end on the same update. The usual finish still ends the race
+sooner if only one kart remains. The countdown is independent of the
+60-second lobby timer. Leaving before results forfeits that race's XP.
+
 Before loading, empty seats are removed. After the ballot closes, the native
 computer driver takes over disconnected karts. A room can continue with one
 human driver. A relay outage or a detected simulation mismatch ends online

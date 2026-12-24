@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "netplay.h"
+#include "finish_clock.h"
 #include "runtime.h"
 #include <initializer_list>
 
@@ -12,6 +13,7 @@ struct Run {
     NetPlan plan{};
     bool course=false, seeded=false, grid=false;
     unsigned steps=0;
+    FinishClock finish{};
     uint16_t frame[8]{};
 } run;
 bool versus() {
@@ -47,6 +49,15 @@ void fn_8018C904(CPU *);
 void fn_801A05B8(CPU *);
 void __real_fn_8019F74C(CPU *);
 void __real_fn_801D1410(CPU *);
+
+static void leave_race(CPU *c) {
+    CPU saved=*c;
+    c->r[4]=7; // RaceDirector::setPhaseWait, return to player selection
+    c->r[5]=c->r[6]=1;
+    c->r[7]=30;
+    fn_801A05B8(c);
+    *c=saved;
+}
 
 void __wrap_fn_801598DC(CPU *c) {
     const auto scene=c->r[3];
@@ -193,24 +204,27 @@ void __wrap_fn_8019F74C(CPU *c) {
                 for (unsigned offset:{0x5cu,0x60u,0x64u,0x2cu,0x88u})
                     check=check*16777619u ^ mem_r32(k+offset);
             }
-            if (!(run.steps++%30)) net_check(check);
-            if (done+1>=run.plan.size && ranks==(1u<<run.plan.size)-1) {
+            const unsigned tick=run.steps++;
+            if (!(tick%30)) net_check(check*16777619u ^ done);
+            const bool ranked=ranks==(1u<<run.plan.size)-1;
+            const unsigned seconds=run.finish.update(tick,ranked ? done : 0);
+            const bool expired=run.finish.expired(tick);
+            if (expired && !ranked) {
+                net_fail("Could not verify the finishing order.");
+            } else if (expired || (done+1>=run.plan.size && ranked)) {
+                net_countdown(0);
                 net_finish(first);
+                // The native game would wait for all but the last kart.
+                // Leave the unfinished race behind the results panel.
+                if (expired) leave_race(c);
                 run={};
-            }
+            } else if (seconds) net_countdown(seconds);
         }
     } else if (run.seeded) {
         // Only the machine that left the session takes this path. Use
         // the game's own quit-to-player-select fade rather than leaving
         // a one-camera VS race running without its input stream.
-        if (mem_r32(c->r[3]+12)==17 && versus()) {
-            CPU saved=*c;
-            c->r[4]=7;
-            c->r[5]=c->r[6]=1;
-            c->r[7]=30;
-            fn_801A05B8(c);
-            *c=saved;
-        }
+        if (mem_r32(c->r[3]+12)==17 && versus()) leave_race(c);
         run={};
     }
     __real_fn_8019F74C(c);

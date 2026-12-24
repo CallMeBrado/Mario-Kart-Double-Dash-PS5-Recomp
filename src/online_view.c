@@ -383,6 +383,16 @@ static void message(Surface s,const OnlineView *v)
 UiRect online_draw(const OnlineView *v,uint32_t *pixels,int stride)
 {
     Surface s={pixels+LEFT,stride};
+    if (v->phase==NET_RACE && v->finish_seconds) {
+        char label[24];
+        snprintf(label,sizeof label,"%u s",v->finish_seconds);
+        box(s,522,42,396,62,ink);
+        box(s,522,100,396,4,sky);
+        text(s,546,82,29,white,"Race ends in");
+        box(s,796,42,122,58,v->finish_seconds<=10 ? 0xffff7749 : gold);
+        centered(s,857,83,fit(label,34,114),ink,label);
+        return (UiRect){LEFT+522,42,396,62};
+    }
     if (v->phase==NET_HINT) {
         /* Free space between the menu heading and the P1 ribbon. */
         box(s,1040,172,348,64,ink);

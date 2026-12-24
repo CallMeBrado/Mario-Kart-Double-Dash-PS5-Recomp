@@ -72,6 +72,13 @@ int main(int argc,char **argv)
     assert(!draw(&view,NULL,NULL).w);
     view.phase=NET_RACE;
     assert(!draw(&view,NULL,NULL).w);
+    view.finish_seconds=45;
+    UiRect timer=draw(&view,out,"timer");
+    assert(timer.w>0 && timer.x+timer.w/2==960 && timer.y>32);
+    view.finish_seconds=10;
+    assert(changed(&view,timer.x-240,timer.y,timer.w,timer.h));
+    view.finish_seconds=0;
+    assert(!draw(&view,NULL,NULL).w);
     view.phase=NET_HINT;
     UiRect hint=draw(&view,out,"hint");
     assert(hint.y>152 && hint.y+hint.h<250);

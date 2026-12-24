@@ -171,6 +171,7 @@ static bool message(char *line) {
     }
     s.winner=old->winner;
     s.cpu_mask=old->cpu_mask;
+    if (s.phase==NET_RACE) s.finish_seconds=old->finish_seconds;
     *old=s;
     ports=(s.phase==NET_LOAD || s.phase==NET_RACE) ? s.size : 0;
     return true;
@@ -366,6 +367,12 @@ int net_input(uint16_t local,uint16_t frame[8]) {
 void net_check(unsigned state) {
     pthread_mutex_lock(&lock);
     if (linkup.view.phase==NET_RACE) enqueue("SYNC %u %u\n",linkup.consumed,state);
+    pthread_mutex_unlock(&lock);
+}
+
+void net_countdown(unsigned seconds) {
+    pthread_mutex_lock(&lock);
+    if (linkup.view.phase==NET_RACE) linkup.view.finish_seconds=seconds;
     pthread_mutex_unlock(&lock);
 }
 

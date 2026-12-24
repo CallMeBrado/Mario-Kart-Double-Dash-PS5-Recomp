@@ -512,7 +512,7 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
     }
     UiPanels panels=ui_draw(&app.ui,dst,stride,&app.stats);
 #ifdef MKDD_GUEST
-    if (online->phase!=NET_OFF && online->phase!=NET_RACE && !app.ui.open) {
+    if (online->phase!=NET_OFF && (online->phase!=NET_RACE || online->finish_seconds) && !app.ui.open) {
         UiRect net=online_draw(online,dst,stride);
         if (net.w && panels.count<3) panels.rects[panels.count++]=net;
     }

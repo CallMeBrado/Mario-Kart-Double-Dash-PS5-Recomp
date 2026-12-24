@@ -15,6 +15,7 @@ typedef struct {
     Racer players[8];
     unsigned cursor, winner, cpu_mask;
     unsigned choices[4]; /* One-based course IDs, in ballot order. */
+    unsigned finish_seconds;
     char error[80];
 } OnlineView;
 

@@ -19,7 +19,7 @@ $cc tests/reports_test.c src/reports.c -o "$out/reports"
 "$out/reports"
 $cc -DMKDD_REPORTS_LOOPBACK tests/reports_test.c src/reports.c -o "$out/loopback"
 "$out/loopback"
-for name in pads tev; do
+for name in pads tev finish_clock; do
     $cxx tests/"$name"_test.cpp -o "$out/$name"
     "$out/$name"
 done

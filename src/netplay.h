@@ -16,6 +16,7 @@ int net_grid(void);
 int net_input(uint16_t local, uint16_t frame[8]);
 unsigned net_cpus(void);
 void net_check(unsigned state);
+void net_countdown(unsigned seconds);
 void net_finish(unsigned winner);
 
 #ifdef __cplusplus
