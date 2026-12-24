@@ -22,7 +22,7 @@ static struct {
     uint64_t test_time;
     unsigned test_step;
     struct {
-        bool active;
+        bool active, second;
         uint64_t start, found, measure, last, longest;
         unsigned vi, gx, seen, slow;
     } menu;
@@ -51,9 +51,14 @@ static void begin_game(void) {
     }
 #ifdef MKDD_GUEST
     n=snprintf(marker,sizeof marker,"%s/menu-test.once",app.data);
-    if (n>0 && n<(int)sizeof marker && !remove(marker)) {
-        app.menu.active=true;
-        record("One-shot player menu test armed");
+    if (n>0 && n<(int)sizeof marker) {
+        FILE *f=fopen(marker,"rb");
+        if (f) {
+            app.menu.second=fgetc(f)=='2';
+            fclose(f);
+            app.menu.active=!remove(marker);
+            if (app.menu.active) record("One-shot player menu test armed");
+        }
     }
 #endif
 }
@@ -108,7 +113,14 @@ static bool menu_intro(AppPad pads[4], uint64_t now, bool consumed) {
         record(consumed ? "Menu test yielded to controller" : "Menu test timed out");
         return false;
     }
-    if (app.menu.found) return false;
+    if (app.menu.found) {
+        // Reproduce the two-player highlight with one connected pad.
+        // Never confirm the selection or start a multiplayer game.
+        uint64_t age=now-app.menu.found;
+        if (!app.menu.second || age>=1000000) return false;
+        pads[0]=(AppPad){0,128,age>=900000 ? 255 : 128,128,128,0,0,1};
+        return true;
+    }
     pads[0]=(AppPad){ms>8500 && ms%1400<240 ? 0x4000u : 0,128,128,128,128,0,0,1};
     return true;
 }
@@ -117,8 +129,10 @@ static void menu_progress(const uint32_t *pixels,int stride,uint64_t now,unsigne
     if (gx==app.menu.seen) return;
     app.menu.seen=gx;
     if (now-app.menu.start<10000000) return;
-    if (!selected_player(pixels,stride)) {
-        if (app.menu.found && now-app.menu.found>1000000) {
+    int row=selected_player(pixels,stride);
+    uint64_t settle=app.menu.second ? 1800000 : 1000000;
+    if (!row || (app.menu.second && app.menu.found && now-app.menu.found>=settle && row!=2)) {
+        if (app.menu.found && now-app.menu.found>=settle) {
             app.menu.active=false;
             record("Menu test lost player selection");
         }
@@ -128,7 +142,7 @@ static void menu_progress(const uint32_t *pixels,int stride,uint64_t now,unsigne
         app.menu.found=now;
         record("Player selection detected");
     }
-    if (now-app.menu.found<1000000) return;
+    if (now-app.menu.found<settle) return;
     if (!app.menu.measure) {
         app.menu.measure=app.menu.last=now;
         app.menu.vi=vi;

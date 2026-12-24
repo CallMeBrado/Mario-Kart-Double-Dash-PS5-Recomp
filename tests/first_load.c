@@ -119,11 +119,13 @@ int main(int argc, char **argv) {
     assert(fclose(settings)==0);
     AppPad pads[4]={{0,128,128,128,128,0,0,1}};
     for (unsigned i=1;i<ports;++i) pads[i]=pads[0];
-    int probe=argc>5 && !strcmp(argv[5],"probe");
+    int probe=argc>5 && !strcmp(argv[5],"probe2") ? 2 : argc>5 && !strcmp(argv[5],"probe");
     if (probe) {
         FILE *marker=fopen("build/preview/menu-test.once","w");
-        assert(marker && !fclose(marker));
-        memset(pads,0,sizeof pads);
+        assert(marker);
+        if (probe==2) fputc('2',marker);
+        else memset(pads,0,sizeof pads);
+        assert(!fclose(marker));
     }
     app_init("build/title/PPSA94042/game","build/preview",hz);
     assert(app_target_fps()==(int)hz);
@@ -137,7 +139,7 @@ int main(int argc, char **argv) {
             if (wait>0) usleep(wait);
         }
         capture("probe-end");
-        int ok=selected_player(screen,1920)==1;
+        int ok=selected_player(screen,1920)==probe;
         app_shutdown();
         printf("Player menu one-shot %s\n",ok?"PASS":"FAILED");
         fflush(NULL);

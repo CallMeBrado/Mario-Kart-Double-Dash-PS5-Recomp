@@ -18,7 +18,7 @@ This repository builds a native PS5 test title from a North American disc. Suppl
 
 For local startup diagnostics, `/data/mkdd/boot-test.once` requests counters and two game framebuffer captures at 15 and 30 seconds. The app consumes the marker before booting. Ordinary launches skip captures. Captures stay on the console unless manually retrieved.
 
-The separate `/data/mkdd/menu-test.once` marker enables a one-time player-count test. It sends Cross during the intro, stops at player selection, allows one second for the menu to settle, then records ten seconds of frame counts and gaps in `boot.log`. A button press or left stick movement cancels the test. This marker alone saves no images. Ordinary launches send no automatic inputs.
+The separate `/data/mkdd/menu-test.once` marker enables a one-time player-count test. It sends Cross during the intro and stops at player selection. A marker starting with the digit `2` adds one downward stick movement to highlight two players without confirming. Once the menu settles, the test records ten seconds of frame counts and gaps in `boot.log`. A button press or left stick movement cancels the test. This marker alone saves no images. Ordinary launches send no automatic inputs.
 
 For a longer passive test, `/data/mkdd/timing-test.once` starts a 150-second trace in `/data/mkdd/timing.log`. Each five-second interval gives elapsed milliseconds, display submissions, retraces, guest frames submitted and drawn, frames on player selection, the last highlighted row and average microseconds spent on input, the app, flip submission and display waiting. The last two fields show the longest frame and the number over 21 ms. Physical input stays active. These measurements stay on the PS5 and this marker saves no images.
 
@@ -89,6 +89,7 @@ wsl.exe -d PS5Build --exec sh tools/smoke.sh 60 10 1
 wsl.exe -d PS5Build --exec sh tools/smoke.sh 60 36 4 1440 menu
 wsl.exe -d PS5Build --exec sh tools/smoke.sh 120 33 4 1440 menu
 wsl.exe -d PS5Build --exec sh tools/smoke.sh 60 31 1 1440 probe
+wsl.exe -d PS5Build --exec sh tools/smoke.sh 60 32 1 1440 probe2
 wsl.exe -d PS5Build --exec sh tools/smoke.sh 120 61 4
 wsl.exe -d PS5Build --exec sh tools/smoke.sh 60 51 1 1440
 wsl.exe -d PS5Build --exec sh tools/smoke.sh 60 54 4 1440
