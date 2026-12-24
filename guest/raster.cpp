@@ -45,6 +45,7 @@ struct Axis {
 };
 static Axis columns,rows;
 static bool visible_only, front_visible, clean=true;
+static EfbCopyCmd pending_clear{};
 static inline float sample_x(int i) { return visible_only ? columns.center[i] : i+.5f; }
 static inline float sample_y(int i) { return visible_only ? rows.center[i] : i+.5f; }
 static void map_bounds(int& x0,int& x1,int& y0,int& y1) {
@@ -57,6 +58,7 @@ static void start_workers();
 void configure(int height) {
     visible_only=front_visible=false;
     clean=true;
+    pending_clear={};
     h = height;
     w = h==H ? W : h * 4 / 3;
     color.assign(w*h, 0xff000000);
@@ -486,8 +488,19 @@ static struct Work {
     // spare CPU time for the guest and audio at lower render sizes.
     pthread_t thread[6];
     void render(unsigned lane) const {
+        int top=h*lane/lanes, bottom=h*(lane+1)/lanes;
+        // A compact batch contains exactly one uninterrupted run of
+        // draws. Initialize just this worker's rows before the first draw.
+        if (visible_only && pending_clear.clear) {
+            auto rgba=__builtin_bswap32(pending_clear.clear_rgba);
+            float z=float(pending_clear.clear_z_value);
+            for (int y=rows.lower[top];y<rows.lower[bottom];++y) {
+                std::fill_n(color.data()+y*w,output_w,rgba);
+                std::fill_n(depth.data()+y*w,output_w,z);
+            }
+        }
         for (size_t i=first;i<last;++i)
-            draw(*batch,batch->cmds[i],h*lane/lanes,h*(lane+1)/lanes);
+            draw(*batch,batch->cmds[i],top,bottom);
     }
 } work;
 static void *worker(void *arg) {
@@ -568,7 +581,15 @@ bool submit(const Batch& b, bool render) {
     for (auto &texture:b.new_textures) textures[texture->id]=texture;
     bool shown=false;
     visible_only=render && display_only(b);
-    if (render && !b.cmds.empty()) clean=clears_buffer(b.cmds.back());
+    if (render && !b.cmds.empty()) {
+        // A readback, partial update or other non-compact frame must
+        // start with every sample of the original high-resolution EFB.
+        if (pending_clear.clear && !visible_only) {
+            copy(pending_clear);
+            pending_clear={};
+        }
+        clean=clears_buffer(b.cmds.back());
+    }
     if (render) for (size_t i=0;i<b.cmds.size();) {
         auto &cmd=b.cmds[i++];
         switch(cmd.type) {
@@ -585,7 +606,12 @@ bool submit(const Batch& b, bool render) {
                 else front=color;
                 shown=true;
                 break;
-            case CmdType::EfbCopy: copy(cmd.copy); break;
+            case CmdType::EfbCopy:
+                // Only the final, whole-screen clear after presentation
+                // can be deferred. The next batch determines its extent.
+                if (visible_only) pending_clear=cmd.copy;
+                else copy(cmd.copy);
+                break;
         }
     }
     for (auto id:b.dead_textures) textures.erase(id);
