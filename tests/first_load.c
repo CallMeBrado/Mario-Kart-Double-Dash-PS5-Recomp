@@ -120,17 +120,21 @@ int main(int argc, char **argv) {
     AppPad pads[4]={{0,128,128,128,128,0,0,1}};
     for (unsigned i=1;i<ports;++i) pads[i]=pads[0];
     int probe=argc>5 && !strcmp(argv[5],"probe2") ? 2 : argc>5 && !strcmp(argv[5],"probe");
-    if (probe) {
-        FILE *marker=fopen("build/preview/menu-test.once","w");
+    int race=argc>5 && !strcmp(argv[5],"race");
+    const char *path=race ? "build/preview/race-test.once" : "build/preview/menu-test.once";
+    if (probe || race) {
+        FILE *marker=fopen(path,"w");
         assert(marker);
         if (probe==2) fputc('2',marker);
-        else memset(pads,0,sizeof pads);
+        else if (!race) memset(pads,0,sizeof pads);
         assert(!fclose(marker));
     }
     app_init("build/title/PPSA94042/game","build/preview",hz);
     assert(app_target_fps()==(int)hz);
-    if (probe) {
-        assert(access("build/preview/menu-test.once",F_OK)<0);
+    if (probe || race) {
+        assert(access(path,F_OK)<0);
+        FILE *log=race ? fopen("build/preview/boot.log","r") : NULL;
+        if (race) assert(log && !fseek(log,0,SEEK_END));
         uint64_t end=micros()+seconds*1000000ull;
         while (micros()<end) {
             uint64_t now=micros();
@@ -138,10 +142,17 @@ int main(int argc, char **argv) {
             int wait=1000000/app_target_fps()-(int)(micros()-now);
             if (wait>0) usleep(wait);
         }
-        capture("probe-end");
+        capture(race ? "race-end" : "probe-end");
         int ok=selected_player(screen,1920)==probe;
+        if (race) {
+            char line[256];
+            ok=0;
+            while (fgets(line,sizeof line,log))
+                if (strstr(line,"Single-player race ")) { fputs(line,stdout); ok=1; }
+            fclose(log);
+        }
         app_shutdown();
-        printf("Player menu one-shot %s\n",ok?"PASS":"FAILED");
+        printf("%s one-shot %s\n",race?"Race":"Player menu",ok?"PASS":"FAILED");
         fflush(NULL);
         _Exit(ok ? 0 : 1);
     }

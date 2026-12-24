@@ -22,7 +22,7 @@ static struct {
     uint64_t test_time;
     unsigned test_step;
     struct {
-        bool active, second;
+        bool active, second, race;
         uint64_t start, found, measure, last, longest;
         unsigned vi, gx, seen, slow;
     } menu;
@@ -59,6 +59,11 @@ static void begin_game(void) {
             app.menu.active=!remove(marker);
             if (app.menu.active) record("One-shot player menu test armed");
         }
+    }
+    n=snprintf(marker,sizeof marker,"%s/race-test.once",app.data);
+    if (n>0 && n<(int)sizeof marker && !remove(marker) && !app.menu.active) {
+        app.menu.active=app.menu.race=true;
+        record("One-shot single-player race test armed");
     }
 #endif
 }
@@ -98,22 +103,24 @@ static const char *status(void) {
 }
 
 #ifdef MKDD_GUEST
-// Only a local one-shot marker enables this test. Stop sending title
-// inputs on the first player selection frame or any user intervention.
+// Local one-shot tests never override physical input.
 static bool menu_intro(AppPad pads[4], uint64_t now, bool consumed) {
     if (!app.menu.start) app.menu.start=now;
     unsigned ms=(unsigned)((now-app.menu.start)/1000);
+    bool race=app.menu.race;
     for (unsigned i=0;i<4;i++) {
         AppPad p=pads[i];
-        if (p.connected && (p.buttons || p.lx<96 || p.lx>160 || p.ly<96 || p.ly>160))
+        if (p.connected && (p.buttons || p.lx<96 || p.lx>160 || p.ly<96 || p.ly>160 ||
+            p.rx<96 || p.rx>160 || p.ry<96 || p.ry>160 || p.l2 || p.r2))
             consumed=true;
     }
-    if (consumed || ms>35000 || (!app.menu.found && ms>22000)) {
+    unsigned limit=app.menu.found ? (race ? 58000 : 35000) : (race ? 46000 : 22000);
+    if (consumed || ms>limit) {
         app.menu.active=false;
-        record(consumed ? "Menu test yielded to controller" : "Menu test timed out");
+        record(consumed ? "Test yielded to controller" : "Test timed out");
         return false;
     }
-    if (app.menu.found) {
+    if (!race && app.menu.found) {
         // Reproduce the two-player highlight with one connected pad.
         // Never confirm the selection or start a multiplayer game.
         uint64_t age=now-app.menu.found;
@@ -121,28 +128,47 @@ static bool menu_intro(AppPad pads[4], uint64_t now, bool consumed) {
         pads[0]=(AppPad){0,128,age>=900000 ? 255 : 128,128,128,0,0,1};
         return true;
     }
-    pads[0]=(AppPad){ms>8500 && ms%1400<240 ? 0x4000u : 0,128,128,128,128,0,0,1};
+    // Cross through the default choices, then accelerate only after the HUD appears.
+    bool cross=(ms>8500 && ms%1400<240) || (race && app.menu.found && ms>=42000);
+    pads[0]=(AppPad){cross ? 0x4000u : 0,128,128,128,128,0,0,1};
     return true;
+}
+
+// Single-player TIME at top right and green LAP at bottom left, before overlays.
+static bool race_hud(const uint32_t *pixels,int stride) {
+    if (menu_yellow(pixels,stride,1120,1235)<120) return false;
+    unsigned green=0;
+    for (int y=943;y<1000;y+=3) for (int x=308;x<432;x+=3) {
+        uint32_t p=pixels[y*stride+x];
+        unsigned r=(p>>16)&255,g=(p>>8)&255;
+        if (r>100 && g>185 && g>r+35 && (p&255)<120) ++green;
+    }
+    return green>=100;
 }
 
 static void menu_progress(const uint32_t *pixels,int stride,uint64_t now,unsigned vi,unsigned gx) {
     if (gx==app.menu.seen) return;
     app.menu.seen=gx;
-    if (now-app.menu.start<10000000) return;
-    int row=selected_player(pixels,stride);
+    bool race=app.menu.race;
+    if (now-app.menu.start<(race ? 28000000u : 10000000u)) return;
     uint64_t settle=app.menu.second ? 1800000 : 1000000;
-    if (!row || (app.menu.second && app.menu.found && now-app.menu.found>=settle && row!=2)) {
-        if (app.menu.found && now-app.menu.found>=settle) {
+    if (race) {
+        // Verify both ends of the interval, but count every GX frame in between.
+        if (!app.menu.measure && !race_hud(pixels,stride)) return;
+    } else {
+        int row=selected_player(pixels,stride);
+        if (app.menu.found && now-app.menu.found>=settle && (!row || (app.menu.second && row!=2))) {
             app.menu.active=false;
             record("Menu test lost player selection");
+            return;
         }
-        return;
+        if (!row) return;
     }
     if (!app.menu.found) {
         app.menu.found=now;
-        record("Player selection detected");
+        record(race ? "Race HUD detected" : "Player selection detected");
     }
-    if (now-app.menu.found<settle) return;
+    if (now-app.menu.found<settle || (race && now-app.menu.start<42000000)) return;
     if (!app.menu.measure) {
         app.menu.measure=app.menu.last=now;
         app.menu.vi=vi;
@@ -154,12 +180,17 @@ static void menu_progress(const uint32_t *pixels,int stride,uint64_t now,unsigne
     if (gap>app.menu.longest) app.menu.longest=gap;
     if (gap>21000) ++app.menu.slow;
     if (elapsed<10000000) return;
+    app.menu.active=false;
+    if (race && !race_hud(pixels,stride)) {
+        record("Race test lost HUD");
+        return;
+    }
     char line[192];
-    snprintf(line,sizeof line,"Player menu %up %u ms VI=%u GX=%u over21ms=%u longest_us=%u",
-             app.stats.active_height,(unsigned)(elapsed/1000),vi-app.menu.vi,gx-app.menu.gx,
+    snprintf(line,sizeof line,"%s %up %u ms VI=%u GX=%u over21ms=%u longest_us=%u",
+             race ? "Single-player race" : "Player menu",app.stats.active_height,
+             (unsigned)(elapsed/1000),vi-app.menu.vi,gx-app.menu.gx,
              app.menu.slow,(unsigned)app.menu.longest);
     record(line);
-    app.menu.active=false;
 }
 
 // The boot test records only this game's own framebuffer. No network use.
