@@ -88,7 +88,7 @@ def build(config, guest, opengl=False):
         wraps += ["--wrap=mkstemp", "--wrap=isatty", "--wrap=localeconv"]
     if guest:
         wraps.append("--wrap=fn_8000A260")  # GM4E01 camera frustum in guest/bridge.cpp
-        wraps += Path("tools/netplay.txt").read_text().split()
+        wraps += Path("tools/guest_hooks.txt").read_text().split()
     linked = WORK / "mkdd.elf"
     converted = WORK / "eboot.elf"
     args = ["-m", "elf_x86_64", "-pie", "--eh-frame-hdr", "-z", "max-page-size=0x4000",

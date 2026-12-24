@@ -4,6 +4,18 @@
 #include "app.h"
 #include "hw/pad.h"
 
+// JUT reads a big-endian pair of signed, already clamped axes. Give
+// the real stick priority on each axis and cancel opposite directions.
+inline uint16_t menu_axes(uint16_t axes,uint16_t keys,unsigned mode)
+{
+    const int max=mode==1 ? 54 : mode==2 ? 38 : 69;
+    const int x=!!(keys&PAD_RIGHT)-!!(keys&PAD_LEFT);
+    const int y=!!(keys&PAD_UP)-!!(keys&PAD_DOWN);
+    if (!(axes&0xff00)) axes|=uint16_t(uint8_t(x*max))<<8;
+    if (!(axes&0x00ff)) axes|=uint8_t(y*max);
+    return axes;
+}
+
 // Pure conversion for each SI channel. Never carry buttons across a disconnect.
 inline PadState game_pad(AppPad p)
 {

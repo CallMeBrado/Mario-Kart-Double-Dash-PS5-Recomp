@@ -9,6 +9,17 @@
 
 int main()
 {
+    assert(menu_axes(0,PAD_UP,1)==0x0036);
+    assert(menu_axes(0,PAD_DOWN,1)==0x00ca);
+    assert(menu_axes(0,PAD_LEFT,1)==0xca00);
+    assert(menu_axes(0,PAD_RIGHT,1)==0x3600);
+    assert(menu_axes(0,PAD_LEFT|PAD_DOWN,2)==0xdada);
+    assert(menu_axes(0,PAD_RIGHT|PAD_UP,0)==0x4545);
+    assert(menu_axes(0,PAD_LEFT|PAD_RIGHT|PAD_UP|PAD_DOWN,1)==0);
+    assert(menu_axes(0x7f00,PAD_LEFT|PAD_UP,1)==0x7f36);
+    assert(menu_axes(0x00fc,PAD_RIGHT|PAD_UP,1)==0x36fc);
+    assert(menu_axes(0x1223,PAD_DOWN|PAD_LEFT,1)==0x1223);
+    assert(menu_axes(0,PAD_A|PAD_START,1)==0);
     const AppPad idle{0, 128, 128, 128, 128, 0, 0, 1};
     const struct { uint32_t buttons; uint16_t result; } cases[] = {
         {0x4000, PAD_A}, {0x2000, PAD_B}, {0x8000, PAD_X}, {0x1000, PAD_Y},

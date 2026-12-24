@@ -43,6 +43,10 @@ For softer edges at 1440p, try Low anti-aliasing first. If the image looks too s
 
 ## Game controls
 
+Use the **D-pad** or left stick to navigate the game menus. Hold a direction
+to repeat it. The D-pad leaves race steering on the left stick. At **How
+many players?**, Triangle opens [Online Play](online.md).
+
 The title screen, menus, records, pause guides and written button instructions use DualSense prompts. Press **Options** to start. The circled **L** in the pause guide means move the left stick to steer.
 
 Press **R1** to switch drivers. In shared-kart play, both players press **R1** together. Hold **L2** or **R2** while turning to drift. The rear player uses those triggers for side attacks. Press **L2 + R2** together for Random on selection screens.

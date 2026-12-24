@@ -23,7 +23,7 @@ def build(root, env):
     exe = root / "net_race"
     subprocess.run(["clang++", "-std=c++20", "-O2", "-pthread", "-fuse-ld=lld",
                     "-Isrc", "tests/net_race.cpp",
-                    "-Wl,--gc-sections,--wrap=fn_8000A260,@tools/netplay.txt",
+                    "-Wl,--gc-sections,--wrap=fn_8000A260,@tools/guest_hooks.txt",
                     *sorted(root.glob("*.o")), "build/host/guest.a", "-o", exe],
                    env=env, check=True)
     return exe

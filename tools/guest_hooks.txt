@@ -5,3 +5,5 @@
 --wrap=fn_801CCEE0
 --wrap=fn_8019F74C
 --wrap=fn_801D1410
+--wrap=fn_8001DD10
+--wrap=fn_800EFF3C
