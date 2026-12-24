@@ -9,6 +9,13 @@ int guest_boot(const char *image, const char *data_dir, int height);
 unsigned guest_retraces(void);
 unsigned guest_presented(void);
 unsigned guest_peak(void);
+/* Direct samples go through the runtime's synchronized SI channel API. */
+void guest_set_pads(const AppPad pads[4]);
+#ifdef __PROSPERO__
+/* Called on the UI thread only after a successful boot. */
+int ps5_capture_pad(int captured);
+#endif
+/* NULL pads means that a platform poller is the sole input writer. */
 void guest_update(const AppPad pads[4], uint32_t *pixels, int stride);
 void guest_shutdown(void);
 #ifdef __cplusplus

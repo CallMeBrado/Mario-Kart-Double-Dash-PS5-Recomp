@@ -142,7 +142,11 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
         memcpy(input,pads,sizeof input);
         if (!buttons) app.blocked=false;
         if (consume || app.blocked) input[0]=(AppPad){0,128,128,128,128,0,0,pads[0].connected};
-        guest_update(input,dst,stride);
+        const AppPad *frame_input = input;
+#ifdef __PROSPERO__
+        if (ps5_capture_pad(consume || app.blocked)) frame_input = NULL;
+#endif
+        guest_update(frame_input,dst,stride);
         vi = guest_retraces();
         gx = guest_presented();
         unsigned peak=guest_peak();

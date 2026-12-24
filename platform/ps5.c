@@ -1,11 +1,13 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "app.h"
+#include "guest.h"
 #include "scanout.h"
 
 #include <orbis/Pad.h>
 #include <orbis/UserService.h>
 #include <ps5platform/kernel.h>
 #include <ps5platform/videoout.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -48,8 +50,28 @@ static _Noreturn void stop(const char *stage, int rc)
 
 typedef struct {
     int32_t user, handle;
+    uint32_t previous, taps;
+    uint64_t until[16];
 } Slot;
-static Slot slots[4] = {{-1,-1}, {-1,-1}, {-1,-1}, {-1,-1}};
+#define EMPTY_SLOT { .user = -1, .handle = -1 }
+static Slot slots[4] = {EMPTY_SLOT, EMPTY_SLOT, EMPTY_SLOT, EMPTY_SLOT};
+
+/* The main thread owns user discovery, all opens/closes, and the UI.
+ * A worker samples those same handles between frames. Serialize access
+ * including the handoff to SI, never the render or the sleep. */
+static struct {
+    pthread_mutex_t lock;
+    pthread_t thread;
+    int attempted, active, stop, capture, touch_guard;
+    uint32_t ui_buttons, ui_edges;
+} poller = { .lock = PTHREAD_MUTEX_INITIALIZER };
+
+static void close_pad(int i)
+{
+    scePadClose(slots[i].handle);
+    slots[i] = (Slot)EMPTY_SLOT;
+    if (!i) poller.ui_buttons = poller.ui_edges = poller.touch_guard = 0;
+}
 
 static int has_id(const int32_t users[4], int32_t id)
 {
@@ -67,10 +89,8 @@ static void refresh_users(void)
     if (sceUserServiceGetForegroundUser(&first) < 0)
         sceUserServiceGetInitialUser(&first);
     for (int i = 0; i < 4; ++i) {
-        if (list_ok && slots[i].handle >= 0 && !has_id(users, slots[i].user)) {
-            scePadClose(slots[i].handle);
-            slots[i] = (Slot){-1, -1};
-        }
+        if (list_ok && slots[i].handle >= 0 && !has_id(users, slots[i].user))
+            close_pad(i);
     }
     for (int i = -1; i < 4; ++i) {
         int32_t id = i == -1 ? first : users[i];
@@ -83,29 +103,125 @@ static void refresh_users(void)
         if (assigned || free_slot == -1) continue;
         int handle = scePadOpen(id, ORBIS_PAD_PORT_TYPE_STANDARD, 0, NULL);
         if (handle >= 0)
-            slots[free_slot] = (Slot){id, handle};
+            slots[free_slot] = (Slot){.user = id, .handle = handle};
+    }
+}
+
+static void sample_pads(AppPad pads[4], int owner)
+{
+    for (int i = 0; i < 4; ++i) {
+        pads[i] = (AppPad){.lx = 128, .ly = 128, .rx = 128, .ry = 128};
+        if (slots[i].handle < 0) continue;
+        OrbisPadData d = {0};
+        if (scePadReadState(slots[i].handle, &d) < 0) {
+            if (owner) close_pad(i);
+        } else if (d.connected) {
+            pads[i] = (AppPad){d.buttons, d.leftStick.x, d.leftStick.y,
+                d.rightStick.x, d.rightStick.y, d.analogButtons.l2, d.analogButtons.r2, 1};
+        }
     }
 }
 
 static void read_pads(uint64_t now, AppPad pads[4])
 {
     static uint64_t next_poll;
+    pthread_mutex_lock(&poller.lock);
     if (now >= next_poll) {
         refresh_users();
         next_poll = now + 500000;
     }
+    sample_pads(pads, 1);
+    poller.ui_buttons = pads[0].buttons;
+    /* The UI may see a touch before the next worker sample. Block guest
+     * input immediately, including a second button held past release. */
+    if (poller.ui_buttons & ORBIS_PAD_BUTTON_TOUCH_PAD) poller.touch_guard = 1;
+    if (pads[0].connected) pads[0].buttons |= poller.ui_edges;
+    poller.ui_edges = 0;
+    pthread_mutex_unlock(&poller.lock);
+}
+
+#ifdef MKDD_GUEST
+/* Preserve brief press/release pairs for one NTSC input interval. Sticks
+ * and triggers always use the latest sample. Never extend a direction
+ * across an opposite press, or a button across a capture/disconnect. */
+static void latch_taps(Slot *s, AppPad *pad, uint64_t now)
+{
+    uint32_t held = pad->buttons;
+    uint32_t new_taps = (held & ~s->previous) & 0xffff;
+    s->previous = held;
+    s->taps |= new_taps;
+    for (uint32_t bits = s->taps; bits; bits &= bits - 1) {
+        unsigned i = __builtin_ctz(bits);
+        uint32_t bit = 1u << i;
+        if (new_taps & bit) s->until[i] = now + 16684;
+        if (now >= s->until[i] || ((bit & 0xf0) && (held & (1u << (i ^ 2)))))
+            s->taps &= ~bit;
+    }
+    pad->buttons |= s->taps;
+}
+
+static void publish_pads(AppPad pads[4], uint64_t now)
+{
+    uint32_t buttons = pads[0].buttons;
+    if (!pads[0].connected) poller.ui_edges = 0;
+    if (poller.capture) poller.ui_edges |= buttons & ~poller.ui_buttons;
+    poller.ui_buttons = buttons;
+    if (poller.capture || (buttons & ORBIS_PAD_BUTTON_TOUCH_PAD)) poller.touch_guard = 1;
+    if (!buttons) poller.touch_guard = 0;
     for (int i = 0; i < 4; ++i) {
-        pads[i] = (AppPad){.lx = 128, .ly = 128, .rx = 128, .ry = 128};
-        if (slots[i].handle < 0) continue;
-        OrbisPadData d = {0};
-        if (scePadReadState(slots[i].handle, &d) < 0) {
-            scePadClose(slots[i].handle);
-            slots[i] = (Slot){-1, -1};
-        } else if (d.connected) {
-            pads[i] = (AppPad){d.buttons, d.leftStick.x, d.leftStick.y,
-                d.rightStick.x, d.rightStick.y, d.analogButtons.l2, d.analogButtons.r2, 1};
+        if (!pads[i].connected || (!i && (poller.capture || poller.touch_guard))) {
+            slots[i].taps = slots[i].previous = 0;
+            pads[i] = (AppPad){0, 128, 128, 128, 128, 0, 0, pads[i].connected};
+        } else {
+            latch_taps(&slots[i], &pads[i], now);
         }
     }
+    guest_set_pads(pads);
+}
+
+static void *poll_pads(void *unused)
+{
+    (void)unused;
+    for (;;) {
+        pthread_mutex_lock(&poller.lock);
+        if (poller.stop) {
+            pthread_mutex_unlock(&poller.lock);
+            return NULL;
+        }
+        AppPad pads[4];
+        sample_pads(pads, 0);
+        publish_pads(pads, time_us());
+        pthread_mutex_unlock(&poller.lock);
+        sceKernelUsleep(4000);
+    }
+}
+
+int ps5_capture_pad(int captured)
+{
+    /* The first call is after guest_boot(). If thread creation fails the
+     * original frame-sampled path remains the sole writer for this run. */
+    pthread_mutex_lock(&poller.lock);
+    poller.capture = captured;
+    if (!captured) poller.ui_edges = 0;
+    pthread_mutex_unlock(&poller.lock);
+    if (!poller.attempted) {
+        poller.attempted = 1;
+        int rc = pthread_create(&poller.thread, NULL, poll_pads, NULL);
+        poller.active = rc == 0;
+        record("pad poller", rc);
+    }
+    return poller.active;
+}
+#endif
+
+static void stop_pad_poller(void)
+{
+    if (!poller.active) return;
+    pthread_mutex_lock(&poller.lock);
+    poller.stop = 1;
+    pthread_mutex_unlock(&poller.lock);
+    pthread_join(poller.thread, NULL);
+    poller.active = 0;
 }
 
 static struct ps5_video_out_buffer frames[2];
@@ -209,6 +325,7 @@ int main(void)
     }
 
     record("video error", rc);
+    stop_pad_poller();
     app_shutdown();
     for (int i = 0; i < 4; ++i)
         if (slots[i].handle >= 0) scePadClose(slots[i].handle);

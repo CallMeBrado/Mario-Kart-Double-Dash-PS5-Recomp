@@ -4,14 +4,24 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <pthread.h>
+#include <errno.h>
+static int fail_create;
+static int start_thread(pthread_t *t, const pthread_attr_t *a, void *(*run)(void *), void *arg)
+{
+    return fail_create ? EAGAIN : pthread_create(t,a,run,arg);
+}
 static uint64_t elapsed;
 static int fake_clock(int id,struct timespec *ts) { ts->tv_sec=elapsed/1000000;ts->tv_nsec=(elapsed%1000000)*1000;return 0;}
 static FILE *fake_open(const char *path,const char *mode){return NULL;}
 #define clock_gettime fake_clock
 #define fopen fake_open
+#define pthread_create start_thread
 #define main ps5_main
+#define MKDD_GUEST 1
 #include "ps5.c"
 #undef main
+#undef pthread_create
 static int supported=1, restore, period=8342, userids[4]={1,2,3,4}, foreground=1;
 int sceVideoOutIsOutputSupported(int32_t h,uint32_t m,const void*a,const void*b,const void*c){return supported;}
 int sceVideoOutConfigureOutput(int32_t h,uint32_t m,const void*a,const void*b,const void*c){if(m==1)++restore;return 0;}
@@ -21,7 +31,93 @@ int32_t sceUserServiceGetForegroundUser(int32_t *u){*u=foreground;return 0;}
 int32_t sceUserServiceGetInitialUser(int32_t *u){return -1;}
 int32_t scePadOpen(int32_t userID,int32_t type,int32_t index,void *param){return userID;}
 int32_t scePadClose(int32_t h){return 0;}
-int32_t scePadReadState(int32_t h,OrbisPadData*d){d->connected=1;d->buttons=(1u<<h);d->leftStick.x=h;d->analogButtons.l2=255;return 0;}
+static uint32_t extra;
+int32_t scePadReadState(int32_t h,OrbisPadData*d){d->connected=1;d->buttons=(1u<<h)|extra;d->leftStick.x=h;d->analogButtons.l2=255;return 0;}
+static AppPad sent[4];
+static _Atomic unsigned samples;
+void guest_set_pads(const AppPad pads[4])
+{
+    memcpy(sent,pads,sizeof sent);
+    ++samples;
+}
+int sceKernelUsleep(uint32_t us)
+{
+    struct timespec delay = {0,us*1000L};
+    return nanosleep(&delay,NULL);
+}
+
+static void test_poller(void)
+{
+    assert(!samples);
+    fail_create=1;
+    assert(!ps5_capture_pad(0) && !ps5_capture_pad(1) && !samples);
+    fail_create=0;
+    poller.attempted=0;
+    assert(ps5_capture_pad(0));
+    // Simulate a slow display frame. No calls to the main pad reader.
+    for (int i=0; i<200 && samples<4; ++i) sceKernelUsleep(1000);
+    stop_pad_poller();
+    assert(samples>=4 && sent[0].connected && sent[0].buttons==2);
+
+    // A touch seen first on the main thread must block a concurrent press.
+    AppPad ui[4];
+    extra=ORBIS_PAD_BUTTON_TOUCH_PAD;
+    read_pads(1030000,ui);
+    extra=0;
+    ui[0].buttons=ORBIS_PAD_BUTTON_CROSS;
+    publish_pads(ui,5000);
+    assert(!sent[0].buttons && sent[1].buttons);
+
+    // Drop state from the previously attached simulated controllers.
+    for (int i=0;i<4;++i) close_pad(i);
+    AppPad p[4]={{.connected=1},{.connected=1},{.connected=1},{.connected=1}};
+    p[0].buttons=ORBIS_PAD_BUTTON_CROSS;
+    publish_pads(p,10000);
+    p[0].buttons=0;
+    publish_pads(p,14000);
+    assert(sent[0].buttons==ORBIS_PAD_BUTTON_CROSS);
+    p[0].buttons=0;
+    publish_pads(p,27000);
+    assert(!sent[0].buttons);
+    p[0].buttons=ORBIS_PAD_BUTTON_UP;
+    publish_pads(p,28000);
+    p[0].buttons=ORBIS_PAD_BUTTON_DOWN;
+    publish_pads(p,29000);
+    assert(sent[0].buttons==ORBIS_PAD_BUTTON_DOWN);
+
+    p[0].buttons=ORBIS_PAD_BUTTON_TOUCH_PAD|ORBIS_PAD_BUTTON_CROSS;
+    p[0].lx=255;
+    p[1].buttons=ORBIS_PAD_BUTTON_CROSS;
+    publish_pads(p,30000);
+    assert(!sent[0].buttons && sent[0].lx==128 && sent[0].connected);
+    assert(sent[1].buttons==ORBIS_PAD_BUTTON_CROSS);
+    p[0].buttons=ORBIS_PAD_BUTTON_CROSS;
+    publish_pads(p,34000);
+    assert(!sent[0].buttons);
+    ps5_capture_pad(1);
+    publish_pads(p,38000);
+    p[0].buttons=ORBIS_PAD_BUTTON_CIRCLE;
+    publish_pads(p,42000);
+    assert(!sent[0].buttons && (poller.ui_edges & ORBIS_PAD_BUTTON_CIRCLE));
+    assert(sent[1].buttons==ORBIS_PAD_BUTTON_CROSS);
+    publish_pads(p,46000);
+    read_pads(2040000,ui);
+    assert(ui[0].buttons & ORBIS_PAD_BUTTON_CIRCLE);
+    read_pads(2050000,ui);
+    assert(!(ui[0].buttons & ORBIS_PAD_BUTTON_CIRCLE));
+    p[0].buttons=ORBIS_PAD_BUTTON_CROSS;
+    publish_pads(p,47000);
+    ps5_capture_pad(0);
+    p[0].buttons=ORBIS_PAD_BUTTON_CROSS;
+    publish_pads(p,48000);
+    assert(!sent[0].buttons && !poller.ui_edges);
+    p[1].connected=0;
+    publish_pads(p,49000);
+    assert(!sent[1].buttons && !sent[1].connected);
+    p[0].buttons=ORBIS_PAD_BUTTON_CROSS;
+    publish_pads(p,50000);
+    assert(sent[0].buttons==ORBIS_PAD_BUTTON_CROSS);
+}
 int main(void){
  assert(configure_refresh(1)==120);
  period=16683;assert(configure_refresh(1)==60 && restore==1);
@@ -31,5 +127,6 @@ int main(void){
  foreground=4;userids[1]=3;userids[2]=4;userids[3]=-1;read_pads(510000,p);
  assert(p[0].buttons==2 && !p[1].connected && p[1].lx==128 && p[1].l2==0 && p[2].buttons==8 && p[3].buttons==16);
  userids[3]=5;read_pads(1020000,p); assert(p[0].buttons==2 && p[1].buttons==32 && p[2].buttons==8 && p[3].buttons==16);
- puts("Mocked display mode checks and four-pad add/remove/reorder mapping passed");
+ test_poller();
+ puts("Mocked display, four-pad mapping, asynchronous input, tap and menu capture checks passed");
 }

@@ -85,8 +85,12 @@ unsigned guest_retraces() { return g_vi_retrace_count.load(); }
 unsigned guest_presented() { return frames.load(); }
 unsigned guest_peak() { return audio_peak(); }
 
-void guest_update(const AppPad pads[4], uint32_t *pixels, int stride) {
+void guest_set_pads(const AppPad pads[4]) {
     for (int i = 0; i < 4; ++i) pad_set_state(i, game_pad(pads[i]));
+}
+
+void guest_update(const AppPad pads[4], uint32_t *pixels, int stride) {
+    if (pads) guest_set_pads(pads);
     auto batch=latest();
     if (batch && raster::submit(*batch, true)) ++frames;
     if (frames.load()) raster::present(pixels, stride);
