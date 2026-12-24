@@ -22,9 +22,9 @@ enum {
     PAD_L1 = 0x400, PAD_R1 = 0x800, PAD_CIRCLE = 0x2000,
     PAD_CROSS = 0x4000, PAD_TOUCH = 0x100000
 };
-enum { CAP, RESOLUTION, WIDESCREEN, ANTI_ALIASING, SHARPNESS, COUNTER, DEBUG_INFO, LOGS, CLOSE_MENU };
-static const int graphics_rows[] = {CAP, RESOLUTION, WIDESCREEN, ANTI_ALIASING, SHARPNESS, CLOSE_MENU};
-static const int system_rows[] = {COUNTER, DEBUG_INFO, LOGS, CLOSE_MENU};
+enum { CAP, RESOLUTION, WIDESCREEN, ANTI_ALIASING, SHARPNESS, TEXTURES, COUNTER, DEBUG_INFO, LOGS, UPLOAD, CLOSE_MENU };
+static const int graphics_rows[] = {CAP, RESOLUTION, WIDESCREEN, ANTI_ALIASING, SHARPNESS, TEXTURES, CLOSE_MENU};
+static const int system_rows[] = {COUNTER, DEBUG_INFO, LOGS, UPLOAD, CLOSE_MENU};
 static const int *const rows[] = {graphics_rows, system_rows};
 static const char *const levels[] = {"Off", "Low", "High"};
 static const int rates[] = {30, 60, 120};
@@ -41,7 +41,7 @@ static int find_value(const int *values, int count, int n)
 void ui_init(Ui *ui, const char *ini_path)
 {
     *ui = (Ui){.ini_path = ini_path, .show_fps = 1, .target_fps = 60, .render_height = 448,
-               .widescreen = 1, .anonymous_logs = 1};
+               .widescreen = 1, .anonymous_logs = 1, .hd_textures = 1};
     if (!ini_path) return;
     FILE *file = fopen(ini_path, "r");
     if (!file) return;
@@ -69,6 +69,7 @@ void ui_init(Ui *ui, const char *ini_path)
             if (!strcmp(key, "sharpness")) ui->sharpness = n;
         }
         if (n > 1) continue;
+        if (!strcmp(key, "hd_textures")) ui->hd_textures = n;
         if (!strcmp(key, "widescreen")) ui->widescreen = n;
         if (!strcmp(key, "fps_counter")) ui->show_fps = n;
         if (!strcmp(key, "debug_info")) ui->show_debug = n;
@@ -90,9 +91,9 @@ static int save_settings(const Ui *ui)
         "frame_cap = %d\nrender_height = %d\nwidescreen = %d\n"
         "anti_aliasing = %d\nsharpness = %d\nfps_counter = %d\ndebug_info = %d\n"
         "# Set to 1 to send diagnostic reports over HTTP.\n"
-        "anonymous_logs = %d\n",
+        "anonymous_logs = %d\nhd_textures = %d\n",
         ui->target_fps, ui->render_height, ui->widescreen, ui->anti_aliasing, ui->sharpness,
-        ui->show_fps, ui->show_debug, ui->anonymous_logs);
+        ui->show_fps, ui->show_debug, ui->anonymous_logs, ui->hd_textures);
     int ok = fclose(file) == 0 && written >= 0;
 #if defined(_WIN32)
     if (ok) ok = MoveFileExA(temp, ui->ini_path, MOVEFILE_REPLACE_EXISTING) != 0;
@@ -101,6 +102,12 @@ static int save_settings(const Ui *ui)
 #endif
     if (!ok) remove(temp);
     return ok;
+}
+
+void ui_pack_installed(Ui *ui)
+{
+    ui->pack_installed = ui->pack_changed = ui->hd_textures = 1;
+    ui->save_failed = !save_settings(ui);
 }
 
 static int cycle(int value, int step, const int *values, int count)
@@ -117,6 +124,7 @@ static void change(Ui *ui, int row, int step)
     case WIDESCREEN: ui->widescreen = !ui->widescreen; break;
     case ANTI_ALIASING: ui->anti_aliasing = (ui->anti_aliasing + step + COUNT(levels)) % COUNT(levels); break;
     case SHARPNESS: ui->sharpness = (ui->sharpness + step + COUNT(levels)) % COUNT(levels); break;
+    case TEXTURES: ui->hd_textures = !ui->hd_textures; break;
     case COUNTER: ui->show_fps = !ui->show_fps; break;
     case DEBUG_INFO: ui->show_debug = !ui->show_debug; break;
     case LOGS: ui->anonymous_logs = !ui->anonymous_logs; break;
@@ -157,6 +165,8 @@ int ui_input(Ui *ui, uint32_t buttons, uint64_t now_us)
             ui->row = (ui->row + count + ((buttons & PAD_UP) ? -1 : 1)) % count;
             ui->repeat_us = now_us + (fresh ? 380000 : 90000);
         }
+    } else if (row == UPLOAD || (row == TEXTURES && !ui->pack_installed)) {
+        if (pressed & PAD_CROSS) ui->upload_pack = 1;
     } else if (pressed & (PAD_LEFT | PAD_RIGHT | PAD_CROSS)) {
         /* A held direction can scroll through labels, but never flip a switch twice. */
         change(ui, row, (pressed & PAD_LEFT) ? -1 : 1);
@@ -314,6 +324,8 @@ static const char *value_text(const Ui *ui, int row, char *s, size_t len)
     case WIDESCREEN: return ui->widescreen ? "On (16:9)" : "Off (4:3)";
     case ANTI_ALIASING: return levels[ui->anti_aliasing];
     case SHARPNESS: return levels[ui->sharpness];
+    case TEXTURES: return !ui->pack_installed ? "Install..." : ui->hd_textures ? "On" : "Off";
+    case UPLOAD: return ui->pack_installed ? "Replace..." : "Install...";
     case COUNTER: return ui->show_fps ? "On" : "Off";
     case DEBUG_INFO: return ui->show_debug ? "On" : "Off";
     case LOGS: return ui->anonymous_logs ? "On" : "Off";
@@ -325,13 +337,15 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
 {
     enum { LEFT = 480, TOP = 200, W = 960, H = 680, X = LEFT + 36, ROW_W = W - 72 };
     static const char *const names[] = {
-        "Frame rate cap", "Render resolution", "Widescreen", "Anti-aliasing", "Sharpness",
-        "FPS counter", "Debug info", "Send anonymous logs"
+        "Frame rate cap", "Render resolution", "Widescreen", "Anti-aliasing", "Sharpness", "HD textures",
+        "FPS counter", "Debug info", "Send anonymous logs", "Upload texture pack"
     };
     _Static_assert(COUNT(names) == CLOSE_MENU, "Missing settings label");
     int resolution = stats->active_height && stats->active_height != ui->render_height;
     int aspect = stats->active_widescreen != ui->widescreen;
+    int textures = ui->pack_changed || (ui->pack_installed && ui->hd_textures != ui->pack_active);
     const char *hint = ui->save_failed ? "Settings could not be saved"
+                     : textures ? "Restart the game to apply your changes"
                      : resolution && aspect ? "Restart to apply the new resolution and aspect ratio"
                      : resolution ? "Restart to apply the new render resolution"
                      : aspect ? "Restart to apply the widescreen setting"
@@ -341,7 +355,7 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
     fill(c, LEFT + 4, TOP + 94, W - 8, H - 98, 0xffd6d9e0);
     label(c, X, TOP + 60, 32, white, "Port settings");
     label(c, X + ROW_W - ui_label_width(17, hint), TOP + 59, 17,
-          resolution || aspect || ui->save_failed ? 0xffffd678 : 0xffbec8f0, hint);
+          resolution || aspect || textures || ui->save_failed ? 0xffffd678 : 0xffbec8f0, hint);
 
     for (int i = 0; i < 2; ++i) {
         int kx = X + i * (ROW_W - 54);
@@ -351,7 +365,7 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
         rounded(c, tx, TOP + 112, 370, 50, 8, ui->tab == i ? action : value_bg);
         center(c, tx + 185, TOP + 145, 22, ui->tab == i ? white : ink, i ? "System" : "Graphics");
     }
-    int row_h = ui->tab ? 60 : 46;
+    int row_h = ui->tab ? 46 : 37;
     int inset = ui->tab ? 8 : 5;
     for (int i = 0; rows[ui->tab][i] != CLOSE_MENU; ++i) {
         int row = rows[ui->tab][i], y = TOP + 184 + (row_h + 9) * i;
@@ -363,7 +377,7 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
         rounded(c, vx, y + inset, 252, row_h - 2 * inset, 8, value_bg);
         char value[24];
         center(c, vx + 126, mid + 8, 23, ink, value_text(ui, row, value, sizeof value));
-        if (ui->row == i) {
+        if (ui->row == i && row != UPLOAD && (row != TEXTURES || ui->pack_installed)) {
             center(c, vx + 20, mid + 8, 23, ink, "<");
             center(c, vx + 232, mid + 8, 23, ink, ">");
         }
@@ -379,6 +393,8 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
         center(c, WIDTH / 2, TOP + 481, 21, band, status);
         const char *help = selected == ANTI_ALIASING ? "Smooths jagged edges. Changes apply immediately."
                          : selected == SHARPNESS ? "Makes fine details stand out. Changes apply immediately."
+                         : selected == TEXTURES && !ui->pack_installed ? "Press Cross to upload a Dolphin texture ZIP from your browser."
+                         : selected == TEXTURES ? "Restart to apply. To replace the pack, open the System tab."
                          : selected == WIDESCREEN ? "16:9 shows more of the track on both sides. Restart to apply."
                          : selected == RESOLUTION ? "Restart the game to apply a new render resolution."
                          : selected == CLOSE_MENU ? "Return to the game."
@@ -386,6 +402,10 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
                          : ui->target_fps == 120 ? "OpenGL interpolates race frames at 120 Hz. Game speed stays the same."
                          : "The frame rate cap changes display timing without changing game speed.";
         center(c, WIDTH / 2, TOP + 509, 19, ink, help);
+    } else if (system_rows[ui->row] == UPLOAD) {
+        center(c, WIDTH / 2, TOP + 426, 21, band, ui->pack_installed ? "Texture pack installed" : "No texture pack installed");
+        center(c, WIDTH / 2, TOP + 460, 20, ink, "Press Cross to open the local upload page. Use one DDS or PNG ZIP.");
+        center(c, WIDTH / 2, TOP + 490, 20, ink, "Restart after uploading. The HD textures switch is under Graphics.");
     } else {
         snprintf(status, sizeof status, "Anonymous logs    %.32s", stats->log_status ? stats->log_status : "Off");
         center(c, WIDTH / 2, TOP + 426, 21, band, status);

@@ -5,6 +5,7 @@ Run from the repository root in WSL with python3 -B tests/setup_test.py.
 import ctypes as c
 import hashlib
 from http.client import HTTPConnection
+from io import BytesIO
 import os
 from pathlib import Path
 import socket
@@ -12,14 +13,27 @@ import struct
 import subprocess
 import tempfile
 import time
+from zipfile import ZipFile, ZIP_DEFLATED
+import zlib
 
 
 class Status(c.Structure):
     _fields_ = [
         ("host", c.c_char * 64), ("key", c.c_char * 8), ("port", c.c_uint),
         ("received", c.c_uint64), ("total", c.c_uint64), ("message", c.c_char * 128),
-        ("complete", c.c_int), ("failed", c.c_int)
+        ("complete", c.c_int), ("failed", c.c_int), ("pack_only", c.c_int)
     ]
+
+
+def png_pack(color):
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">2I5B", 2, 2, 8, 6, 0, 0, 0)) +
+           chunk(b"IDAT", zlib.compress((b"\0" + bytes(color) * 2) * 2)) + chunk(b"IEND", b""))
+    out = BytesIO()
+    with ZipFile(out, "w", ZIP_DEFLATED) as pack:
+        pack.writestr("GM4/test/tex1_2x2_0123456789abcdef_14.png", png)
+    return out.getvalue()
 
 
 def digest(path):
@@ -38,22 +52,25 @@ def test(directory, iso):
                     "tests/setup_boot.c", *sorted(Path("src").glob("*.c")),
                     "-o", so], check=True, env=env)
     server = c.CDLL(str(so))
-    server.setup_start.argtypes = [c.c_char_p]
+    server.setup_start.argtypes = server.setup_start_pack.argtypes = [c.c_char_p]
     server.setup_valid_disc.argtypes = [c.c_char_p]
     server.setup_poll.argtypes = [c.POINTER(Status)]
     server.setup_poll.restype = server.setup_stop.restype = None
     server.app_init.argtypes = [c.c_char_p,c.c_char_p,c.c_uint]
     server.app_init.restype = server.app_shutdown.restype = None
+    server.open_pack_menu.restype = server.close_pack_menu.restype = None
 
     def poll():
         data = Status()
         server.setup_poll(c.byref(data))
         return data
 
-    def start():
-        assert server.setup_start(bytes(directory)), poll().message
+    def start(pack_only=False):
+        launch = server.setup_start_pack if pack_only else server.setup_start
+        assert launch(bytes(directory)), poll().message
         state = poll()
         assert not state.failed and not state.complete
+        assert state.pack_only == pack_only
         assert state.host == b"127.0.0.1" and state.key.isdigit() and len(state.key) == 6
         return (state.host.decode(), state.port), state.key.decode()
 
@@ -69,6 +86,8 @@ def test(directory, iso):
 
     image = directory / "game.iso"
     part = directory / "game.iso.part"
+    textures = directory / "textures.zip"
+    temp = directory / "textures.zip.part"
     try:
         assert not server.setup_valid_disc(bytes(image))
         assert server.setup_valid_disc(bytes(iso))
@@ -100,12 +119,22 @@ def test(directory, iso):
         assert not server.setup_valid_disc(bytes(image)), "invalid file extent"
         image.write_bytes(b"old incomplete file")
         address, key = start()
-        assert request("GET", "/")[0] == 200
+        assert b'<body data-pack-only="0">' in request("GET", "/")[1]
         assert b"<!doctype html>" in request("GET", "/?key=" + key)[1]
         assert request("GET", "/game.iso")[0] == 404
         assert request("POST", "/check?key=bad")[0] == 403
         assert request("POST", "/check?key=" + key)[0] == 200
         assert request("PUT", "/iso?key=bad", b"wrong PIN")[0] == 403
+        assert request("PUT", "/pack?key=bad", b"wrong PIN")[0] == 403
+        assert request("GET", "/textures.zip")[0] == 404
+        dest = "/pack?key=" + key
+        assert request("PUT", dest, b"", 1459978241)[0] == 413
+        assert request("PUT", dest, b"not a ZIP")[0] == 422
+        assert not textures.exists() and not temp.exists()
+        red = png_pack((255, 0, 0, 255))
+        assert request("PUT", dest, red)[0] == 200
+        assert textures.read_bytes() == red and not temp.exists()
+        assert not poll().complete and image.read_bytes() == b"old incomplete file"
         target = "/iso?key=" + key
         assert request("PUT", target, b"not an ISO")[0] == 422
         assert request("PUT", target, b"", 1459978241)[0] == 413
@@ -164,6 +193,49 @@ def test(directory, iso):
         assert server.setup_start(bytes(directory))
         assert poll().complete and not poll().port
         print(f"Validated {result.total:,} bytes, SHA-256 match, next launch skipped setup")
+        # Cancelling from a live pack session keeps the installed ZIP intact.
+        address, key = start(pack_only=True)
+        with socket.create_connection(address, timeout=8) as client:
+            client.sendall(f"PUT /pack?key={key} HTTP/1.1\r\nContent-Length: 500\r\n\r\nPK".encode())
+            for _ in range(100):
+                if poll().received:
+                    break
+                time.sleep(.01)
+            assert poll().received == 2
+            before = time.monotonic()
+            server.setup_stop()
+            assert time.monotonic() - before < 2
+        assert textures.read_bytes() == red and not temp.exists()
+        # From settings, only a validated pack can replace the installed one.
+        server.app_init(bytes(directory/"empty"),bytes(directory),60)
+        assert server.boot_tick() == 3
+        server.open_pack_menu()
+        state = poll()
+        assert state.pack_only and not state.failed and not state.complete and state.port
+        address, key = (state.host.decode(), state.port), state.key.decode()
+        assert b'<body data-pack-only="1">' in request("GET", "/")[1]
+        assert request("PUT", "/iso?key=" + key, b"no disc changes")[0] == 404
+        dest = "/pack?key=" + key
+        assert request("PUT", dest, red[:-3])[0] == 422
+        assert textures.read_bytes() == red and not temp.exists() and not poll().complete
+        with socket.create_connection(address, timeout=8) as client:
+            client.sendall(f"PUT {dest} HTTP/1.1\r\nContent-Length: 500\r\n\r\nPK".encode())
+            client.shutdown(socket.SHUT_WR)
+            assert b"400 Bad Request" in client.recv(512)
+        assert textures.read_bytes() == red and not temp.exists()
+        green = png_pack((0, 255, 0, 255))
+        assert request("PUT", dest, green)[0] == 200
+        for _ in range(100):
+            if poll().complete:
+                break
+            time.sleep(.01)
+        assert poll().complete and poll().pack_only and not temp.exists()
+        assert textures.read_bytes() == green and digest(image) == digest(iso)
+        server.close_pack_menu()
+        assert server.boot_tick() == 3
+        assert "hd_textures = 1" in (directory/"port-settings.ini").read_text()
+        server.app_shutdown()
+        print("Optional pack upload, pack-only mode, interrupted and verified replacement passed")
     finally:
         server.setup_stop()
 

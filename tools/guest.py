@@ -157,7 +157,9 @@ def compile_guest(target, jobs, config, opengl=False):
     units = generated_sources()
     if not units:
         raise SystemExit("Run prepare first")
-    units += [p for p in sorted(RT.rglob("*.cpp")) if p.stem not in skip]
+    texture = out / "gx" / "texture.cpp"
+    run(sys.executable, "-B", "tools/texture_patch.py", texture)
+    units += [texture if p == RT/"gx/texture.cpp" else p for p in sorted(RT.rglob("*.cpp")) if p.stem not in skip]
     units += sorted(p for p in Path("guest").glob("*.cpp") if not p.name.startswith("gl_"))
     graphics = []
     if opengl:
@@ -172,7 +174,8 @@ def compile_guest(target, jobs, config, opengl=False):
     else:
         units.append(Path("platform/gcn_sound.cpp"))
     headers = [*RT.rglob("*.h"), *GEN.glob("*.h")]
-    private = [*Path("guest").glob("*.h"), Path("src/app.h"), Path("src/sound.h"), Path("src/guest.h")]
+    private = [*Path("guest").glob("*.h"), Path("src/app.h"), Path("src/sound.h"), Path("src/guest.h"),
+               Path("src/texpack.h"), *Path("src/third_party").glob("*.h")]
     if opengl:
         private += [generated/"shader_keys.h", Path("platform/gl_display.h")]
     common_time = max(p.stat().st_mtime_ns for p in headers)
@@ -184,6 +187,8 @@ def compile_guest(target, jobs, config, opengl=False):
         if opengl and (p in graphics or p.name == "bridge.cpp"):
             cmd += ["-DMKDD_OPENGL", "-Iguest", "-Iplatform", "-I"+str(RT/"gx"),
                     "-I"+str(RT/"gx/glad/include"), "-I"+str(generated)]
+        if p == texture:
+            cmd += ["-Iguest"]
         if p.name == "raster.cpp":
             if target == "ps5" or (Path("/proc/cpuinfo").exists() and
                                     "avx2" in Path("/proc/cpuinfo").read_text().split()):
@@ -193,7 +198,7 @@ def compile_guest(target, jobs, config, opengl=False):
         obj = out / (p.stem + ".o")
         key = obj.with_suffix(".args")
         signature = repr(cmd)
-        changed = max(p.stat().st_mtime_ns, common_time, private_time if p in graphics or
+        changed = max(p.stat().st_mtime_ns, common_time, private_time if p == texture or p in graphics or
                       p.parts[0] in ("guest", "platform") else 0)
         if p.name == "player_icons.cpp":
             changed = max(changed, controller.stat().st_mtime_ns)

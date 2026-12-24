@@ -89,6 +89,20 @@ def generate(source, header):
     patch('        g_render_frame++;', '        if (!gl_render::replay) g_render_frame++;')
     patch('        evict_textures(b);', '        if (!gl_render::replay) evict_textures(b);')
     patch('        upload_textures(b);', '        if (!gl_render::replay) upload_textures(b);')
+    # HD textures arrive asynchronously under an existing GX ID. Release the
+    # old GL object and avoid expanding native BC7 blocks on the CPU.
+    patch('#include "gl_gx.h"', '#include "gl_gx.h"\n#include "hd.h"')
+    patch('    g_textures[t.id] = g;', '''    auto old=g_textures.find(t.id);
+    if (old!=g_textures.end()) glDeleteTextures(1,&old->second.tex);
+    g_textures[t.id] = g;''')
+    patch('        glTexImage2D(GL_TEXTURE_2D, (GLint)l, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, t.levels[l].data());',
+          '''        if (hd::compressed(t))
+            glCompressedTexImage2D(GL_TEXTURE_2D,(GLint)l,0x8e8c /* RGBA BPTC UNORM */,w,h,0,
+                                   (GLsizei)(t.levels[l].size()*4),t.levels[l].data());
+        else
+            glTexImage2D(GL_TEXTURE_2D,(GLint)l,GL_RGBA8,w,h,0,GL_RGBA,GL_UNSIGNED_BYTE,t.levels[l].data());''')
+    patch('    if (dump) {\n        std::vector<uint8_t> px((size_t)t.width',
+          '    if (dump && !hd::compressed(t)) {\n        std::vector<uint8_t> px((size_t)t.width')
     patch('glBufferData(GL_ARRAY_BUFFER, b.packed.size(), b.packed.data(), GL_STREAM_DRAW);',
           '''glBufferData(GL_ARRAY_BUFFER, b.packed.size(),
                      gl_render::mid_vertices ? gl_render::mid_vertices : b.packed.data(), GL_STREAM_DRAW);''')

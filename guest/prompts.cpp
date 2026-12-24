@@ -174,6 +174,12 @@ bool is_diagram(const gx::TexData &t) {
     return t.width==176 && t.height==128 && t.hash==0xa3b625e5d8f95423ULL;
 }
 
+bool is_button(const gx::TexData &t) {
+    for (const auto &s:sprites)
+        if (t.hash==s.hash && t.width==s.w && t.height==s.h) return true;
+    return false;
+}
+
 void apply(gx::Batch &batch,int height) {
     // Only the receiver (or the synchronous fallback) consumes batches.
     static Guides guides;

@@ -40,11 +40,20 @@ input::placeholder{color:#8293aa}
 input:focus-visible,button:focus-visible{outline:3px solid #3883ef;outline-offset:3px}
 button{cursor:pointer;font-weight:700;justify-content:center;gap:10px;border:none;border-radius:12px;min-height:48px;padding:12px}
 button:disabled{cursor:default}
-#drop{padding:22px 14px;width:100%;flex-direction:column;gap:4px;background:#f2f7ff;color:#1c55c4;border:2px dashed #a9c4ef}
-#drop:hover:not(:disabled),#drop.over{background:#e5f0ff;border-color:var(--blue)}
-#drop svg{margin-bottom:4px}
-#drop small{font-weight:450}
-#filename{max-width:100%;overflow-wrap:anywhere}
+.drop{padding:16px 14px;width:100%;flex-direction:column;gap:4px;background:#f2f7ff;color:#1c55c4;border:2px dashed #a9c4ef}
+.drop:hover:not(:disabled),.drop.over{background:#e5f0ff;border-color:var(--blue)}
+.drop small{font-weight:450}
+.drop span{max-width:100%;overflow-wrap:anywhere}
+.pack-head{display:flex;align-items:center;gap:10px;margin:20px 0 6px}
+.pack-head small{padding:2px 9px;border-radius:9px;font-size:12px;background:#edf1fa}
+#remove{margin-left:auto;padding:0 4px;min-height:32px;color:var(--blue);font-size:14px;background:white}
+#formats{font-size:14px;margin-bottom:12px}
+#zip{flex-direction:row;justify-content:start;text-align:left;gap:14px;padding:12px 16px}
+#zip svg{flex:none}
+#zip small{display:block}
+#zip.loaded{background:#edfcf4;color:#147854;border-color:#9ad9bf}
+body[data-pack-only="1"] .disc,body[data-pack-only="0"] .pack{display:none}
+body[data-pack-only="1"] #zip{padding:22px 16px}
 #send{background:var(--blue);color:white;margin-top:18px;width:100%;min-height:52px}
 #send:hover:not(:disabled){background:#184db3}
 #send:disabled{color:#556682;background:#dde6f3}
@@ -71,7 +80,7 @@ progress::-webkit-progress-value{background:var(--blue)}
 }
 </style>
 </head>
-<body>
+<body data-pack-only="0">
 <main>
   <header>
     <div class="brand"><span class="series">Mario Kart</span>Double Dash<b>!!</b></div>
@@ -79,15 +88,21 @@ progress::-webkit-progress-value{background:var(--blue)}
   </header>
   <section><div class="content">
     <form id="setup" novalidate>
-      <h1>Add your game disc</h1>
-      <p>Use your North American GameCube ISO <b>(GM4E01)</b>.</p>
-      <noscript>Enable JavaScript to send the ISO to your console.</noscript>
+      <div class="disc">
+        <h1>Add your game disc</h1>
+        <p>Use your North American GameCube ISO <b>(GM4E01)</b>.</p>
+      </div>
+      <div class="pack">
+        <h1>Add HD textures</h1>
+        <p>The new pack replaces your current one after verification. Your game disc and saves stay on your PS5.</p>
+      </div>
+      <noscript>Enable JavaScript to send files to your console.</noscript>
       <div class="row">
         <div><label for="code">TV code</label><small id="hint">Six digits on your PS5 screen</small></div>
         <input type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required id="code" aria-describedby="hint" placeholder="000000">
       </div>
       <input type="file" id="picker" accept=".iso" hidden>
-      <button type="button" id="drop">
+      <button type="button" id="drop" class="disc drop">
         <svg width="44" height="44" viewBox="0 0 48 48" fill="none" aria-hidden="true">
           <circle cx="24" cy="24" r="21" fill="#dfebff" stroke="currentColor" stroke-width="2.5"/>
           <path d="M10 24a14 14 0 0 1 14-14m14 14a14 14 0 0 1-14 14" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
@@ -95,6 +110,18 @@ progress::-webkit-progress-value{background:var(--blue)}
         </svg>
         <span id="filename">Choose an ISO file</span>
         <small id="filehint">or drop it here</small>
+      </button>
+      <div class="disc pack-head">
+        <b>HD textures</b><small>Optional</small>
+        <button id="remove" type="button" hidden>Remove</button>
+      </div>
+      <p id="formats">Choose one Dolphin ZIP with <b>DDS</b> (BC7, recommended) or <b>PNG</b> textures. Keep the ZIP compressed.</p>
+      <input type="file" id="zip-picker" accept=".zip" hidden>
+      <button type="button" id="zip" class="drop" aria-describedby="formats">
+        <svg width="34" height="34" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+          <path d="m16 3 13 7-13 7L3 10Z" fill="#dfebff"/><path d="m3 16 13 7 13-7M3 22l13 7 13-7"/>
+        </svg>
+        <span><span id="zip-name">Choose a texture ZIP</span><small id="zip-hint">or drop it here</small></span>
       </button>
       <p id="error" role="alert" hidden></p>
       <button id="send" type="submit" disabled>Send to PS5
@@ -111,7 +138,7 @@ progress::-webkit-progress-value{background:var(--blue)}
       <svg width="54" height="54" viewBox="0 0 54 54" fill="none" aria-hidden="true">
         <circle cx="27" cy="27" r="26" fill="#deffe9"/><path d="m14 27 9 9 17-18" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
       </svg>
-      <h1>Disc verified</h1><p>Continue on your PS5. You can close this tab.</p>
+      <h1 id="done-title">Disc verified</h1><p id="done-copy">Continue on your PS5. You can close this tab.</p>
     </div>
   </div></section>
   <p class="foot">
@@ -122,102 +149,128 @@ progress::-webkit-progress-value{background:var(--blue)}
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
-const code = $('code'), picker = $('picker'), drop = $('drop'), send = $('send');
+const code = $('code'), send = $('send');
+const packOnly = document.body.dataset.packOnly === '1';
 const query = new URLSearchParams(location.search).get('key');
 const valid = pin => /^[0-9]{6}$/.test(pin);
 if (valid(query)) {
   code.value = query;
   history.replaceState(null, '', location.pathname);
 }
-let file = null, selection = 0, active = null, complete = false;
 const mb = n => (n / 1e6).toFixed(1) + ' MB';
+let active = null, complete = false, installed = false;
+const iso = {name: 'disc', path: '/iso', picker: $('picker'), drop: $('drop'),
+             title: $('filename'), hint: $('filehint'), original: 'Choose an ISO file', revision: 0};
+const pack = {name: 'texture pack', path: '/pack', picker: $('zip-picker'), drop: $('zip'),
+              title: $('zip-name'), hint: $('zip-hint'), original: 'Choose a texture ZIP', revision: 0};
 
 function error(text) {
   $('error').textContent = text;
   $('error').hidden = !text;
 }
 function refresh() {
-  send.disabled = !file || !valid(code.value) || !!active;
-  send.hidden = code.disabled = drop.disabled = !!active;
+  send.disabled = !valid(code.value) || !!active || iso.pending || pack.pending ||
+                  !(packOnly ? pack.file : iso.file);
+  send.hidden = code.disabled = iso.drop.disabled = pack.drop.disabled = !!active;
+  $('remove').hidden = !pack.file || !!active;
   $('transfer').hidden = !active;
 }
-function chooseLabel(title, hint) {
-  $('filename').textContent = title;
-  $('filehint').textContent = hint;
-}
-async function select(files) {
-  if (active || complete || !files.length) return;
-  const id = ++selection;
-  const candidate = files[0];
-  file = null;
-  refresh();
+function clear(field) {
+  ++field.revision;
+  field.file = null;
+  field.pending = false;
+  const saved = field === pack && installed;
+  field.title.textContent = saved ? 'Texture pack installed' : field.original;
+  field.hint.textContent = saved ? 'Choose another ZIP to replace it' : 'or drop it here';
+  field.drop.classList.toggle('loaded', saved);
   error('');
-  chooseLabel('Checking file…', 'Reading the disc header on this device');
-  let problem = '';
-  if (files.length !== 1) problem = 'Choose one ISO at a time.';
-  else if (!/\.iso$/i.test(candidate.name)) problem = 'Choose an uncompressed .iso file.';
-  else if (candidate.size > 1459978240 || candidate.size < 0x440) problem = 'This size does not match a GameCube disc. Choose a complete ISO.';
-  else {
-    try {
-      const bytes = await candidate.slice(0, 0x440).arrayBuffer();
-      const view = new DataView(bytes);
-      const disc = String.fromCharCode(...new Uint8Array(bytes, 0, 6));
-      if (disc !== 'GM4E01' || view.getUint16(6) !== 0 || view.getUint32(28) !== 0xc2339f3d) {
-        problem = 'Choose the North American Double Dash!! ISO (GM4E01).';
-      } else if (view.getUint32(0x420) + 3572640 > candidate.size ||
-                 view.getUint32(0x424) + view.getUint32(0x428) > candidate.size) {
-        problem = 'This ISO looks incomplete. Choose a complete copy of your disc.';
-      }
-    } catch {
-      problem = 'This device could not read the ISO. Choose the file again.';
-    }
-  }
-  if (id !== selection) return;
-  if (problem) {
-    chooseLabel('Choose an ISO file', 'or drop it here');
-    error(problem);
+  refresh();
+}
+async function validate(field, file) {
+  if (field === pack ? !/\.zip$/i.test(file.name) : !/\.iso$/i.test(file.name))
+    return field === pack ? 'Choose a .zip texture pack.' : 'Choose an uncompressed .iso file.';
+  if (file.size > 1459978240) return 'Choose a file up to 1,459,978,240 bytes.';
+  const bytes = await file.slice(0, 0x440).arrayBuffer();
+  const view = new DataView(bytes);
+  if (field === pack) {
+    if (file.size < 22 || view.getUint32(0) !== 0x504b0304)
+      return 'This file does not look like a ZIP. Choose the original compressed pack.';
   } else {
-    file = candidate;
-    chooseLabel(file.name, mb(file.size) + ' · Choose another file');
-    if (!valid(code.value)) code.focus();
+    if (file.size < 0x440 || String.fromCharCode(...new Uint8Array(bytes, 0, 6)) !== 'GM4E01' ||
+        view.getUint16(6) !== 0 || view.getUint32(28) !== 0xc2339f3d)
+      return 'Choose the North American Double Dash!! ISO (GM4E01).';
+    if (view.getUint32(0x420) + 3572640 > file.size ||
+        view.getUint32(0x424) + view.getUint32(0x428) > file.size)
+      return 'This ISO looks incomplete. Choose a complete copy of your disc.';
   }
+}
+async function select(field, files) {
+  if (active || complete || !files.length) return;
+  const file = files[0], count = files.length;
+  clear(field);
+  const id = field.revision;
+  field.pending = true;
+  field.title.textContent = 'Checking file…';
+  field.hint.textContent = 'Reading the header on this device';
+  refresh();
+  let problem;
+  try {
+    problem = count === 1 ? await validate(field, file) : 'Choose one file at a time.';
+  } catch {
+    problem = 'This device could not read the file. Choose it again.';
+  }
+  if (id !== field.revision) return;
+  field.pending = false;
+  if (problem) {
+    clear(field);
+    error(problem);
+    return;
+  }
+  field.file = file;
+  field.drop.classList.remove('loaded');
+  field.title.textContent = file.name;
+  field.hint.textContent = mb(file.size) + ' · Choose another file';
+  if (!valid(code.value)) code.focus();
   refresh();
 }
 code.addEventListener('input', () => {
   code.value = code.value.replace(/[^0-9]/g, '');
-  if (file) error('');
+  error('');
   refresh();
 });
-drop.onclick = () => picker.click();
-picker.onchange = () => { select(picker.files); picker.value = ''; };
+for (const field of packOnly ? [pack] : [iso, pack]) {
+  field.drop.onclick = () => field.picker.click();
+  field.picker.onchange = () => { select(field, field.picker.files); field.picker.value = ''; };
+  field.drop.ondragover = () => { if (!active) field.drop.classList.add('over'); };
+  field.drop.ondragleave = () => field.drop.classList.remove('over');
+  field.drop.ondrop = event => {
+    event.preventDefault();
+    field.drop.classList.remove('over');
+    select(field, event.dataTransfer.files);
+  };
+}
 document.ondragover = event => event.preventDefault();
 document.ondrop = event => event.preventDefault();
-drop.ondragover = () => { if (!active) drop.classList.add('over'); };
-drop.ondragleave = () => drop.classList.remove('over');
-drop.ondrop = event => {
-  event.preventDefault();
-  drop.classList.remove('over');
-  select(event.dataTransfer.files);
-};
 window.addEventListener('beforeunload', event => {
   if (active) { event.preventDefault(); event.returnValue = ''; }
 });
+$('remove').onclick = () => clear(pack);
 $('cancel').onclick = () => { if (active) active.abort(); };
 $('setup').onsubmit = event => {
   event.preventDefault();
-  if (active || complete || !file || !valid(code.value)) return;
-  // Confirm the TV code before sending any ISO bytes. Browsers can lose an
-  // early HTTP rejection when a large request is still writing to the socket.
-  transfer(true);
+  if (!complete && !send.disabled) transfer(null);
 };
-function transfer(checkCode) {
+
+// Check the TV code before sending any file. First setup saves the optional
+// pack first because accepting the disc closes the listener and boots the game.
+function transfer(field) {
   const request = new XMLHttpRequest();
   active = request;
   error('');
   refresh();
   $('cancel').hidden = false;
-  $('phase').textContent = checkCode ? 'Checking TV code' : 'Sending to PS5';
-  $('details').textContent = 'Keep this tab open until your PS5 verifies the disc.';
+  $('phase').textContent = field ? 'Sending ' + field.name : 'Checking TV code';
+  $('details').textContent = 'Keep this tab open until verification finishes.';
   $('bar').value = 0;
   $('percent').textContent = '0%';
   function failed(message) {
@@ -227,49 +280,53 @@ function transfer(checkCode) {
     error(message);
     if (request.status === 403) { code.focus(); code.select(); }
   }
-  if (!checkCode) request.upload.onprogress = event => {
+  if (field) request.upload.onprogress = event => {
     if (active !== request) return;
-    const percent = Math.min(100, Math.floor(100 * event.loaded / file.size));
+    const percent = Math.min(100, Math.floor(100 * event.loaded / field.file.size));
     $('bar').value = percent;
     $('percent').textContent = percent + '%';
-    $('details').textContent = mb(event.loaded) + ' of ' + mb(file.size) + ' · Keep this tab open.';
+    $('details').textContent = mb(event.loaded) + ' of ' + mb(field.file.size) + ' · Keep this tab open.';
   };
-  if (!checkCode) request.upload.onload = () => {
+  if (field) request.upload.onload = () => {
     if (active !== request) return;
     $('cancel').hidden = true;
     $('percent').textContent = '100%';
     $('bar').value = 100;
-    $('phase').textContent = 'Verifying disc';
-    $('details').textContent = 'Keep this tab open while your PS5 checks the ISO.';
+    $('phase').textContent = 'Verifying ' + field.name;
+    $('details').textContent = field === pack && !packOnly ?
+      'Your disc will transfer automatically once the pack is verified.' :
+      'Keep this tab open while your PS5 checks the file.';
   };
   request.onload = () => {
     if (active !== request) return;
-    if (request.status >= 200 && request.status < 300) {
-      if (checkCode) return transfer(false);
-      complete = true;
-      active = file = null;
-      $('setup').hidden = true;
-      $('done').hidden = false;
-      $('done').focus();
-    } else {
+    if (request.status < 200 || request.status >= 300) {
       const body = request.responseText.trim().slice(0, 240);
-      failed(body || 'The PS5 rejected the upload. Check the TV code and ISO, then try again.');
+      return failed(body || 'The PS5 rejected the upload. Check the TV code and file, then try again.');
     }
+    if (!field) return transfer(pack.file ? pack : iso);
+    if (field === pack) {
+      installed = true;
+      clear(pack);
+      if (!packOnly) return transfer(iso);
+      $('done-title').textContent = 'Texture pack installed';
+      $('done-copy').textContent = 'Press Circle on your controller and restart Double Dash!! to use the pack. You can turn off HD textures in Graphics settings.';
+    } else if (installed) {
+      $('done-title').textContent = 'Disc and textures verified';
+    }
+    complete = true;
+    active = iso.file = null;
+    $('setup').hidden = true;
+    $('done').hidden = false;
+    $('done').focus();
   };
-  request.onabort = () => failed('Transfer cancelled. You can send the ISO again.');
+  request.onabort = () => failed('Transfer cancelled. You can send the file again.');
   request.onerror = request.ontimeout = () =>
     failed('Connection interrupted. Check your TV. If setup is still open, reconnect to the same network and try again.');
   try {
-    if (checkCode) {
-      request.open('POST', '/check?key=' + code.value);
-      request.timeout = 15000;
-      request.send();
-    } else {
-      request.open('PUT', '/iso?key=' + code.value);
-      request.setRequestHeader('Content-Type', 'application/octet-stream');
-      request.timeout = 30 * 60 * 1000;
-      request.send(file);
-    }
+    request.open(field ? 'PUT' : 'POST', (field ? field.path : '/check') + '?key=' + code.value);
+    if (field) request.setRequestHeader('Content-Type', 'application/octet-stream');
+    request.timeout = field ? 30 * 60 * 1000 : 15000;
+    request.send(field ? field.file : null);
   } catch {
     failed('Could not start the transfer. Check the TV address and try again.');
   }

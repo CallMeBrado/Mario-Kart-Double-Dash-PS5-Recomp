@@ -22,7 +22,7 @@ static struct {
     char ini[512], image[512], data[512], log[512];
     int stage, sound;
     bool booted, blocked, first_frame;
-    bool test_start, setup_active;
+    bool test_start, setup_active, pack_setup;
     uint64_t test_time, capture_poll;
     unsigned test_step;
     struct {
@@ -349,6 +349,23 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
     uint32_t buttons = pads[0].connected ? pads[0].buttons : 0;
     unsigned pressed = buttons & ~app.previous;
     app.previous = buttons;
+    if (app.pack_setup) {
+        SetupStatus state;
+        setup_poll(&state);
+        if (!(pressed & (0x2000 | 0x100000))) {
+            if (state.failed && (pressed & 0x4000)) {
+                setup_start_pack(app.data);
+                setup_poll(&state);
+            }
+            setup_draw(dst, stride, &state);
+            return;
+        }
+        setup_stop();
+        setup_poll(&state);
+        if (state.complete) ui_pack_installed(&app.ui);
+        app.pack_setup = false;
+        app.ui.wait_release = 1;
+    }
     if (app.setup_active) {
         SetupStatus state;
         setup_poll(&state);
@@ -365,6 +382,11 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
         begin_game();
     }
     int consume = ui_input(&app.ui, buttons, now);
+    if (app.ui.upload_pack) {
+        app.ui.upload_pack = 0;
+        app.pack_setup = true;
+        setup_start_pack(app.data);
+    }
     app.stats.pad_mask = 0;
     for (unsigned i=0;i<4;++i)
         if (pads[i].connected) app.stats.pad_mask |= 1u<<i;
@@ -373,6 +395,8 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
     if (app.stage==LOADING && !app.booted) {
         if (app.test_start) app.test_time=now;
         record("Starting game");
+        app.ui.pack_installed = guest_texture_pack(app.data, app.ui.hd_textures) != 0;
+        app.ui.pack_active = app.ui.pack_installed && app.ui.hd_textures;
         record(app.stats.active_widescreen ? "Aspect 16:9" : "Aspect 4:3");
         app.sound = guest_boot(app.image, app.data, app.stats.active_height,
                                app.stats.active_widescreen);
@@ -464,7 +488,7 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
 }
 
 void app_shutdown(void) {
-    if (app.setup_active) setup_stop();
+    if (app.setup_active || app.pack_setup) setup_stop();
     reports_shutdown();
 #ifdef MKDD_GUEST
     if (app.booted) guest_shutdown();

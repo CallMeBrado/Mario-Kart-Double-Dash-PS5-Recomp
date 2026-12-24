@@ -33,18 +33,19 @@ void setup_draw(uint32_t *dst,int stride,const SetupStatus *s)
     label(1312,259,32,white,"PS5 setup");
     fill(dst,stride,260,330,1400,584,white);
     fill(dst,stride,260,330,1400,10,blue);
-    label(332,448,62,ink,"Add your game disc");
+    label(332,448,62,ink,s->pack_only ? "Add HD textures" : "Add your game disc");
     label(336,518,30,muted,"Open this address on a phone or computer on the same network as your PS5.");
     fill(dst,stride,334,573,872,164,0xffe7efff);
     fill(dst,stride,1230,573,356,164,yellow);
     label(368,624,24,blue,"BROWSER ADDRESS");
     label(1266,624,24,ink,"TV CODE");
     char address[100], info[160];
-    if (s->failed) snprintf(address,sizeof address,"Press Cross to retry");
+    if (s->complete) snprintf(address,sizeof address,"Texture pack installed");
+    else if (s->failed) snprintf(address,sizeof address,"Press Cross to retry");
     else if (!s->host[0]) snprintf(address,sizeof address,"Waiting for a network connection");
     else snprintf(address,sizeof address,"http://%s:%u",s->host,s->port);
     centered(dst,stride,770,698,51,820,ink,address);
-    centered(dst,stride,1408,698,57,318,ink,s->failed ? "------" : s->key);
+    centered(dst,stride,1408,698,57,318,ink,s->failed || s->complete ? "------" : s->key);
     if (s->total) {
         snprintf(info,sizeof info,"%s     %llu / %llu MB",s->message,
                  (unsigned long long)s->received/1000000,(unsigned long long)s->total/1000000);
@@ -52,8 +53,12 @@ void setup_draw(uint32_t *dst,int stride,const SetupStatus *s)
         fill(dst,stride,334,841,(int)(1252*s->received/s->total),12,blue);
     } else {
         snprintf(info,sizeof info,"%s",s->message);
-        label(336,862,24,muted,"Select your North American GameCube ISO (GM4E01). Play starts after verification.");
     }
+    if (s->pack_only)
+        label(336,893,24,muted,s->complete ? "Press Circle to go back." :
+              "Choose one ZIP with DDS or PNG textures. Press Circle to cancel.");
+    else if (!s->total)
+        label(336,862,24,muted,"Select your North American ISO (GM4E01). You can also add an optional texture pack.");
     label(336,808,29,ink,info);
     #undef label
 }

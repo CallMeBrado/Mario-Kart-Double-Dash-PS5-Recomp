@@ -10,14 +10,16 @@ typedef struct {
     unsigned port;
     uint64_t received, total;
     char message[128];
-    int complete;              /* data_dir/game.iso is ready to boot */
+    int complete;              /* disc ready, or pack installed in pack-only mode */
     int failed;                /* server unavailable, not a rejected file */
+    int pack_only;             /* opened from settings, no disc requests */
 } SetupStatus;
 
 int setup_valid_disc(const char *file);
 /* One setup session, controlled from the main thread. Returns 1 on success.
  * Poll for status or the reason for a startup failure. Stop before boot. */
 int setup_start(const char *data_dir);
+int setup_start_pack(const char *data_dir);
 void setup_poll(SetupStatus *out);
 void setup_stop(void);
 void setup_draw(uint32_t *dst, int stride, const SetupStatus *status);

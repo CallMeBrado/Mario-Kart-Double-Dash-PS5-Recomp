@@ -193,6 +193,30 @@ int main(int argc,char **argv) {
     assert((pixels[w*h/2+w*9/16]&255)==255 && b.packed==original);
     auto expected=pixels;
     assert(gl_render::submit(b) && read()==255 && pixels==expected);
+    // Replace a live RGBA texture ID with a native BC7 block. Ensure draws
+    // bind the new GL object even when the GX texture ID never changed.
+    GLint major=0,minor=0;
+    glGetIntegerv(GL_MAJOR_VERSION,&major);
+    glGetIntegerv(GL_MINOR_VERSION,&minor);
+    if (major>4 || (major==4 && minor>=2)) {
+        auto sample=frame(true,true);
+        sample_depth(sample);
+        auto &state=sample.states.back();
+        state.tex_id[0]=42;
+        state.tex_is_efb[0]=0;
+        state.tex_efb_fmt[0]=0;
+        state.bp[0x88]=3|(3<<10);
+        auto t=std::make_shared<gx::TexData>();
+        t->id=42;
+        t->width=t->height=4;
+        t->levels.emplace_back(16,0xffffffff);
+        sample.new_textures.push_back(t);
+        assert(gl_render::submit(sample) && read()==255);
+        t->levels[0]={0x40,0,0,0}; // mode 6, all endpoints black
+        assert(gl_render::submit(sample) && read()==0);
+        sample.new_textures.clear();
+        assert(gl_render::submit(sample) && read()==0);
+    }
     gl_render::shutdown();
     gl_display_shutdown();
     puts("GX OpenGL tests passed");

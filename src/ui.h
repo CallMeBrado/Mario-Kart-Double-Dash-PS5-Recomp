@@ -12,6 +12,7 @@ typedef struct {
     uint32_t previous;
     uint64_t touch_start_us, repeat_us;
     const char *ini_path;
+    int hd_textures, pack_installed, pack_active, pack_changed, upload_pack;
 } Ui;
 
 typedef struct {
@@ -34,6 +35,7 @@ static inline float ui_rendered_fps(const UiStats *stats)
 
 /* The caller owns ini_path for the lifetime of ui. NULL keeps changes in memory. */
 void ui_init(Ui *ui, const char *ini_path);
+void ui_pack_installed(Ui *ui);
 /* Poll with raw DualSense bits. A nonzero return consumes the pad for this tick. */
 int ui_input(Ui *ui, uint32_t buttons, uint64_t now_us);
 

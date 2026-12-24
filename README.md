@@ -4,6 +4,8 @@
 
 [Browser setup](docs/setup.md) / [Controls](docs/controls.md) / [Anonymous reports](docs/reports.md)
 
+**[HD textures](docs/setup.md#hd-texture-packs)** are optional. Add one Dolphin ZIP during first setup or hold the touchpad for a second and choose **System → Upload texture pack**. The PS5 supports BC7 DDS and 8-bit PNG packs. Use **Graphics → HD textures** to toggle the installed pack and restart to apply changes. The setup package contains neither a disc image nor a texture pack.
+
 **PS5 graphics** — The OpenGL build renders widescreen races at 2560×1440 or 3840×2160 on the console GPU. Hold the touchpad for a second, choose **Graphics → Render resolution**, then restart the title. For race interpolation, select the **120 fps** cap before restarting and check for a 120 Hz display. See [PS5 renderer tests](docs/ps5-rendering.md) for measured frame rates and test limits.
 
 This repository builds a native PS5 test title from a North American disc. Supply a supported ISO locally to build. The source repository excludes disc images, generated game code, binaries, captures, logs and saves.
@@ -168,6 +170,8 @@ wsl.exe -d PS5Build --exec sh tools/smoke.sh 60 56 4 1440
 The smoke test checks for visible game output, the expected clock range, the debug HUD, the in-game overlay and the player menu in longer multiplayer runs. Inspect the captures to confirm the chosen race and split-screen layout. The optional `menu` mode alternates stick directions with two to four virtual controllers and times the first rendered frame showing the expected player count. The `probe` mode exercises the one-time menu test with no physical input. The `race`, `grid` and `filters` modes check for a new result in the local log.
 
 ## Sources
+
+* [stb_image](https://github.com/nothings/stb/blob/1da9ade1e66195252114f5da497f244704a6c58d/stb_image.h) handles ZIP deflate streams and PNG decoding. [bcdec](https://github.com/iOrange/bcdec/blob/80859ed3b7afb1c527a2a99d70c61457bea72d0c/bcdec.h) decodes BC7 for renderers without native support. Both headers include their licenses under `src/third_party/`. Texture lookup follows [Dolphin's naming convention](https://github.com/dolphin-emu/dolphin/blob/master/Source/Core/VideoCommon/TextureInfo.cpp).
 
 * [Pokopia PS5 Recomp](https://github.com/CallMeBrado/Pokopia-PS5-Recomp/tree/bd1a2b5bbf982e08d6c2a446ea25989efb3f545b) provided the menu, fonts, HUD conventions, controller headers, builder and reporting reference. See [GPLv3](LICENSE) and the embedded font notice in `src/ui/osk_font.h`.
 * Ethan Nicholas's [mariokartdd-recomp](https://github.com/ethannicholas/mariokartdd-recomp/tree/3c56e8379e6eef2e5db7ad68908e6c24ced358de) and [gcn-recomp](https://github.com/ethannicholas/gcn-recomp/tree/8f55f2fc91d0d68ef7e25e3264a9fa2eeafe43a8) provide the game-specific analysis, translator and runtime. See the [MIT notice](docs/GCN-LICENSE.txt).

@@ -1,11 +1,21 @@
 /* Host-only game boundary for the browser integration test. */
 #include "guest.h"
 #include "setup.h"
+#include "texpack.h"
 #include <assert.h>
 #include <stdio.h>
 
 static unsigned starts;
 static uint32_t screen[1920*1080];
+unsigned guest_texture_pack(const char *dir, int enabled) {
+    char path[512];
+    snprintf(path,sizeof path,"%s/textures.zip",dir);
+    TexPack *p=texpack_open(path);
+    unsigned count=texpack_count(p);
+    texpack_close(p);
+    assert(enabled && count == 1);
+    return count;
+}
 int guest_boot(const char *image, const char *dir, int height, int widescreen) {
     (void)dir;
     assert(setup_valid_disc(image) && height==448 && widescreen);
@@ -24,11 +34,35 @@ FrameLayout guest_update(const AppPad pads[4], uint32_t *pixels, int stride, int
     return FRAME_STANDARD;
 }
 
-int boot_tick(void) {
+static void step(uint32_t buttons) {
     AppPad pads[4]={0};
+    pads[0]=(AppPad){buttons,128,128,128,128,0,0,1};
     static uint64_t now;
     now+=510000;
     app_frame(screen,1920,now,pads);
+}
+static void tap(uint32_t buttons) {
+    step(buttons);
+    step(0);
+}
+void open_pack_menu(void) {
+    // Hold touchpad, select System, then Upload texture pack.
+    step(0x100000);
+    step(0x100000);
+    tap(0x100000);
+    tap(0x800);
+    for (unsigned i=0;i<3;++i) tap(0x40);
+    tap(0x4000);
+    assert(screen[0]==0xff101e3b);
+}
+void close_pack_menu(void) {
+    step(0);
+    tap(0x2000);
+    tap(0x2000);
+    assert(screen[0]==0xffabcdef);
+}
+int boot_tick(void) {
+    step(0);
     if (!starts) {
         assert(screen[0]==0xff101e3b);
         FILE *out=fopen("build/preview/setup.bgra","wb");

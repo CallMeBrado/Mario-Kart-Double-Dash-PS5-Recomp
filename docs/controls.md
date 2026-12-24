@@ -1,6 +1,8 @@
 # DualSense controls
 
-Hold the first controller's touchpad for one second to open **Port settings**. Use L1 and R1 to switch tabs, Up and Down to select a row, and Left, Right or Cross to change it. Circle or a touchpad press closes the menu. Changes save immediately. Restart the title to apply changes to render resolution or widescreen.
+Hold the first controller's touchpad for one second to open **Port settings**. Use L1 and R1 to switch tabs, Up and Down to select a row, and Left, Right or Cross to change it. Circle or a touchpad press closes the menu. Changes save immediately. Restart the title to apply changes to render resolution, widescreen or HD textures.
+
+**Graphics → HD textures** switches an installed pack on or off. If the row says **Install...**, press Cross to open the uploader. Use **System → Upload texture pack** to [install or replace a ZIP from a browser](setup.md#hd-texture-packs). Press Circle when the transfer finishes and restart the game.
 
 **Graphics** offers a 30, 60 or 120 fps cap and native 448p, 720p, 900p, 1080p, 1296p, 1440p or 2160p rendering. New settings start at native 448p and 60 fps.
 

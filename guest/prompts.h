@@ -8,5 +8,6 @@ namespace prompts {
 constexpr uint32_t message_base=0x802eb000;
 void patch_messages(uint8_t *base);
 bool is_diagram(const gx::TexData &texture);
+bool is_button(const gx::TexData &texture);
 void apply(gx::Batch &batch, int height);
 }

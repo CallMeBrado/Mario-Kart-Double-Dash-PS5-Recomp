@@ -24,6 +24,17 @@ $cxx -Iguest tests/interpolate_test.cpp guest/interpolate.cpp -o "$out/interpola
 python3 -B tools/embed_controller.py
 $cxx -Iguest -Ibuild/art tests/player_icons_test.cpp guest/player_icons.cpp guest/prompts.cpp -o "$out/player_icons"
 "$out/player_icons"
+$cc tests/texpack_test.c src/texpack.c src/texpng.c -o "$out/texpack"
+"$out/texpack" "$out/texpack-$$.zip"
+$cxx -Iguest tests/texnames_test.cpp guest/texnames.cpp -o "$out/texnames"
+"$out/texnames"
+python3 -B tests/hd_fixture.py "$out/hd-data"
+for name in texpack texpng; do
+    clang -std=gnu11 -O2 -Isrc -c "src/$name.c" -o "$out/$name.o"
+done
+$cxx -Iguest -Ibuild/art tests/hd_test.cpp guest/hd.cpp guest/hd_image.cpp \
+    guest/player_icons.cpp guest/prompts.cpp "$out/texpack.o" "$out/texpng.o" -o "$out/hd_test"
+"$out/hd_test" "$out/hd-data"
 if grep -qw avx2 /proc/cpuinfo; then
     $cxx -mavx2 tests/tev_test.cpp -o "$out/tev_avx2"
     "$out/tev_avx2"

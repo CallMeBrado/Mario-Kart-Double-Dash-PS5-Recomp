@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "guest.h"
+#include "hd.h"
 #include "pads.h"
 #include "player_icons.h"
 #include "prompts.h"
@@ -8,6 +9,7 @@
 #ifdef MKDD_OPENGL
 #include "gl_display.h"
 #include "gl_render.h"
+#include <glad/gl.h>
 #include "interpolate.h"
 #include <cstdio>
 #endif
@@ -191,6 +193,16 @@ int guest_boot(const char *image, const char *data_dir, int height, int widescre
         return -1;
     }
     prompts::patch_messages(mem_ptr(prompts::message_base));
+    bool native_bc7=false;
+#ifdef MKDD_OPENGL
+    if (gpu && glCompressedTexImage2D) {
+        GLint major=0,minor=0;
+        glGetIntegerv(GL_MAJOR_VERSION,&major);
+        glGetIntegerv(GL_MINOR_VERSION,&minor);
+        native_bc7=major>4 || (major==4 && minor>=2);
+    }
+#endif
+    hd::start(native_bc7);
     feed.started=pthread_create(&feed.thread,nullptr,receive,nullptr)==0;
     bool sound = audio_open();
     threads_start_boot(entry);
@@ -220,6 +232,13 @@ FrameLayout guest_update(const AppPad pads[4], uint32_t *pixels, int stride, int
     auto batch=endpoint ? std::move(feed.endpoint) : latest(midpoint);
 #else
     auto batch=latest(midpoint);
+#endif
+    // Both renderers see the same stream. The interpolated endpoint reuses
+    // all resources uploaded with its midpoint.
+#ifdef MKDD_OPENGL
+    if (batch && !endpoint) hd::apply(*batch);
+#else
+    if (batch) hd::apply(*batch);
 #endif
     const auto ready=now ? now() : 0;
     bool submitted=false;
@@ -274,4 +293,5 @@ void guest_shutdown() {
     if (!gpu) raster::shutdown();
     audio_close();
     threads_request_quit();
+    hd::stop();
 }

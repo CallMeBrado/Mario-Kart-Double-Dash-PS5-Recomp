@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Local single-file setup. Uses the port range and address discovery approach
+/* Local ISO and texture pack setup. Uses the port and address discovery approach
  * from CallMeBrado/Pokopia-PS5-Recomp, gfx-bridge/setup_web.c. */
 #include "setup.h"
+#include "texpack.h"
 #include "random_bytes.h"
 #include "setup/page.h"
 #include <arpa/inet.h>
@@ -22,12 +23,17 @@
 /* One listener and one writer. No user-controlled filenames or file reads
  * over HTTP. The UI takes a snapshot instead of waiting for disk or network. */
 enum { BLOCK = 256 * 1024, HEAD_LIMIT = 8192 };
+typedef struct {
+    char path[512], part[512], target[32];
+} Destination;
+
 static struct {
     pthread_t thread;
     bool started;
     _Atomic bool stop;
     int listener;
-    char path[512], part[512], target[32], check[32];
+    Destination disc, pack;
+    char check[32];
     SetupStatus status;
 } server;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -127,15 +133,38 @@ static bool send_text(int fd, const char *text)
     return true;
 }
 
-static void reply(int fd, const char *code, const char *message)
+static void respond(int fd, const char *code, const char *message, bool html)
 {
     char head[512];
     snprintf(head, sizeof head,
              "HTTP/1.1 %s\r\nContent-Type: %s; charset=utf-8\r\nContent-Length: %zu\r\n"
              "Cache-Control: no-store\r\nConnection: close\r\nReferrer-Policy: no-referrer\r\n"
              "X-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\n\r\n",
-             code, message == setup_page ? "text/html" : "text/plain", strlen(message));
+             code, html ? "text/html" : "text/plain", strlen(message));
     if (send_text(fd, head)) send_text(fd, message);
+}
+
+static void reply(int fd, const char *code, const char *message)
+{
+    respond(fd, code, message, false);
+}
+
+static void page(int fd, char *buffer)
+{
+    /* The first request already knows the session type. Keep the PIN out
+     * of the page and use the same bundled HTML for both modes. */
+    _Static_assert(sizeof setup_page <= BLOCK, "Setup page exceeds transfer buffer");
+    memcpy(buffer, setup_page, sizeof setup_page);
+    if (server.status.pack_only) {
+        static const char flag[] = "<body data-pack-only=\"0\"";
+        char *p = strstr(buffer, flag);
+        if (!p) {
+            reply(fd, "500 Internal Server Error", "Setup page is incomplete.");
+            return;
+        }
+        p[sizeof flag - 3] = '1';
+    }
+    respond(fd, "200 OK", buffer, true);
 }
 
 typedef struct {
@@ -195,24 +224,31 @@ static bool read_header(int fd, Request *req, char *buffer)
     return req->buffered <= req->size;
 }
 
-static bool reject(int fd, const char *code, const char *message)
+static bool reject(int fd, const Destination *dst, const char *code, const char *message)
 {
-    remove(server.part);
+    remove(dst->part);
     update(message, 0, 0);
     reply(fd, code, message);
     return false;
 }
 
-static bool upload(int fd, const Request *r, char *buffer)
+static int cancelled(void)
 {
-    if (!r->size || r->size > SETUP_MAX_ISO) {
-        reply(fd, "413 Content Too Large", "Select an uncompressed GameCube ISO up to 1,459,978,240 bytes.");
+    return server.stop;
+}
+
+static bool upload(int fd, const Request *r, char *buffer, const Destination *dst)
+{
+    bool pack = dst == &server.pack;
+    if (!r->size || r->size > (pack ? TEXPACK_MAX_ZIP : SETUP_MAX_ISO)) {
+        reply(fd, "413 Content Too Large", pack ? "Select one texture ZIP up to 1,459,978,240 bytes."
+                                                : "Select an uncompressed GameCube ISO up to 1,459,978,240 bytes.");
         return false;
     }
-    FILE *file = fopen(server.part, "wb");
-    if (!file) return reject(fd, "507 Insufficient Storage", "Cannot open the temporary file. Check storage.");
+    FILE *file = fopen(dst->part, "wb");
+    if (!file) return reject(fd, dst, "507 Insufficient Storage", "Cannot open the temporary file. Check storage.");
     if (r->expect) send_text(fd, "HTTP/1.1 100 Continue\r\n\r\n");
-    update("Receiving ISO", 0, r->size);
+    update(pack ? "Receiving textures" : "Receiving ISO", 0, r->size);
     uint64_t written = 0;
     int n = (int)r->buffered;
     bool error = false;
@@ -226,18 +262,33 @@ static bool upload(int fd, const Request *r, char *buffer)
         n = 0;
     }
     if (fclose(file) || error)
-        return reject(fd, "507 Insufficient Storage", "Write failed. Check free space and retry.");
+        return reject(fd, dst, "507 Insufficient Storage", "Write failed. Check free space and retry.");
     if (written != r->size || server.stop)
-        return reject(fd, "400 Bad Request", "Transfer interrupted. Select the file again.");
-    update("Checking disc and game data", written, written);
-    if (!setup_valid_disc(server.part))
-        return reject(fd, "422 Unprocessable Content", "Use a complete, uncompressed US GM4E01 ISO.");
-    /* Never replace a valid game installed outside this session. */
-    if (setup_valid_disc(server.path)) remove(server.part);
-    else if (rename(server.part, server.path))
-        return reject(fd, "507 Insufficient Storage", "Could not save the ISO. Check storage and retry.");
-    reply(fd, "200 OK", "ISO validated. Starting the game.");
-    update("Starting game", written, written);
+        return reject(fd, dst, "400 Bad Request", "Transfer interrupted. Select the file again.");
+    if (pack) {
+        update("Checking textures", written, written);
+        int count = texpack_validate_until(dst->part, cancelled);
+        if (count <= 0 || server.stop)
+            return reject(fd, dst, "422 Unprocessable Content", "Use a valid Dolphin texture ZIP with BC7 DDS or PNG files.");
+        if (rename(dst->part, dst->path))
+            return reject(fd, dst, "507 Insufficient Storage", "Could not install the pack. Check storage and retry.");
+        char message[96];
+        snprintf(message, sizeof message, "%d textures installed. %s", count,
+                 server.status.pack_only ? "Restart the game to apply." : "Waiting for your ISO.");
+        reply(fd, "200 OK", message);
+        update(message, 0, 0);
+        if (!server.status.pack_only) return false;
+    } else {
+        update("Checking disc and game data", written, written);
+        if (!setup_valid_disc(dst->part) || server.stop)
+            return reject(fd, dst, "422 Unprocessable Content", "Use a complete, uncompressed US GM4E01 ISO.");
+        /* Never replace a valid game installed outside this session. */
+        if (setup_valid_disc(dst->path)) remove(dst->part);
+        else if (rename(dst->part, dst->path))
+            return reject(fd, dst, "507 Insufficient Storage", "Could not save the ISO. Check storage and retry.");
+        reply(fd, "200 OK", "ISO validated. Starting the game.");
+        update("Starting game", written, written);
+    }
     pthread_mutex_lock(&lock);
     server.status.complete = 1;
     pthread_mutex_unlock(&lock);
@@ -251,12 +302,14 @@ static bool handle(int fd, char *buffer)
         reply(fd, "400 Bad Request", "Invalid request.");
     else if (!strcmp(req.method, "GET") &&
              (!strcmp(req.path, "/") || !strncmp(req.path, "/?key=", 6)))
-        reply(fd, "200 OK", setup_page);
+        page(fd, buffer);
     /* Check a code before the browser starts sending a large request.
      * Closing a socket with unread upload bytes can hide the HTTP error. */
-    else if ((!strcmp(req.method, "PUT") && !strncmp(req.path, "/iso?", 5)) ||
+    else if ((!strcmp(req.method, "PUT") && (!strncmp(req.path, "/pack?", 6) ||
+              (!server.status.pack_only && !strncmp(req.path, "/iso?", 5)))) ||
              (!strcmp(req.method, "POST") && !strncmp(req.path, "/check?", 7) && !req.size)) {
-        if (!strcmp(req.path, server.target)) return upload(fd, &req, buffer);
+        if (!strcmp(req.path, server.pack.target)) return upload(fd, &req, buffer, &server.pack);
+        if (!strcmp(req.path, server.disc.target)) return upload(fd, &req, buffer, &server.disc);
         if (!strcmp(req.path, server.check)) reply(fd, "200 OK", "Code accepted.");
         else {
             reply(fd, "403 Forbidden", "Check the six-digit code shown on the console.");
@@ -304,20 +357,29 @@ static void *serve(void *unused)
     return NULL;
 }
 
-int setup_start(const char *data_dir)
+static bool destination(Destination *dst, const char *dir, const char *name)
+{
+    int len = snprintf(dst->part, sizeof dst->part, "%s/%s.part", dir, name);
+    if (len <= 0 || len >= (int)sizeof dst->part) return false;
+    snprintf(dst->path, sizeof dst->path, "%s/%s", dir, name);
+    return true;
+}
+
+static int start(const char *data_dir, bool pack_only)
 {
     setup_stop();
-    server.status = (SetupStatus){0};
+    server.status = (SetupStatus){.pack_only = pack_only};
     server.stop = false;
-    int len = snprintf(server.part, sizeof server.part, "%s/game.iso.part", data_dir);
-    if (len <= 0 || len >= (int)sizeof server.part) return unavailable("Invalid game directory.");
-    snprintf(server.path, sizeof server.path, "%s/game.iso", data_dir);
-    if (setup_valid_disc(server.path)) {
+    if (!destination(&server.disc, data_dir, "game.iso") ||
+        !destination(&server.pack, data_dir, "textures.zip"))
+        return unavailable("Invalid game directory.");
+    if (!pack_only && setup_valid_disc(server.disc.path)) {
         server.status.complete = 1;
         return 1;
     }
     if (!pin(server.status.key)) return unavailable("Could not create a setup code.");
-    snprintf(server.target, sizeof server.target, "/iso?key=%s", server.status.key);
+    snprintf(server.disc.target, sizeof server.disc.target, "/iso?key=%s", server.status.key);
+    snprintf(server.pack.target, sizeof server.pack.target, "/pack?key=%s", server.status.key);
     snprintf(server.check, sizeof server.check, "/check?key=%s", server.status.key);
     for (unsigned port = 8080; port < 8090; ++port) {
         int fd = socket(AF_INET, SOCK_STREAM, 0);
@@ -335,7 +397,7 @@ int setup_start(const char *data_dir)
         server.listener = fd;
         server.status.port = port;
         address();
-        update("Waiting for a disc image", 0, 0);
+        update(pack_only ? "Waiting for a texture pack" : "Waiting for a disc image", 0, 0);
         if (pthread_create(&server.thread, NULL, serve, NULL)) {
             close(fd);
             break;
@@ -344,6 +406,16 @@ int setup_start(const char *data_dir)
         return 1;
     }
     return unavailable("Setup could not start. Check the network and retry.");
+}
+
+int setup_start(const char *data_dir)
+{
+    return start(data_dir, false);
+}
+
+int setup_start_pack(const char *data_dir)
+{
+    return start(data_dir, true);
 }
 
 void setup_stop(void)

@@ -62,6 +62,11 @@ void fill(gx::TexData &texture,int height,bool diagram) {
 }
 }
 
+bool reserved(const gx::TexData &t) {
+    return t.hash==controller || prompts::is_diagram(t) || prompts::is_button(t) ||
+           t.hash==0x7f4deb11bc1383ceULL; // pause guide line texture
+}
+
 void apply(gx::Batch &batch, int height) {
     prompts::apply(batch,height);
     for (auto &tex:batch.new_textures) {
