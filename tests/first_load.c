@@ -120,12 +120,14 @@ int main(int argc, char **argv) {
     AppPad pads[4]={{0,128,128,128,128,0,0,1}};
     for (unsigned i=1;i<ports;++i) pads[i]=pads[0];
     int probe=argc>5 && !strcmp(argv[5],"probe2") ? 2 : argc>5 && !strcmp(argv[5],"probe");
-    int race=argc>5 && !strcmp(argv[5],"race");
+    int grid=argc>5 && !strcmp(argv[5],"grid");
+    int race=grid || (argc>5 && !strcmp(argv[5],"race"));
     const char *path=race ? "build/preview/race-test.once" : "build/preview/menu-test.once";
     if (probe || race) {
         FILE *marker=fopen(path,"w");
         assert(marker);
-        if (probe==2) fputc('2',marker);
+        if (grid) fputc('g',marker);
+        else if (probe==2) fputc('2',marker);
         else if (!race) memset(pads,0,sizeof pads);
         assert(!fclose(marker));
     }
@@ -148,7 +150,7 @@ int main(int argc, char **argv) {
             char line[256];
             ok=0;
             while (fgets(line,sizeof line,log))
-                if (strstr(line,"Single-player race ")) { fputs(line,stdout); ok=1; }
+                if (strstr(line,grid ? "Grid start " : "Single-player race ")) { fputs(line,stdout); ok=1; }
             fclose(log);
         }
         app_shutdown();

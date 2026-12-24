@@ -22,7 +22,9 @@ static struct {
     uint64_t test_time;
     unsigned test_step;
     struct {
-        bool active, second, race;
+        bool active, second, race, grid;
+        int steer;
+        uint64_t moving, slow_since, turn_until;
         uint64_t start, found, measure, last, longest;
         unsigned vi, gx, seen, slow;
     } menu;
@@ -61,9 +63,18 @@ static void begin_game(void) {
         }
     }
     n=snprintf(marker,sizeof marker,"%s/race-test.once",app.data);
-    if (n>0 && n<(int)sizeof marker && !remove(marker) && !app.menu.active) {
-        app.menu.active=app.menu.race=true;
-        record("One-shot single-player race test armed");
+    if (n>0 && n<(int)sizeof marker) {
+        FILE *f=fopen(marker,"rb");
+        if (f) {
+            int first=fgetc(f);
+            fclose(f);
+            if (!remove(marker) && !app.menu.active) {
+                app.menu.active=app.menu.race=true;
+                app.menu.grid=first=='g';
+                record(app.menu.grid ? "One-shot grid start test armed" :
+                                       "One-shot single-player race test armed");
+            }
+        }
     }
 #endif
 }
@@ -115,6 +126,7 @@ static bool menu_intro(AppPad pads[4], uint64_t now, bool consumed) {
             consumed=true;
     }
     unsigned limit=app.menu.found ? (race ? 58000 : 35000) : (race ? 46000 : 22000);
+    if (app.menu.grid) limit=app.menu.found ? 88000 : 40000;
     if (consumed || ms>limit) {
         app.menu.active=false;
         record(consumed ? "Test yielded to controller" : "Test timed out");
@@ -129,9 +141,49 @@ static bool menu_intro(AppPad pads[4], uint64_t now, bool consumed) {
         return true;
     }
     // Cross through the default choices, then accelerate only after the HUD appears.
-    bool cross=(ms>8500 && ms%1400<240) || (race && app.menu.found && ms>=42000);
-    pads[0]=(AppPad){cross ? 0x4000u : 0,128,128,128,128,0,0,1};
+    bool cross=(ms>8500 && ms%1400<240) ||
+               (race && app.menu.found && ms>=(app.menu.grid ? 35000 : 42000));
+    pads[0]=(AppPad){cross ? 0x4000u : 0,(uint8_t)(128+app.menu.steer),128,128,128,0,0,1};
     return true;
+}
+
+// Optional grid test only. Aim for the grey asphalt on Luigi Circuit
+// using a few rows above the kart, before the port draws its overlay.
+static int grid_steer(const uint32_t *pixels,int stride,int previous) {
+    int sum=0,count=0;
+    for (int y=365;y<=440;y+=15) for (int x=480;x<=1440;x+=8) {
+        uint32_t p=pixels[y*stride+x];
+        int r=(p>>16)&255,g=(p>>8)&255,b=p&255;
+        if (r>=55 && r<=102 && g>=r-12 && g<=r+5 && b>=r-20 && b<=r+2) {
+            sum+=x-960;
+            ++count;
+        }
+    }
+    if (count<20) return previous;
+    int aim=3*sum/(4*count);
+    if (aim>127) aim=127;
+    if (aim< -127) aim=-127;
+    return (3*previous+aim)/4;
+}
+
+static void grid_drive(const uint32_t *pixels,int stride,uint64_t now) {
+    // The first speedometer segment changes from grey to green at speed.
+    // Track that time separately so idling at a wall is visible in results.
+    uint32_t bar=pixels[950*stride+1415];
+    unsigned green=(bar>>8)&255;
+    if (green>150 && green>((bar>>16)&255)+60) {
+        if (app.menu.measure) app.menu.moving+=now-app.menu.last;
+        app.menu.slow_since=0;
+    } else if (!app.menu.slow_since) app.menu.slow_since=now;
+    if (now<app.menu.turn_until) return;
+    if (app.menu.slow_since && now-app.menu.slow_since>550000 &&
+        now-app.menu.start>40000000) {
+        app.menu.steer=app.menu.steer<0 ? -127 : 127;
+        app.menu.turn_until=now+1000000;
+        app.menu.slow_since=0;
+        return;
+    }
+    app.menu.steer=grid_steer(pixels,stride,app.menu.steer);
 }
 
 // Single-player TIME at top right and green LAP at bottom left, before overlays.
@@ -153,6 +205,8 @@ static void menu_progress(const uint32_t *pixels,int stride,uint64_t now,unsigne
     if (now-app.menu.start<(race ? 28000000u : 10000000u)) return;
     uint64_t settle=app.menu.second ? 1800000 : 1000000;
     if (race) {
+        if (app.menu.grid && now-app.menu.start>=35000000 && app.menu.found)
+            grid_drive(pixels,stride,now);
         // Verify both ends of the interval, but count every GX frame in between.
         if (!app.menu.measure && !race_hud(pixels,stride)) return;
     } else {
@@ -168,7 +222,8 @@ static void menu_progress(const uint32_t *pixels,int stride,uint64_t now,unsigne
         app.menu.found=now;
         record(race ? "Race HUD detected" : "Player selection detected");
     }
-    if (now-app.menu.found<settle || (race && now-app.menu.start<42000000)) return;
+    unsigned start=app.menu.grid ? 35000000 : 42000000;
+    if (now-app.menu.found<settle || (race && now-app.menu.start<start)) return;
     if (!app.menu.measure) {
         app.menu.measure=app.menu.last=now;
         app.menu.vi=vi;
@@ -179,7 +234,7 @@ static void menu_progress(const uint32_t *pixels,int stride,uint64_t now,unsigne
     app.menu.last=now;
     if (gap>app.menu.longest) app.menu.longest=gap;
     if (gap>21000) ++app.menu.slow;
-    if (elapsed<10000000) return;
+    if (elapsed<(app.menu.grid ? 45000000 : 10000000)) return;
     app.menu.active=false;
     if (race && !race_hud(pixels,stride)) {
         record("Race test lost HUD");
@@ -187,10 +242,15 @@ static void menu_progress(const uint32_t *pixels,int stride,uint64_t now,unsigne
     }
     char line[192];
     snprintf(line,sizeof line,"%s %up %u ms VI=%u GX=%u over21ms=%u longest_us=%u",
-             race ? "Single-player race" : "Player menu",app.stats.active_height,
+             app.menu.grid ? "Grid start" : race ? "Single-player race" : "Player menu",
+             app.stats.active_height,
              (unsigned)(elapsed/1000),vi-app.menu.vi,gx-app.menu.gx,
              app.menu.slow,(unsigned)app.menu.longest);
     record(line);
+    if (app.menu.grid) {
+        snprintf(line,sizeof line,"Grid speedometer active %u ms",(unsigned)(app.menu.moving/1000));
+        record(line);
+    }
 }
 
 // The boot test records only this game's own framebuffer. No network use.
