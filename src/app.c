@@ -19,7 +19,7 @@ static struct {
     int stage, sound;
     bool booted, blocked, first_frame;
     bool test_start, setup_active;
-    uint64_t test_time;
+    uint64_t test_time, capture_poll;
     unsigned test_step;
     struct {
         bool active, second, race, grid, filters;
@@ -258,8 +258,33 @@ static void menu_progress(const uint32_t *pixels,int stride,uint64_t now,unsigne
     }
 }
 
-// The boot test records only this game's own framebuffer. No network use.
+// Capture only the game's own output. Publish a completed file so a local
+// tools client never sees a partial image, even when the write is slow.
+static void save_frame(const uint32_t *pixels,int stride,const char *name) {
+    char path[512],tmp[512];
+    int n=snprintf(path,sizeof path,"%s/%s",app.data,name);
+    if (n<=0 || n+4>=(int)sizeof path) return;
+    snprintf(tmp,sizeof tmp,"%s.tmp",path);
+    FILE *file=fopen(tmp,"wb");
+    if (!file) {record("Capture open failed"); return;}
+    int ok=1;
+    if (stride==1920) ok=fwrite(pixels,4,1920*1080,file)==1920*1080;
+    else for (int y=0;y<1080 && ok;++y)
+        ok=fwrite(pixels+y*stride,4,1920,file)==1920;
+    if (fclose(file)) ok=0;
+    if (ok && rename(tmp,path)) ok=0;
+    if (!ok) remove(tmp);
+    record(ok ? "Local frame saved" : "Capture write failed");
+}
+
 static void boot_progress(const uint32_t *pixels, int stride, uint64_t now, unsigned vi, unsigned gx) {
+    if (now>=app.capture_poll) {
+        app.capture_poll=now+500000;
+        char marker[512];
+        int n=snprintf(marker,sizeof marker,"%s/capture.once",app.data);
+        if (n>0 && n<(int)sizeof marker && !remove(marker))
+            save_frame(pixels,stride,"capture.bgra");
+    }
     static const unsigned seconds[] = {1, 5, 15, 30};
     if (!app.test_time || app.test_step>=sizeof seconds/sizeof seconds[0] || now<app.test_time) return;
     unsigned due = seconds[app.test_step];
@@ -270,17 +295,7 @@ static void boot_progress(const uint32_t *pixels, int stride, uint64_t now, unsi
              due,vi,gx,app.stats.pad_mask,app.stats.audio_peak);
     record(line);
     if (due!=15 && due!=30) return;
-    char path[512];
-    int n=snprintf(path,sizeof path,"%s/boot-%u.bgra",app.data,due);
-    if (n<=0 || n>=(int)sizeof path) return;
-    FILE *file=fopen(path,"wb");
-    if (!file) {record("Capture open failed"); return;}
-    int ok=1;
-    if (stride==1920) ok=fwrite(pixels,4,1920*1080,file)==1920*1080;
-    else for (int y=0;y<1080 && ok;++y)
-        ok=fwrite(pixels+y*stride,4,1920,file)==1920;
-    if (fclose(file)) ok=0;
-    record(ok ? "Local frame saved" : "Capture write failed");
+    save_frame(pixels,stride,due==15 ? "boot-15.bgra" : "boot-30.bgra");
 }
 #endif
 

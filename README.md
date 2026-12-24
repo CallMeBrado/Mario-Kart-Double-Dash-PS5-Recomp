@@ -51,6 +51,8 @@ With the filters off, the interval from 30 to 40 seconds around the race start i
 
 For local startup diagnostics, `/data/mkdd/boot-test.once` requests counters and two game framebuffer captures at 15 and 30 seconds. The app consumes the marker before booting. Ordinary launches skip captures. Captures stay on the console unless manually retrieved.
 
+To inspect a specific scene while the game runs, create the empty marker `/data/mkdd/capture.once`. The game checks twice a second and consumes one request per capture. It replaces `/data/mkdd/capture.bgra` after the 1920×1080 BGRA frame is fully written. The file includes game and port overlays. Saving a frame can briefly pause rendering, so keep it separate from performance measurements. The reporting service never sends this file.
+
 The separate `/data/mkdd/menu-test.once` marker enables a one-time player-count test. It sends Cross during the intro and stops at player selection. A marker starting with the digit `2` adds one downward stick movement to highlight two players without confirming. Once the menu settles, the test records ten seconds of frame counts and gaps in `boot.log`. A button press or left stick movement cancels the test. This marker alone saves no images. Ordinary launches send no automatic inputs.
 
 Use `/data/mkdd/race-test.once` for the single-player check. The game presses Cross through the default choices, looks for TIME and LAP on the race HUD and holds acceleration from about 42 seconds after startup. It records ten seconds of game clock ticks, drawn frames and frame gaps in `boot.log`. Controller input cancels automation. The test stops within 58 seconds and leaves the game running. This marker saves no screenshots. Use only one automatic input test per launch.

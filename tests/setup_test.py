@@ -148,6 +148,17 @@ def test(directory, iso):
         assert digest(image) == digest(iso) and not part.exists()
         server.app_init(bytes(directory/"empty"),bytes(directory),60)
         assert server.boot_tick() == 2
+        marker, capture = directory / "capture.once", directory / "capture.bgra"
+        assert not capture.exists()
+        for _ in range(2):
+            marker.touch()
+            assert server.boot_tick() == 2 and not marker.exists()
+            assert capture.stat().st_size == 1920 * 1080 * 4
+            assert capture.read_bytes()[:4] == bytes.fromhex("efcdabff")
+            assert not (directory / "capture.bgra.tmp").exists()
+        capture.unlink()
+        assert server.boot_tick() == 2 and not capture.exists()
+        print("On-demand local capture and replacement passed")
         server.app_shutdown()
         # A repeat launch must recognize this file without opening a listener.
         assert server.setup_start(bytes(directory))

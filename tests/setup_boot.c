@@ -25,7 +25,9 @@ int guest_update(const AppPad pads[4], uint32_t *pixels, int stride, int aa, int
 
 int boot_tick(void) {
     AppPad pads[4]={0};
-    app_frame(screen,1920,10000,pads);
+    static uint64_t now;
+    now+=510000;
+    app_frame(screen,1920,now,pads);
     if (!starts) {
         assert(screen[0]==0xff101e3b);
         FILE *out=fopen("build/preview/setup.bgra","wb");
