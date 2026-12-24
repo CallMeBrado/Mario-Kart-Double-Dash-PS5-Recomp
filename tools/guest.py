@@ -128,6 +128,22 @@ def prepare(path):
         stamp.write_text(json.dumps(manifest, indent=2) + "\n")
 
 
+def card_device(out):
+    # Keep the pinned EXI implementation. Only the constructor and flush
+    # are supplied by guest/save_card.cpp for profile-aware storage.
+    source = (RT / "hw/memcard.cpp").read_text(encoding="utf-8")
+    for start, end in [("MemCard::MemCard(", "static void put16("),
+                       ("void MemCard::flush()", "void MemCard::select()")]:
+        a = source.index(start)
+        source = source[:a] + source[source.index(end, a):]
+    source = source.replace('#include "../', '#include "').replace(
+        '#include "memcard.h"', '#include "hw/memcard.h"')
+    path = out / "memcard.cpp"
+    if not path.exists() or path.read_bytes() != source.encode():
+        path.write_bytes(source.encode())
+    return path
+
+
 def compile_guest(target, jobs, config, opengl=False):
     import embed_controller
     controller = embed_controller.prepare()
@@ -159,7 +175,8 @@ def compile_guest(target, jobs, config, opengl=False):
         raise SystemExit("Run prepare first")
     texture = out / "gx" / "texture.cpp"
     run(sys.executable, "-B", "tools/texture_patch.py", texture)
-    units += [texture if p == RT/"gx/texture.cpp" else p for p in sorted(RT.rglob("*.cpp")) if p.stem not in skip]
+    overrides = {RT / "gx/texture.cpp": texture, RT / "hw/memcard.cpp": card_device(out)}
+    units += [overrides.get(p,p) for p in sorted(RT.rglob("*.cpp")) if p.stem not in skip]
     units += sorted(p for p in Path("guest").glob("*.cpp") if not p.name.startswith("gl_"))
     graphics = []
     if opengl:

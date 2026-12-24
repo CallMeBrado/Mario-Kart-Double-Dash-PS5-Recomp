@@ -5,7 +5,8 @@
 extern "C" {
 #endif
 /* Boot starts the game's own threads and the NTSC clock once per process. */
-int guest_boot(const char *image, const char *data_dir, int height, int widescreen);
+enum { GUEST_SAVE_FAILED = -2 };
+int guest_boot(const char *image, const char *data_dir, int height, int widescreen, int32_t user);
 unsigned guest_texture_pack(const char *data_dir, int enabled);
 unsigned guest_retraces(void);
 unsigned guest_submitted(void);

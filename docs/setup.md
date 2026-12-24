@@ -59,6 +59,50 @@ keeps the installed copy. The loader reads the ZIP in place and decodes
 textures in the background. Original artwork can appear briefly while
 loading and stays visible for missing or undecodable replacements.
 
+## Saves and updates
+
+Launch Double Dash from a registered local PS5 user. That profile owns
+player one and the active memory card for the whole session, including
+split screen. To change saves, close the game, switch PS5 users and
+relaunch. The port stops before gameplay if it cannot verify a registered
+user. The ISO, HD pack and port settings are shared.
+
+**Upgrading from a shared save** — Launch first as the user who should
+inherit the old card. The port copies the entire card once, preserving
+the serial number, records and unlocks. It keeps the original
+`/data/mkdd/memcard_a.raw` unchanged. The local file
+`/data/mkdd/profiles/legacy-owner` records which profile claimed it.
+Other users get a fresh card and can accept the game's save creation
+prompt. Existing per-user cards take priority over any shared file.
+
+**Installing an update** — Wait for the game to finish saving, close it
+and replace only the installed title in `/data/homebrew/PPSA94042`.
+Keep `/data/mkdd/` intact. Progress persists at the game's normal save
+points. Closing mid-cup can lose unsaved progress.
+
+**Backups** — Each card is stored in
+`/data/mkdd/profiles/<eight-digit hex user ID>/memcard_a.raw`. The game
+writes a temporary file, syncs it and replaces the card on success.
+At launch an existing card with valid metadata is copied to
+`memcard_a.raw.bak` in the same folder. The backup represents the
+beginning of that session. The profile directories are private to the
+game. A file service running under another account may show permission
+denied. With local access to those files, back up all profiles by copying
+the entire `profiles` directory while the game is closed.
+
+If a card is unreadable or its metadata fails validation, the port stops
+instead of formatting it. Check free space first. To restore a backup,
+close the game, copy the entire profile folder somewhere safe and move
+the damaged primary file aside. On the next launch a valid backup in
+that same profile is restored if the primary file is missing.
+
+For a one-time migration check, create an empty `/data/mkdd/save-test.once`
+before the next launch. The local `save-test.log` reports whether the
+loaded card matches the active file, launch backup and original shared
+image. A different shared image is expected after saving new progress.
+Only the profile that inherited the old card can compare it. This check
+does not send any account information or saves to the reporting server.
+
 ## What stays on the console
 
 The setup server runs only during setup. The address and code belong to
@@ -81,3 +125,9 @@ interface and a disposable directory under `.local/server/`. It exercises
 invalid codes, interrupted uploads, size limits, disc validation, a full
 transfer, a subsequent launch and replacement from the settings menu.
 The test compares the original and installed disc images by SHA-256. It needs temporary free space roughly equal to the ISO size.
+
+For the save test, stage the disc, build the host archive with
+`python3 -B tools/guest.py host` and run `python3 -B tests/save_boot.py`.
+The test uses temporary profiles and seeds distinct kart unlock values
+in a host-only executable. It checks the game's own save and load paths
+across process restarts and a change to the ISO-free installation layout.

@@ -21,6 +21,8 @@ static struct {
     UiStats stats;
     char ini[512], image[512], data[512], log[512];
     int stage, sound;
+    int32_t save_user;
+    const char *failure;
     bool booted, blocked, first_frame;
     bool test_start, setup_active, pack_setup;
     uint64_t test_time, capture_poll;
@@ -87,6 +89,11 @@ static void begin_game(void) {
 
 void app_init(const char *game_dir, const char *data_dir, unsigned hz) {
     memset(&app, 0, sizeof app);
+#ifdef __PROSPERO__
+    app.save_user=-1;
+#else
+    app.save_user=1; // Isolated local profile for host smoke tests.
+#endif
     snprintf(app.data, sizeof app.data, "%s", data_dir);
     snprintf(app.image, sizeof app.image, "%s/game.iso", game_dir);
     snprintf(app.ini, sizeof app.ini, "%s/port-settings.ini", data_dir);
@@ -106,6 +113,10 @@ void app_init(const char *game_dir, const char *data_dir, unsigned hz) {
         }
     }
     begin_game();
+}
+
+void app_save_user(int32_t user) {
+    if (!app.booted) app.save_user=user;
 }
 
 int app_target_fps(void) { return app.ui.target_fps; }
@@ -392,6 +403,11 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
         if (pads[i].connected) app.stats.pad_mask |= 1u<<i;
     unsigned vi=0, gx=0, interp=0;
 #ifdef MKDD_GUEST
+    if (app.stage==LOADING && (app.save_user<0 || app.save_user==0xff)) {
+        app.stage=FAILED;
+        app.failure="Save profile unavailable. Relaunch from a registered PS5 user.";
+        record("No registered launch profile");
+    }
     if (app.stage==LOADING && !app.booted) {
         if (app.test_start) app.test_time=now;
         record("Starting game");
@@ -399,10 +415,13 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
         app.ui.pack_active = app.ui.pack_installed && app.ui.hd_textures;
         record(app.stats.active_widescreen ? "Aspect 16:9" : "Aspect 4:3");
         app.sound = guest_boot(app.image, app.data, app.stats.active_height,
-                               app.stats.active_widescreen);
+                               app.stats.active_widescreen, app.save_user);
         app.booted = app.sound>=0;
         if (!app.booted) app.stage=FAILED;
-        record(!app.booted ? "Bad entry" : app.sound ? "Guest started with audio" : "Guest started silently");
+        if (app.sound==GUEST_SAVE_FAILED) {
+            app.failure="Cannot open this save. Check storage and the memory card backup.";
+            record("Memory card unavailable");
+        } else record(!app.booted ? "Bad entry" : app.sound ? "Guest started with audio" : "Guest started silently");
     }
     if (app.booted) {
         AppPad input[4];
@@ -469,7 +488,8 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
     if (app.stage!=RUNNING) {
         for (int y=0;y<1080;y++) memset(dst+stride*y,0,1920*sizeof *dst);
         if (app.stage==FAILED)
-            ui_label(dst,stride,230,550,38,0xffffffff,"Game startup failed. Check the local boot log.");
+            ui_label(dst,stride,230,550,38,0xffffffff,
+                     app.failure ? app.failure : "Game startup failed. Check the local boot log.");
         return;
     }
     UiPanels panels=ui_draw(&app.ui,dst,stride,&app.stats);

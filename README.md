@@ -4,6 +4,9 @@
 
 [Browser setup](docs/setup.md) / [Controls](docs/controls.md) / [Anonymous reports](docs/reports.md)
 
+**[Per-user saves](docs/setup.md#saves-and-updates)** live outside the installed title.
+When upgrading from the shared save, launch first as the PS5 user who should inherit it.
+
 **[HD textures](docs/setup.md#hd-texture-packs)** are optional. Add one Dolphin ZIP during first setup or hold the touchpad for a second and choose **System → Upload texture pack**. The PS5 supports BC7 DDS and 8-bit PNG packs. Use **Graphics → HD textures** to toggle the installed pack and restart to apply changes. The setup package contains neither a disc image nor a texture pack.
 
 **PS5 graphics** — The OpenGL build renders widescreen races at 2560×1440 or 3840×2160 on the console GPU. Hold the touchpad for a second, choose **Graphics → Render resolution**, then restart the title. For race interpolation, select the **120 fps** cap before restarting and check for a 120 Hz display. See [PS5 renderer tests](docs/ps5-rendering.md) for measured frame rates and test limits.
@@ -103,7 +106,8 @@ If the game fails to start, check the following files under `/data/mkdd/`. The l
 | `delivery.log` | Last anonymous report result. The live PS5 test returned HTTP 200 |
 | `fatal.txt` | Runtime failure details if the fatal handler ran |
 | `port-settings.ini` | Saved settings. Rename it while the app is closed to reset to defaults |
-| `memcard_a.raw` | Virtual memory card shared across users in this prototype. Back up before testing saves |
+| `profiles/<user>/memcard_a.raw` | The launch user's virtual memory card. A validated card is backed up at the next launch |
+| `memcard_a.raw` | Original shared card from earlier versions, preserved after one-time import |
 
 **Send anonymous logs** defaults to On. An existing Off setting is respected. When enabled, the port sends a limited diagnostic report to the Pokopia Docker endpoint with the new project key `mkdd-ps5`. The connection uses plain HTTP and the server can see the source IP. The [reporting guide](docs/reports.md) lists the fields, schedule, local server override and privacy limits. Automated tests use loopback only.
 
@@ -111,7 +115,9 @@ If the game fails to start, check the following files under `/data/mkdd/`. The l
 
 The recompiler translated 13,434 functions. The build checked 166 disc file entries, verified the DOL and compared the staged disc against the original. It links the translated code and GameCube runtime to the selected renderer, four input ports, audio and a PS5 display backend. The PC smoke harness uses the CPU renderer, simulated controllers and a silent audio sink. Separate headless EGL tests exercise the GPU path.
 
-The test suite covers settings, HUD, reporting, controller mapping, texture combining, audio, display tiling, mocked refresh modes and memory allocation. The CPU renderer uses nearest sampling and has incomplete fog, indirect texture effects and framebuffer copies. Further checks should cover other tracks, four physical controllers, save persistence and long sessions on PS5.
+The test suite covers settings, HUD, reporting, controller mapping, texture combining, audio, display tiling, mocked refresh modes and memory allocation. The CPU renderer uses nearest sampling and has incomplete fog, indirect texture effects and framebuffer copies. Further checks should cover other tracks, four physical controllers and long sessions on PS5.
+
+The save integration test loaded distinct test unlocks for two profiles across six host launches, including a switch to the ISO-free setup layout. On PS5, a first launch imported a populated shared card. After a second executable update and relaunch, the active card and backup both matched all 524,288 original bytes. Switching between two real PS5 accounts and earning a new unlock on hardware remain untested.
 
 ## Timing and next steps
 
@@ -154,6 +160,7 @@ Run the host tests after building. This machine has Clang and LLD in the PS5Buil
 wsl.exe -d PS5Build --exec sh tools/test.sh
 wsl.exe -d PS5Build --exec sh tools/test_gl.sh
 wsl.exe -d PS5Build --exec python3 -B tests/setup_test.py
+wsl.exe -d PS5Build --exec python3 -B tests/save_boot.py
 wsl.exe -d PS5Build --exec sh tools/smoke.sh 60 10 1
 wsl.exe -d PS5Build --exec sh tools/smoke.sh 60 36 4 1440 menu
 wsl.exe -d PS5Build --exec sh tools/smoke.sh 120 33 4 1440 menu

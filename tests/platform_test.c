@@ -23,6 +23,7 @@ static FILE *fake_open(const char *path,const char *mode){return NULL;}
 #undef main
 #undef pthread_create
 static int supported=1, restore, period=8342, userids[4]={1,2,3,4}, foreground=1;
+static int initial=-1, list_error, registered_error;
 int sceVideoOutIsOutputSupported(int32_t h,uint32_t m,const void*a,const void*b,const void*c){return supported;}
 int sceVideoOutConfigureOutput(int32_t h,uint32_t m,const void*a,const void*b,const void*c){if(m==1)++restore;return 0;}
 int sceVideoOutWaitVblank(int32_t h){elapsed+=period;return 0;}
@@ -43,9 +44,40 @@ static void test_overlap(void) {
     assert(finish_flip(1)==-5 && elapsed==start+2*period);
     pending=0;
 }
-int32_t sceUserServiceGetLoginUserIdList(int32_t users[4]){memcpy(users,userids,16);return 0;}
-int32_t sceUserServiceGetForegroundUser(int32_t *u){*u=foreground;return 0;}
-int32_t sceUserServiceGetInitialUser(int32_t *u){return -1;}
+int32_t sceUserServiceGetLoginUserIdList(int32_t users[4]){memcpy(users,userids,16);return list_error;}
+int32_t sceUserServiceGetForegroundUser(int32_t *u){*u=foreground;return foreground==-1 ? -1 : 0;}
+int32_t sceUserServiceGetInitialUser(int32_t *u){*u=initial;return initial==-1 ? -1 : 0;}
+int32_t sceUserServiceGetRegisteredUserIdList(int32_t users[16]){
+    memset(users,-1,16*sizeof(*users));
+    users[0]=1; users[1]=2; users[15]=4;
+    return registered_error;
+}
+static void test_owner(void) {
+    for(int i=0;i<4;++i) close_pad(i);
+    foreground=1;
+    assert(launch_user()==1);
+    list_error=-1; assert(launch_user()==-1); list_error=0;
+    registered_error=-1; assert(launch_user()==-1); registered_error=0;
+    foreground=2; assert(launch_user()==-1); // registered but signed out
+    initial=1;
+    foreground=3; assert(launch_user()==-1); // guest
+    foreground=-1; assert(launch_user()==-1); // ambiguous
+    userids[1]=userids[2]=userids[3]=-1;
+    assert(launch_user()==1);
+    userids[1]=4;
+    foreground=4;
+    save_owner=launch_user();
+    assert(save_owner==4);
+    foreground=1;
+    refresh_users();
+    assert(slots[0].user==4 && slots[1].user==1);
+    userids[1]=3;
+    refresh_users();
+    assert(slots[0].handle==-1 && slots[1].user==1 && slots[2].user==3);
+    userids[2]=4;
+    refresh_users();
+    assert(slots[0].user==4 && save_owner==4);
+}
 int32_t scePadOpen(int32_t userID,int32_t type,int32_t index,void *param){return userID;}
 int32_t scePadClose(int32_t h){return 0;}
 static uint32_t extra;
@@ -203,6 +235,7 @@ int main(void){
  assert(p[0].buttons==2 && !p[1].connected && p[1].lx==128 && p[1].l2==0 && p[2].buttons==8 && p[3].buttons==16);
  userids[3]=5;read_pads(1020000,p); assert(p[0].buttons==2 && p[1].buttons==32 && p[2].buttons==8 && p[3].buttons==16);
  test_poller();
+ test_owner();
  test_overlap();
  test_timing();
  puts("Mocked display, four-pad mapping, asynchronous input, tap and menu capture checks passed");

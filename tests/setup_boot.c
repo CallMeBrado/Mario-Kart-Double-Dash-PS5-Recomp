@@ -16,7 +16,8 @@ unsigned guest_texture_pack(const char *dir, int enabled) {
     assert(enabled && count == 1);
     return count;
 }
-int guest_boot(const char *image, const char *dir, int height, int widescreen) {
+int guest_boot(const char *image, const char *dir, int height, int widescreen, int32_t user) {
+    assert(user==1);
     (void)dir;
     assert(setup_valid_disc(image) && height==448 && widescreen);
     starts++;

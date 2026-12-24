@@ -6,6 +6,7 @@
 #include "prompts.h"
 #include "runtime.h"
 #include "raster.h"
+#include "save_card.h"
 #ifdef MKDD_OPENGL
 #include "gl_display.h"
 #include "gl_render.h"
@@ -164,8 +165,10 @@ static std::shared_ptr<gx::Batch> latest(bool &midpoint) {
     return batch;
 }
 
-int guest_boot(const char *image, const char *data_dir, int height, int widescreen) {
+int guest_boot(const char *image, const char *data_dir, int height, int widescreen, int32_t user) {
     g_save_dir = data_dir;
+    g_memcard_path = save_card::select_profile(data_dir,user);
+    if (!g_memcard_path) return GUEST_SAVE_FAILED;
     for (auto &flag : g_log_enabled) flag = false;
     mem_init();
     wide_camera=widescreen;
@@ -186,12 +189,12 @@ int guest_boot(const char *image, const char *data_dir, int height, int widescre
     timing_init();
     clock_set_scale(1.0);
     uint32_t entry = boot_load(image);
-    if (entry != 0x80003154 || !recomp_is_function(entry)) {
+    if (entry != 0x80003154 || !recomp_is_function(entry) || !save_card::ready()) {
 #ifdef MKDD_OPENGL
         if (gpu) gl_render::shutdown();
 #endif
         if (!gpu) raster::shutdown();
-        return -1;
+        return entry==0x80003154 && !save_card::ready() ? GUEST_SAVE_FAILED : -1;
     }
     prompts::patch_messages(mem_ptr(prompts::message_base));
     bool native_bc7=false;

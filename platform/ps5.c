@@ -22,6 +22,7 @@
 #include <time.h>
 
 extern int32_t sceUserServiceGetLoginUserIdList(int32_t users[4]);
+extern int32_t sceUserServiceGetRegisteredUserIdList(int32_t users[16]);
 extern int sceSystemServiceHideSplashScreen(void);
 extern int sceKernelUsleep(uint32_t us);
 
@@ -210,6 +211,28 @@ static int has_id(const int32_t users[4], int32_t id)
     return 0;
 }
 
+// A card belongs to the local profile that starts the title. A transient
+// guest ID can be reused, so never give one a persistent card.
+static int32_t save_owner = -1;
+static int32_t launch_user(void)
+{
+    int32_t user = -1, logged_in[4], registered[16];
+    memset(logged_in, -1, sizeof logged_in);
+    memset(registered, -1, sizeof registered);
+    if (sceUserServiceGetLoginUserIdList(logged_in) < 0) return -1;
+    if (sceUserServiceGetForegroundUser(&user) < 0) {
+        // The initial user can be someone else on a shared console.
+        if (sceUserServiceGetInitialUser(&user) < 0) return -1;
+        for (int i=0;i<4;++i)
+            if (logged_in[i]!=-1 && logged_in[i]!=user) return -1;
+    }
+    if (user < 0 || user == 0xff || !has_id(logged_in,user) ||
+        sceUserServiceGetRegisteredUserIdList(registered) < 0) return -1;
+    for (int i=0;i<16;++i)
+        if (registered[i]==user) return user;
+    return -1;
+}
+
 /* Keep logged-in players in the same port even if the foreground user
  * changes or another controller is unplugged. Retry failed opens. */
 static void refresh_users(void)
@@ -228,6 +251,8 @@ static void refresh_users(void)
         int free_slot = -1, assigned = 0;
         for (int j = 0; j < 4; ++j) {
             if (slots[j].user == id) assigned = 1;
+            // Reserve P1 across sign-outs and controller reconnects.
+            if (save_owner >= 0 && ((j == 0) != (id == save_owner))) continue;
             if (slots[j].handle < 0 && free_slot == -1) free_slot = j;
         }
         if (assigned || free_slot == -1) continue;
@@ -437,6 +462,10 @@ int main(void)
     record("start", 0);
     record("user service", sceUserServiceInitialize(NULL));
     record("pad service", scePadInit());
+    for (int try_user=0;try_user<10 && save_owner<0;++try_user) {
+        save_owner=launch_user();
+        if (save_owner<0) sceKernelUsleep(50000);
+    }
     uint32_t *pixels = calloc(FRAME_W * FRAME_H, sizeof(*pixels));
     if (!pixels) stop("staging allocation", -1);
     unsigned hz=0;
@@ -468,6 +497,7 @@ int main(void)
     }
     record("display Hz",(int)hz);
     app_init(GAME_DIR, DATA_DIR, hz);
+    app_save_user(save_owner);
 #ifdef MKDD_OPENGL
     if (test_height) app_test_height(test_height);
 #endif
