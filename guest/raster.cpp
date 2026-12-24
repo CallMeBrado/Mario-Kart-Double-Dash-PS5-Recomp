@@ -90,17 +90,44 @@ static inline uint32_t swap_rb(uint32_t c) {
     return 0xff000000u | (c & 0xff00) | ((c >> 16) & 255) | (c << 16 & 0xff0000);
 }
 
+static inline void map_row(uint32_t *dst,int y) {
+    auto src=front.data()+(front_visible ? rows.output[y] : (2*y+1)*h/2160)*w;
+    if ((front_visible && columns.lower.back()==output_w) || w==output_w) {
+        for (int x=0;x<output_w;++x) dst[x]=swap_rb(src[x]);
+    } else {
+        const auto &map=front_visible ? columns.output : xs;
+        for (int x=0;x<output_w;++x) dst[x]=swap_rb(src[map[x]]);
+    }
+}
+
+// Retain three unfiltered rows per worker. Reading from the front buffer
+// avoids cross-worker dependencies, including at the boundaries of strips.
+static void filter_rows(uint32_t *out,int stride,int first,int last,post::Settings filters) {
+    uint32_t lines[3][output_w+2];
+    auto read=[](uint32_t *line,int y) {
+        map_row(line,y);
+        line[-1]=line[0];
+        line[output_w]=line[output_w-1];
+    };
+    auto prev=lines[0]+1,cur=lines[1]+1,next=lines[2]+1;
+    read(prev,max(0,first-1));
+    read(cur,first);
+    out+=first*stride;
+    for (int y=first;y<last;++y,out+=stride) {
+        read(next,min(y+1,output_h-1));
+        std::fill_n(out,240,0xff000000);
+        post::row(out+240,prev,cur,next,output_w,filters);
+        std::fill_n(out+1680,240,0xff000000);
+        std::swap(prev,cur);
+        std::swap(cur,next);
+    }
+}
+
 static void present_rows(uint32_t *out, int stride, int first, int last) {
     out += first*stride;
     for (int y=first; y<last; ++y, out += stride) {
-        auto src = front.data() + (front_visible ? rows.output[y] : (2*y+1)*h/2160)*w;
         std::fill_n(out, 240, 0xff000000);
-        if ((front_visible && columns.lower.back()==output_w) || w == output_w) {
-            for (int x=0; x<1440; ++x) out[240+x] = swap_rb(src[x]);
-        } else {
-            const auto &map=front_visible ? columns.output : xs;
-            for (int x=0; x<1440; ++x) out[240+x] = swap_rb(src[map[x]]);
-        }
+        map_row(out+240,y);
         std::fill_n(out+1680, 240, 0xff000000);
     }
 }
@@ -650,13 +677,16 @@ static struct Work {
     size_t first,last;
     uint32_t *output;
     int stride;
+    post::Settings filters;
     unsigned generation, pending, lanes=1;
     bool stop;
     // Include the caller. Limit parallelism at smaller render sizes.
     pthread_t thread[max_lanes-1];
     void render(unsigned lane) const {
         if (output) {
-            present_rows(output,stride,output_h*lane/lanes,output_h*(lane+1)/lanes);
+            int y0=output_h*lane/lanes,y1=output_h*(lane+1)/lanes;
+            if (filters.enabled()) filter_rows(output,stride,y0,y1,filters);
+            else present_rows(output,stride,y0,y1);
             return;
         }
         // Texture copies split the geometry into runs. The short sky and
@@ -735,10 +765,11 @@ void prepare(const Batch &batch, std::shared_ptr<Prepared> &slot) {
 }
 
 static void dispatch(const Batch *batch,size_t first,size_t last,uint32_t *output,int stride,
-                     const Prepared *plan=nullptr) {
+                     const Prepared *plan=nullptr,post::Settings filters={}) {
     std::unique_lock lk(work.mutex);
     work.batch=batch; work.first=first; work.last=last;
     work.output=output; work.stride=stride; work.plan=plan;
+    work.filters=filters;
     work.pending=work.lanes-1;
     ++work.generation;
     work.wake.notify_all();
@@ -747,16 +778,16 @@ static void dispatch(const Batch *batch,size_t first,size_t last,uint32_t *outpu
     lk.lock();
     work.done.wait(lk,[]{return !work.pending;});
 }
-void present(uint32_t *out,int stride) {
+void present(uint32_t *out,int stride,post::Settings filters) {
     // The compiler already vectorizes a contiguous row. Avoid the worker
     // handoff there and split only the costlier indexed conversions.
-    if (w==output_w || (front_visible && columns.lower.back()==output_w)) {
+    if (!filters.enabled() && (w==output_w || (front_visible && columns.lower.back()==output_w))) {
         present_rows(out,stride,0,output_h);
         return;
     }
     // Convert independent rows in parallel, including the side bars.
     // Returning only after the barrier lets the UI draw over any row.
-    dispatch(nullptr,0,0,out,stride);
+    dispatch(nullptr,0,0,out,stride,nullptr,filters);
 }
 static Bounds copy_bounds(const EfbCopyCmd& cc) {
     return {min(w,int(cc.src_x)*w/W),min(h,int(cc.src_y)*h/H),

@@ -16,8 +16,9 @@ void guest_shutdown(void) {}
 unsigned guest_retraces(void) { return 1; }
 unsigned guest_presented(void) { return 1; }
 unsigned guest_peak(void) { return 0; }
-void guest_update(const AppPad pads[4], uint32_t *pixels, int stride) {
+void guest_update(const AppPad pads[4], uint32_t *pixels, int stride, int aa, int sharpness) {
     (void)pads; (void)stride;
+    assert(!aa && !sharpness);
     pixels[0]=0xffabcdef;
 }
 

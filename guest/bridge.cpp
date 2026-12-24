@@ -101,11 +101,11 @@ void guest_set_pads(const AppPad pads[4]) {
     for (int i = 0; i < 4; ++i) pad_set_state(i, game_pad(pads[i]));
 }
 
-void guest_update(const AppPad pads[4], uint32_t *pixels, int stride) {
+void guest_update(const AppPad pads[4], uint32_t *pixels, int stride, int aa, int sharpness) {
     if (pads) guest_set_pads(pads);
     auto batch=latest();
     if (batch && raster::submit(*batch,true,feed.render_plan.get())) ++frames;
-    if (frames.load()) raster::present(pixels, stride);
+    if (frames.load()) raster::present(pixels,stride,{aa,sharpness});
 }
 void guest_shutdown() {
     feed.stopping.store(true);

@@ -325,7 +325,7 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
 #else
         (void)intro;
 #endif
-        guest_update(frame_input,dst,stride);
+        guest_update(frame_input,dst,stride,app.ui.anti_aliasing,app.ui.sharpness);
         vi = guest_retraces();
         gx = guest_presented();
         if (app.menu.active) menu_progress(dst,stride,now,vi,gx);

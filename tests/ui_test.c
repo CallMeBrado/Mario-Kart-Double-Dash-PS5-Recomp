@@ -39,6 +39,7 @@ static void test_menu(Ui *ui, const char *path)
     ui_init(ui, path);
     assert(!ui->open && ui->show_fps && !ui->show_debug && !ui->anonymous_logs);
     assert(ui->target_fps == 60 && ui->render_height == 448);
+    assert(ui->anti_aliasing == 0 && ui->sharpness == 0);
     assert(!input(ui, CROSS));
     tap(ui, TOUCH);
     assert(!ui->open);
@@ -55,6 +56,32 @@ static void test_menu(Ui *ui, const char *path)
         tap(ui, RIGHT);
         assert(ui->render_height == heights[i]);
     }
+    tap(ui, DOWN);
+    assert(input(ui, CROSS) && ui->anti_aliasing == 1);
+    us += 500000;
+    assert(input(ui, CROSS) && ui->anti_aliasing == 1);
+    input(ui, 0);
+    tap(ui, RIGHT);
+    assert(ui->anti_aliasing == 2 && !ui->sharpness);
+    tap(ui, CROSS);
+    assert(!ui->anti_aliasing);
+    tap(ui, LEFT);
+    assert(ui->anti_aliasing == 2);
+    tap(ui, DOWN);
+    tap(ui, LEFT);
+    assert(ui->sharpness == 2);
+    tap(ui, RIGHT);
+    assert(!ui->sharpness);
+    tap(ui, CROSS);
+    assert(ui->sharpness == 1 && ui->anti_aliasing == 2 && !ui->save_failed);
+    Ui saved;
+    ui_init(&saved, path);
+    assert(saved.anti_aliasing == 2 && saved.sharpness == 1);
+    assert(!saved.anonymous_logs);
+    tap(ui, DOWN);
+    assert(ui->row == 4);
+    tap(ui, DOWN);
+    assert(ui->row == 0);
     tap(ui, R1);
     tap(ui, CROSS);
     assert(!ui->show_fps);
@@ -66,10 +93,10 @@ static void test_menu(Ui *ui, const char *path)
     us += 500000;
     assert(input(ui, CROSS) && ui->anonymous_logs);
     assert(!ui->save_failed);
-    Ui saved;
     ui_init(&saved, path);
     assert(!saved.show_fps && saved.show_debug && saved.anonymous_logs);
     assert(saved.target_fps == 120 && saved.render_height == 1296);
+    assert(saved.anti_aliasing == 2 && saved.sharpness == 1);
     tap(ui, RIGHT);
     assert(!ui->anonymous_logs);
     ui_init(&saved, path);
@@ -102,6 +129,22 @@ static void test_draw(void)
     ui_draw(&ui, p, STRIDE, &stats);
     assert(p[24 * STRIDE + 24] == 0xff585858);
     assert(p[220 * STRIDE + 500] == 0xff263480);
+    /* The label area stops 600 px from its origin. Leave space for arrows. */
+    assert(ui_label_width(25, "Anti-aliasing") < 600);
+    assert(ui_label_width(25, "Sharpness") < 600);
+    assert(ui_label_width(23, "High") < 180);
+    assert(ui_label_width(23, "Low") < 180);
+    assert(ui_label_width(19, "The frame rate cap changes display timing without changing game speed.") < 888);
+    assert(ui_label_width(21, "Current render size    1440p        Display    60 Hz  (limits frame rate)") < 888);
+    tap(&ui, DOWN);
+    tap(&ui, DOWN);
+    tap(&ui, LEFT);
+    ui_draw(&ui, p, STRIDE, &stats);
+    assert(p[(200 + 184 + 69 * 2 - 3) * STRIDE + 960] == 0xff00a8ff);
+    tap(&ui, DOWN);
+    tap(&ui, RIGHT);
+    ui_draw(&ui, p, STRIDE, &stats);
+    assert(p[(200 + 184 + 69 * 3 - 3) * STRIDE + 960] == 0xff00a8ff);
     tap(&ui, R1);
     ui_draw(&ui, p, STRIDE, &stats);
     assert(ui_label_width(60, "AAA") == 123);
@@ -120,7 +163,7 @@ int main(int argc, char **argv)
     }
     Ui ui;
     ui_init(&ui, NULL);
-    assert(ui.anonymous_logs);
+    assert(ui.anonymous_logs && !ui.anti_aliasing && !ui.sharpness);
     ui_init(&ui, argv[1]);
     assert(ui.anonymous_logs);
     FILE *file = fopen(argv[1], "wx");
@@ -128,7 +171,9 @@ int main(int argc, char **argv)
         fprintf(stderr, "Use an unused path for test settings.\n");
         return 2;
     }
-    fputs("render_height=999\nframe_cap=121\nanonymous_logs=1bad\nanonymous_logs=-1\n"
+    fputs("render_height=999\nframe_cap=121\nanti_aliasing=3\nsharpness=3\n"
+          "anti_aliasing=-1\nsharpness=-2\nanti_aliasing=1bad\nsharpness=2.5\n"
+          "anonymous_logs=1bad\nanonymous_logs=-1\n"
           "anonymous_logs=100000\nfps_counter=5\ndebug_info=2\n", file);
     assert(!fclose(file));
     test_menu(&ui, argv[1]);

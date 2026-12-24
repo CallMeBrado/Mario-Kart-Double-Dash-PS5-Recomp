@@ -22,11 +22,11 @@ enum {
     PAD_L1 = 0x400, PAD_R1 = 0x800, PAD_CIRCLE = 0x2000,
     PAD_CROSS = 0x4000, PAD_TOUCH = 0x100000
 };
-enum { CAP, RESOLUTION, COUNTER, DEBUG_INFO, LOGS, CLOSE_MENU };
-static const int rows[][4] = {
-    {CAP, RESOLUTION, CLOSE_MENU},
-    {COUNTER, DEBUG_INFO, LOGS, CLOSE_MENU}
-};
+enum { CAP, RESOLUTION, ANTI_ALIASING, SHARPNESS, COUNTER, DEBUG_INFO, LOGS, CLOSE_MENU };
+static const int graphics_rows[] = {CAP, RESOLUTION, ANTI_ALIASING, SHARPNESS, CLOSE_MENU};
+static const int system_rows[] = {COUNTER, DEBUG_INFO, LOGS, CLOSE_MENU};
+static const int *const rows[] = {graphics_rows, system_rows};
+static const char *const levels[] = {"Off", "Low", "High"};
 static const int rates[] = {30, 60, 120};
 static const int heights[] = {448, 720, 900, 1080, 1296, 1440};
 #define COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))
@@ -64,6 +64,10 @@ void ui_init(Ui *ui, const char *ini_path)
             ui->render_height = n;
         if (!strcmp(key, "frame_cap") && find_value(rates, COUNT(rates), n) >= 0)
             ui->target_fps = n;
+        if (n < COUNT(levels)) {
+            if (!strcmp(key, "anti_aliasing")) ui->anti_aliasing = n;
+            if (!strcmp(key, "sharpness")) ui->sharpness = n;
+        }
         if (n > 1) continue;
         if (!strcmp(key, "fps_counter")) ui->show_fps = n;
         if (!strcmp(key, "debug_info")) ui->show_debug = n;
@@ -82,10 +86,12 @@ static int save_settings(const Ui *ui)
     if (!file) return 0;
     int written = fprintf(file,
         "# MKDD PS5. Hold the touchpad for one second to change settings.\n"
-        "frame_cap = %d\nrender_height = %d\nfps_counter = %d\ndebug_info = %d\n"
+        "frame_cap = %d\nrender_height = %d\n"
+        "anti_aliasing = %d\nsharpness = %d\nfps_counter = %d\ndebug_info = %d\n"
         "# Set to 1 to send diagnostic reports over HTTP.\n"
         "anonymous_logs = %d\n",
-        ui->target_fps, ui->render_height, ui->show_fps, ui->show_debug, ui->anonymous_logs);
+        ui->target_fps, ui->render_height, ui->anti_aliasing, ui->sharpness,
+        ui->show_fps, ui->show_debug, ui->anonymous_logs);
     int ok = fclose(file) == 0 && written >= 0;
 #if defined(_WIN32)
     if (ok) ok = MoveFileExA(temp, ui->ini_path, MOVEFILE_REPLACE_EXISTING) != 0;
@@ -107,6 +113,8 @@ static void change(Ui *ui, int row, int step)
     switch (row) {
     case CAP: ui->target_fps = cycle(ui->target_fps, step, rates, COUNT(rates)); break;
     case RESOLUTION: ui->render_height = cycle(ui->render_height, step, heights, COUNT(heights)); break;
+    case ANTI_ALIASING: ui->anti_aliasing = (ui->anti_aliasing + step + COUNT(levels)) % COUNT(levels); break;
+    case SHARPNESS: ui->sharpness = (ui->sharpness + step + COUNT(levels)) % COUNT(levels); break;
     case COUNTER: ui->show_fps = !ui->show_fps; break;
     case DEBUG_INFO: ui->show_debug = !ui->show_debug; break;
     case LOGS: ui->anonymous_logs = !ui->anonymous_logs; break;
@@ -143,7 +151,7 @@ int ui_input(Ui *ui, uint32_t buttons, uint64_t now_us)
     } else if (buttons & (PAD_UP | PAD_DOWN)) {
         int fresh = (pressed & (PAD_UP | PAD_DOWN)) != 0;
         if (fresh || now_us >= ui->repeat_us) {
-            int count = ui->tab == 0 ? 3 : 4;
+            int count = ui->tab == 0 ? COUNT(graphics_rows) : COUNT(system_rows);
             ui->row = (ui->row + count + ((buttons & PAD_UP) ? -1 : 1)) % count;
             ui->repeat_us = now_us + (fresh ? 380000 : 90000);
         }
@@ -300,6 +308,8 @@ static const char *value_text(const Ui *ui, int row, char *s, size_t len)
     case RESOLUTION:
         if (ui->render_height==448) return "Native 448p";
         snprintf(s, len, "%dp", ui->render_height); return s;
+    case ANTI_ALIASING: return levels[ui->anti_aliasing];
+    case SHARPNESS: return levels[ui->sharpness];
     case COUNTER: return ui->show_fps ? "On" : "Off";
     case DEBUG_INFO: return ui->show_debug ? "On" : "Off";
     case LOGS: return ui->anonymous_logs ? "On" : "Off";
@@ -311,8 +321,10 @@ static void menu(Canvas c, const Ui *ui, const UiStats *stats)
 {
     enum { LEFT = 480, TOP = 200, W = 960, H = 680, X = LEFT + 36, ROW_W = W - 72 };
     static const char *const names[] = {
-        "Frame rate cap", "Render resolution", "FPS counter", "Debug info", "Send anonymous logs"
+        "Frame rate cap", "Render resolution", "Anti-aliasing", "Sharpness",
+        "FPS counter", "Debug info", "Send anonymous logs"
     };
+    _Static_assert(COUNT(names) == CLOSE_MENU, "Missing settings label");
     int restart = stats->active_height && stats->active_height != ui->render_height;
     const char *hint = ui->save_failed ? "Settings could not be saved"
                      : restart ? "Render resolution applies after restarting the game"
@@ -349,15 +361,16 @@ static void menu(Canvas c, const Ui *ui, const UiStats *stats)
 
     char status[96];
     if (!ui->tab) {
-        snprintf(status, sizeof status, "Current render size    %dp        Display    %u Hz",
-                 stats->active_height, stats->display_hz);
-        center(c, WIDTH / 2, TOP + 382, 22, band, status);
-        center(c, WIDTH / 2, TOP + 426, 20, ink,
-               "The frame rate cap changes how often frames are shown.");
-        center(c, WIDTH / 2, TOP + 457, 20, ink,
-               "The simulation clock runs independently of the display.");
-        if (ui->target_fps > (int)stats->display_hz)
-            center(c, WIDTH / 2, TOP + 494, 20, band, "The display limits the frame rate on this run.");
+        int selected = graphics_rows[ui->row];
+        int limited = ui->target_fps > (int)stats->display_hz;
+        snprintf(status, sizeof status, "Current render size    %dp        Display    %u Hz%s",
+                 stats->active_height, stats->display_hz, limited ? "  (limits frame rate)" : "");
+        center(c, WIDTH / 2, TOP + 481, 21, band, status);
+        const char *help = selected == ANTI_ALIASING ? "Smooths jagged edges. Changes apply immediately."
+                         : selected == SHARPNESS ? "Makes fine details stand out. Changes apply immediately."
+                         : selected == RESOLUTION ? "Restart the game to apply a new render resolution."
+                         : "The frame rate cap changes display timing without changing game speed.";
+        center(c, WIDTH / 2, TOP + 509, 19, ink, help);
     } else {
         snprintf(status, sizeof status, "Anonymous logs    %.32s", stats->log_status ? stats->log_status : "Off");
         center(c, WIDTH / 2, TOP + 426, 21, band, status);

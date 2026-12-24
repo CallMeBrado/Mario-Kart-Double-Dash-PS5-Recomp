@@ -126,6 +126,38 @@ static void check_prepared() {
     assert(plan->begin==plan->end);
 }
 
+static void check_filters() {
+    constexpr int stride=1931;
+    constexpr uint32_t guard=0xbad07ead;
+    std::vector<uint32_t> base(stride*output_h,guard),out(base);
+    std::mt19937 random(27);
+    for (auto &v:front) v=random();
+    present(base.data(),stride);
+    for (int aa=0;aa<=2;++aa) for (int sharp=0;sharp<=2;++sharp) {
+        post::Settings f{aa,sharp};
+        present(out.data(),stride,f);
+        for (int y=0;y<output_h;++y) {
+            int row=y*stride;
+            for (int x=0;x<stride;++x) {
+                auto v=out[row+x];
+                if (x>=1920) {assert(v==guard); continue;}
+                if (x<240 || x>=1680) {assert(v==0xff000000); continue;}
+                if (!f.enabled()) {assert(v==base[row+x]); continue;}
+                auto c=base[row+x];
+                assert(v==post::pixel(c,y ? base[row+x-stride] : c,
+                    y+1<output_h ? base[row+x+stride] : c,
+                    x>240 ? base[row+x-1] : c,x<1679 ? base[row+x+1] : c,f));
+            }
+        }
+    }
+    auto edge=[](int aa,int sharp) {
+        return post::pixel(0xff000000,0xffffffff,0xff000000,0xffffffff,0xff000000,{aa,sharp});
+    };
+    assert(edge(0,0)<edge(1,0) && edge(1,0)<edge(2,0) && edge(2,0)==edge(2,2));
+    assert(post::pixel(0xff111111,0xff222222,0xff222222,0xff222222,0xff222222,{0,2})<0xff111111);
+    assert(post::pixel(0xffffffff,0xff000000,0xffffffff,0xffffffff,0xffffffff,{2,0})==0xffffffff);
+}
+
 static void test_readback() {
     configure(1440);
     check_prepared();
@@ -196,6 +228,7 @@ static void test_readback() {
     assert(!compact_frame(screen));
     assert(submit(screen,true) && !front_visible);
     assert(submit(screen,true) && front_visible);
+    check_filters();
     shutdown();
 }
 

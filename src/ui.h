@@ -6,6 +6,7 @@
 
 typedef struct {
     int open, render_height, target_fps, show_fps, show_debug, anonymous_logs;
+    int anti_aliasing, sharpness; /* Live filters. 0 off, 1 low, 2 high. */
     int tab, row, save_failed, wait_release;
     uint32_t previous;
     uint64_t touch_start_us, repeat_us;
