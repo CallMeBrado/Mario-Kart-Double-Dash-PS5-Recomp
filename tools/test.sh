@@ -23,6 +23,10 @@ $cxx -Iguest tests/interpolate_test.cpp guest/interpolate.cpp -o "$out/interpola
 "$out/interpolate"
 $cxx -Iguest tests/gl_visibility_test.cpp -o "$out/gl_visibility"
 "$out/gl_visibility"
+$cxx -Iguest tests/gl_shadow_batch_test.cpp -o "$out/gl_shadow_batch"
+"$out/gl_shadow_batch"
+$cxx -Iguest tests/gl_particles_test.cpp -o "$out/gl_particles"
+"$out/gl_particles"
 python3 -B -c 'from pathlib import Path; from tools.guest import card_device; card_device(Path("build/tests"))'
 $cxx -Iguest tests/save_card_test.cpp guest/save_card.cpp "$out/memcard.cpp" -Wl,--wrap=fsync -o "$out/save_card"
 "$out/save_card"

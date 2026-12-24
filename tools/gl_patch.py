@@ -94,6 +94,29 @@ def generate(source, header):
     const auto vr = vs_src.find("uniform int u_vr;");
     if (vr != std::string::npos)
         vs_src.replace(vr, sizeof("uniform int u_vr;")-1, "const int u_vr=0;");''')
+    # gl_PointCoord is undefined for triangles. Even a uniform guard retained
+    # point setup in the console driver. Keep point sprites on their original
+    # shader and remove that path at compile time for the other primitives.
+    # The pinned generator clears the legacy fog key (fog is now a uniform).
+    # Use that word only in our cache, without changing the shipped key ABI.
+    patch('gen_pixel_shader(', 'primitive_shader(', 6)
+    patch('static void shader_cache_open() {', '''static constexpr uint32_t point_variant = 0x504f494e;
+static std::string primitive_shader(const ShaderKey &k) {
+    auto source = gen_pixel_shader(k);
+    if (k.fog != point_variant && k.num_texgens) {
+        constexpr char decl[] = "uniform int u_points;";
+        const auto pos = source.find(decl);
+        if (pos != std::string::npos)
+            source.replace(pos, sizeof(decl)-1, "const int u_points=0;");
+    }
+    return source;
+}
+static void shader_cache_open() {''')
+    patch('canonicalize_shader_key(r.k);', '''const bool sprite = r.k.fog == point_variant;
+            canonicalize_shader_key(r.k);
+            if (sprite) r.k.fog = point_variant;''', 2)
+    patch('    ShaderKey key = make_shader_key(st);', '''    ShaderKey key = make_shader_key(st);
+    if (prim == 2 && key.num_texgens) key.fog = point_variant;''')
     # GM4E01 always presents the entire visible image. Retain it on the GPU
     # before the game clears the EFB, without upstream's 4:3 window blit.
     patch('    glBindFramebuffer(GL_FRAMEBUFFER, g_efb_fbo);\n    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_efb_color, 0);',
@@ -156,24 +179,32 @@ void bind_hd(uint32_t id,uint64_t hash,unsigned name,unsigned w,unsigned h,unsig
         const bool shared = gl_render::replay && midpoint_batch == &b;
         midpoint_batch = gl_render::mid_vertices ? &b : nullptr;
         g_vertex_set = shared ? g_vertex_set+1 : ((g_vertex_set & ~1)+2) % kVertexRing;''')
-    patch('        upload_indices(b);','        if (!shared) upload_indices(b);')
+    patch('static void upload_indices(const Batch& b) {',
+          'static gl_render::ShadowBatch shadows;\nstatic void upload_indices(const Batch& b) {')
+    patch('b.indices.data(), GL_STREAM_DRAW);', 'shadows.indices(b), GL_STREAM_DRAW);')
+    patch('        upload_indices(b);', '''        if (!shared) {
+            shadows.prepare(b, gl_render::mid_vertices, join_triangles && g_base_vertex);
+            upload_indices(b);
+        }''')
     patch('if (do_present) present(c.copy);',
           '''if (do_present) {
                 if (!gl_render::mid_vertices) ++g_present_count;
                 gl_render::capture(g_efb_fbo, g_efb_color, c.copy);
             }''')
-    patch('#include "gl_gx.h"', '#include "gl_gx.h"\n#include "gl_batch.h"\n#include "gl_visibility.h"')
+    patch('#include "gl_gx.h"', '#include "gl_gx.h"\n#include "gl_shadow_batch.h"\n#include "gl_visibility.h"')
     # Keep every original depth plane when z-freeze is used and retain
     # per-command behavior for upstream draw filters and diagnostics.
-    patch('    for (size_t ci = 0; ci < b.cmds.size(); ci++) {', '''
+    patch('    if (!again) {', '''
     bool join_triangles = !leave_out && g_hide.empty() && !getenv("GCN_DRAWLOG") &&
                           !getenv("GCN_DRAW_SKIP") && !getenv("GCN_PIXEL");
     for (const auto &state : b.states)
         if (state.bp[0] & (1u<<19)) { join_triangles=false; break; }
-    for (size_t ci = 0; ci < b.cmds.size(); ci++) {''')
+    if (!again) {''')
     patch('            const auto &s = b.states[c.state];', '''            const auto &s = b.states[c.state];
-            const Cmd run = join_triangles ? gl_render::triangles(b, ci) : c;
-            if (join_triangles && gl_render::outside(b,run,gl_render::mid_vertices)) {
+            Cmd run;
+            const bool grouped = shadows.draw(b, ci, run);
+            if (!grouped) run = join_triangles ? gl_render::triangles(b, ci) : c;
+            if (!grouped && join_triangles && gl_render::outside(b,run,gl_render::mid_vertices)) {
                 touch_textures(s);
                 ++gl_render::work.culled;
                 break;

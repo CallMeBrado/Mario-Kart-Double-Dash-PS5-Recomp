@@ -86,6 +86,37 @@ on their original ports after separate 3.7-second disconnections.
 Multiple physical DualSense controllers and PS5 user assignment still
 need a hardware test.
 
+### Four-player countdown retest
+
+The GPU now uses separate programs for textured points and ordinary
+triangles. Adjacent smoke and dust sprites can share a draw when only
+their colors differ. The renderer also groups alternating shadow passes
+when the reordered surfaces cannot overlap in either the original or
+interpolated view. Six local 4K replays with disc textures matched the
+previous output pixel for pixel.
+
+Two further PS5 runs used the same Luigi Circuit setup, 4K output,
+four virtual controllers and HD pack. No captures were taken during
+these timing runs. Rates count original and interpolated views.
+
+| Run | Start FPS | Lowest second at start | Driving FPS |
+| --- | ---: | ---: | ---: |
+| Before | 66.93 | 62.69 | 118.60 |
+| Updated, run 1 | 117.39 | 114.20 | 119.65 |
+| Updated, run 2 | 118.02 | 115.88 | 119.68 |
+
+As above, only complete samples within 0–8 seconds and 8–35 seconds
+after grid entry count. The two updated runs averaged 117.73 FPS and
+119.67 FPS respectively across those windows. The samples crossing
+grid entry had peak gaps of 53.66 and 51.70 ms. Including them drops the
+combined start to 115.68 FPS. The 120 Hz target still has occasional
+misses. These tests include scripted collisions and no full laps.
+
+The starting signal uses vertex colors to carry the red and green tint.
+Two known DDS and PNG replacements discard intensity from transparent
+texels. For those exact archive members, the game uses the disc lamp
+texture. Other replacements and the user's ZIP remain unchanged.
+
 ## Luigi Circuit grid results
 
 One PS5 ran the same 45-second automated test on four builds at two

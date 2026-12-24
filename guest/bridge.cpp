@@ -11,6 +11,8 @@
 #include "gl_display.h"
 #include "gl_render.h"
 #include "gl_hd.h"
+#include "gl_particles.h"
+#include <cstdlib>
 #include <glad/gl.h>
 #include "interpolate.h"
 #include <cstdio>
@@ -76,6 +78,15 @@ static struct {
     bool started;
 } feed;
 
+static void prepare_art(gx::Batch &batch) {
+    player_icons::apply(batch,render_height);
+#ifdef MKDD_OPENGL
+    static const bool filters=std::getenv("GCN_DRAWLOG") || std::getenv("GCN_DRAW_SKIP") ||
+                              std::getenv("GCN_PIXEL");
+    if (gpu && !filters) gl_render::prepare_particles(batch);
+#endif
+}
+
 static void *receive(void *) {
     std::shared_ptr<raster::Prepared> scratch;
 #ifdef MKDD_OPENGL
@@ -86,7 +97,7 @@ static void *receive(void *) {
     while (!feed.stopping.load()) {
         std::shared_ptr<gx::Batch> b=gx::take_batch(5);
         if (!b) continue;
-        player_icons::apply(*b,render_height);
+        prepare_art(*b);
         if (!gpu) raster::prepare(*b,scratch);
 #ifdef MKDD_OPENGL
         const auto arrival=std::chrono::steady_clock::now();
@@ -127,7 +138,7 @@ static void *receive(void *) {
 static std::shared_ptr<gx::Batch> latest(bool &midpoint) {
     if (!feed.started) {
         auto b=gx::take_batch(0);
-        if (b) player_icons::apply(*b,render_height);
+        if (b) prepare_art(*b);
         return b;
     }
     std::unique_lock lock(feed.mutex);
@@ -136,7 +147,11 @@ static std::shared_ptr<gx::Batch> latest(bool &midpoint) {
     // leaves room for a half-tick wait, the CPU needs more time to draw.
     int budget=app_target_fps()==60 ? (gpu ? 8200 : 4100) : 0;
 #ifdef MKDD_OPENGL
-    if (feed.smooth.load()) budget=3000;
+    // Large split-screen batches can finish matching a little later.
+    // Give them another 2.5 ms before repeating the last image. A ready
+    // batch never waits, and the late-midpoint cutoff is unchanged.
+    if (feed.smooth.load())
+        budget=last_work.wide && last_work.commands>3000 ? 5500 : 3000;
 #endif
     if (!feed.pending && frames.load() && budget)
         feed.ready.wait_for(lock,std::chrono::microseconds(budget),[]{

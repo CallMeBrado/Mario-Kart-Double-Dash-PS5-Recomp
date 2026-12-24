@@ -361,6 +361,12 @@ unsigned texpack_id(const TexPack *p, const char *stem)
 
 int texpack_contains(const TexPack *p, const char *stem) { return lookup(p, stem) != NULL; }
 
+unsigned texpack_member_crc(const TexPack *p, const char *stem)
+{
+    const Entry *e = lookup(p, stem);
+    return e ? e->crc : 0;
+}
+
 unsigned char *texpack_read(TexPack *p, const char *stem, size_t *size, int *dds)
 {
     const Entry *e = lookup(p, stem);

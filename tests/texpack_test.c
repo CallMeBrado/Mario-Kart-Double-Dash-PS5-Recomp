@@ -86,6 +86,8 @@ int main(int argc, char **argv)
     assert(texpack_entries(p)==3 && !texpack_entries(NULL));
     assert(texpack_id(p,stem)==2 && texpack_id(p,"tex1_4x4_m_0123456789abcdef_14_mip1")==3);
     assert(!texpack_id(p,"missing") && !texpack_id(NULL,stem) && !texpack_id(p,NULL));
+    assert(!texpack_member_crc(p,"missing") && !texpack_member_crc(NULL,stem));
+    assert(texpack_member_crc(p,stem)==0x167e7778u); // selected DDS, not the lower-priority PNG
     unsigned size, group;
     const char *key = texpack_key(p,1,&size,&group);
     assert(key && !strcmp(key,stem) && size==sizeof dds && group==TEXPACK_HUD);

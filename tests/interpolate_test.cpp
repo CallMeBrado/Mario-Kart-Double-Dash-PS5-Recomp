@@ -155,10 +155,30 @@ static void half_turn() {
     assert(interp::prepare(prev,curr,m) && m.packed==expected.packed);
 }
 
+static void four_views() {
+    Batch prev,curr,expected;
+    for (unsigned camera=0;camera<4;++camera) for (int i=0;i<24;++i) {
+        mesh(prev,1,i*10);
+        mesh(curr,1,i*10+2);
+        mesh(expected,1,i*10+1);
+        for(auto b:{&prev,&curr,&expected}) {
+            auto &s=b->states.back();
+            s.viewport[0]=151.5f;
+            s.viewport[1]=-111.5f;
+            s.viewport[3]=493.5f+(camera%2)*305;
+            s.viewport[4]=453.5f+(camera/2)*225;
+        }
+    }
+    interp::Midpoint m;
+    assert(interp::prepare(prev,curr,m) && m.matched==curr.verts.size());
+    assert(m.packed==expected.packed);
+}
+
 int main() {
     reordered();
     exclusions();
     cuts_and_bad_data();
     instances();
     half_turn();
+    four_views();
 }

@@ -31,6 +31,13 @@ static unsigned key(const Batch &b,const Cmd &c) {
     h=h*16777619u ^ s.tex_id[0];
     h=h*16777619u ^ s.bp[0];
     h=h*16777619u ^ s.bp[0x41];
+    // Split cameras submit the same meshes from different viewpoints.
+    // Bucket them separately before the bounded nearest-instance search.
+    // compatible() already requires an identical viewport.
+    uint32_t centre[2];
+    std::memcpy(centre,s.viewport+3,sizeof centre);
+    h=h*16777619u ^ centre[0];
+    h=h*16777619u ^ centre[1];
     h=h*16777619u ^ v[0].src_idx;
     h=h*16777619u ^ v[c.vcount-1].src_idx;
     return h^(h>>16);

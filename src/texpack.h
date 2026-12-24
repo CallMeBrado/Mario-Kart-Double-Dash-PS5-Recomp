@@ -19,6 +19,8 @@ TexPack *texpack_open(const char *path);
 void texpack_close(TexPack *pack);
 unsigned texpack_count(const TexPack *pack);
 int texpack_contains(const TexPack *pack, const char *stem);
+/* CRC32 of the selected archive member, or zero for a missing entry. */
+unsigned texpack_member_crc(const TexPack *pack, const char *stem);
 
 /* Directory hints for preload scheduling only. Unknown folders remain usable. */
 enum {

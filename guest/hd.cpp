@@ -7,6 +7,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdio>
+#include <cstring>
 #include <deque>
 #include <mutex>
 #include <pthread.h>
@@ -101,6 +102,13 @@ void replace(gx::TexData &t,const char *stem) {
     auto &s=loader;
     std::lock_guard lock(s.mutex);
     if (!s.active || s.matching.size()>=8192 || !texpack_contains(s.pack,stem)) return;
+    // These two upscales discard intensity in zero-alpha texels. The
+    // starting signal reads those channels independently for its lamps.
+    // Keep the disc texture for the affected files, allowing revised packs.
+    if (!std::strcmp(stem,"tex1_64x64_df50e2e540069e10_2")) {
+        const unsigned crc=texpack_member_crc(s.pack,stem);
+        if (crc==0xa3899cc0u || crc==0x5d842f3cu) return;
+    }
     Job &job=s.matching[t.id];
     job.id=t.id;
     job.hash=t.hash;
