@@ -107,6 +107,26 @@ struct Point { float x, y, z, iw; };
 struct Sample { const TexData *image; unsigned coord, mode; };
 struct Bounds { int l, t, r, b; };
 
+// The assignment stays fixed through a run of draws, including the clear.
+struct RowBands {
+    int first, height, period;
+    // First band intersecting [y, h), or a band past the end.
+    int start(int y) const {
+        int top=first;
+        if (y>=top+height) top+=((y-top-height)/period+1)*period;
+        return top;
+    }
+};
+
+static RowBands worker_rows(int lane,int lanes,int height,size_t draws) {
+    // Race geometry clusters at the horizon. Interleave 24-row strips so
+    // several workers share it. For short batches and small framebuffers,
+    // a single band per worker avoids repeating sprite setup.
+    if (height>=1080 && draws>=450) return {lane*24,24,lanes*24};
+    int top=height*lane/lanes;
+    return {top,height*(lane+1)/lanes-top,height};
+}
+
 static int wrap(float u, int dim, unsigned mode) {
     if (!std::isfinite(u)) return 0;
     if (mode == 1) u -= floorf(u);
@@ -382,7 +402,7 @@ static int clip_near(const GpuVertex **v, GpuVertex *crossing, float plane) {
     return size;
 }
 #include "wide.h"
-static void draw(const Batch& batch, const Cmd& cmd, int start_y, int end_y) {
+static void draw(const Batch& batch, const Cmd& cmd, RowBands bands) {
     if (cmd.prim || cmd.state >= batch.states.size()) return;
     const auto &st=batch.states[cmd.state];
     const auto *bp=st.bp;
@@ -391,9 +411,10 @@ static void draw(const Batch& batch, const Cmd& cmd, int start_y, int end_y) {
     int ox=(bp[0x59]&1023)*2, oy=((bp[0x59]>>10)&1023)*2;
     auto sx=[&](int n) {return (n-ox)*w/W;};
     auto sy=[&](int n) {return (n-oy)*h/H;};
-    Bounds box{max(0,sx((bp[0x20]>>12)&2047)),max(start_y,sy(bp[0x20]&2047)),
-               min(w,sx(((bp[0x21]>>12)&2047)+1)),min(end_y,sy((bp[0x21]&2047)+1))};
-    if (box.r<=box.l || box.b<=box.t) return;
+    Bounds box{max(0,sx((bp[0x20]>>12)&2047)),max(bands.first,sy(bp[0x20]&2047)),
+               min(w,sx(((bp[0x21]>>12)&2047)+1)),min(h,sy((bp[0x21]&2047)+1))};
+    int begin=bands.start(box.t);
+    if (box.r<=box.l || box.b<=box.t || begin>=box.b) return;
     unsigned zm=bp[0x40], bm=bp[0x41], cull=(bp[0]>>14)&3;
     const int n=1+((bp[0]>>10)&15);
     Tev tev(st);
@@ -416,7 +437,17 @@ static void draw(const Batch& batch, const Cmd& cmd, int start_y, int end_y) {
     }
     uint32_t tex[16]{}, solid=0;
     bool flat=tev.constant(solid);
-    if (sprite(batch,cmd,st,box,sampler,n,tev,flat,solid)) return;
+    if (!persp && cmd.count==6) {
+        bool handled=true;
+        for (int y=begin;y<box.b;y+=bands.period) {
+            Bounds clip{box.l,max(y,box.t),box.r,min(y+bands.height,box.b)};
+            if (!sprite(batch,cmd,st,clip,sampler,n,tev,flat,solid)) {
+                handled=false;
+                break;
+            }
+        }
+        if (handled) return;
+    }
 #ifdef __AVX2__
     bool wide_ok=!(w&7) && !ztex && tev.has_wide() && !(raster_mask&~1u) &&
                  !(tex_mask&~7u) && wide::supports_blend(bm);
@@ -451,49 +482,52 @@ static void draw(const Batch& batch, const Cmd& cmd, int start_y, int end_y) {
         if (fabsf(area)<0.0001f || (cull & (area<0 ? 1u : 2u))) continue;
         if (area<0) { std::swap(u[1],u[2]); std::swap(v[1],v[2]); area=-area; }
         const auto [A,B,C]=u;
-        int x0=max(box.l,int(floorf(min({A.x,B.x,C.x}))));
-        int x1=min(box.r,int(ceilf(max({A.x,B.x,C.x}))));
-        int y0=max(box.t,int(floorf(min({A.y,B.y,C.y}))));
-        int y1=min(box.b,int(ceilf(max({A.y,B.y,C.y}))));
-        if (x1<=x0 || y1<=y0) continue;
-        map_bounds(x0,x1,y0,y1);
-        if (x1<=x0 || y1<=y0) continue;
+        int left=max(box.l,int(floorf(min({A.x,B.x,C.x}))));
+        int right=min(box.r,int(ceilf(max({A.x,B.x,C.x}))));
+        int top=max(box.t,int(floorf(min({A.y,B.y,C.y}))));
+        int bottom=min(box.b,int(ceilf(max({A.y,B.y,C.y}))));
+        if (right<=left || bottom<=top) continue;
+        for (int row=bands.start(top);row<bottom;row+=bands.period) {
+            int x0=left,x1=right,y0=max(row,top),y1=min(row+bands.height,bottom);
+            map_bounds(x0,x1,y0,y1);
+            if (x1<=x0 || y1<=y0) continue;
 #ifdef __AVX2__
-        if (wide_ok && x1-x0>=6) {
-            wide::triangle(v,u,sampler,tev,bp,{x0,y0,x1,y1},area);
-            continue;
-        }
-#endif
-        const float e0=inclusive(B,C)?0.f:1e-9f, e1=inclusive(C,A)?0.f:1e-9f,
-                    e2=inclusive(A,B)?0.f:1e-9f;
-        for (int y=y0;y<y1;++y) for (int x=x0;x<x1;++x) {
-            float fx=sample_x(x), fy=sample_y(y);
-            float a=edge(B,C,fx,fy), b=edge(C,A,fx,fy), c=edge(A,B,fx,fy);
-            if (a<e0 || b<e1 || c<e2) continue;
-            int at=y*w+x;
-            float z=(a*A.z+b*B.z+c*C.z)/area;
-            if (!ztex && !ztest(zm,z,depth[at])) continue;
-            uint32_t result=solid;
-            if (!flat || ztex) {
-                a*=A.iw; b*=B.iw; c*=C.iw;
-                float inv=1.f/(a+b+c);
-                a*=inv; b*=inv; c*=inv;
-                auto col=[&](int j) {return (raster_mask&(1u<<j)) ?
-                    interpolate(v[0]->col[j],v[1]->col[j],v[2]->col[j],a,b,c) : 0;};
-                for (unsigned mask=tex_mask;mask;mask&=mask-1) {
-                    unsigned k=__builtin_ctz(mask);
-                    tex[k]=sample(sampler[k],v,a,b,c);
-                }
-                if (ztex) {
-                    z=z_texture(bp,tex[n-1],z);
-                    if (!ztest(zm,z,depth[at])) continue;
-                }
-                if (!flat && !tev.shade(col(0),col(1),tex,result)) continue;
+            if (wide_ok && x1-x0>=6) {
+                wide::triangle(v,u,sampler,tev,bp,{x0,y0,x1,y1},area);
+                continue;
             }
-            if ((zm&17)==17) depth[at]=z;
-            color[at]=blend(result,color[at],bm);
-            if ((bp[0x42]&0x100) && (bm&16) && (bp[0x43]&7)==1)
-                color[at]=(color[at]&0xffffff)|(bp[0x42]<<24);
+#endif
+            const float e0=inclusive(B,C)?0.f:1e-9f, e1=inclusive(C,A)?0.f:1e-9f,
+                        e2=inclusive(A,B)?0.f:1e-9f;
+            for (int y=y0;y<y1;++y) for (int x=x0;x<x1;++x) {
+                float fx=sample_x(x), fy=sample_y(y);
+                float a=edge(B,C,fx,fy), b=edge(C,A,fx,fy), c=edge(A,B,fx,fy);
+                if (a<e0 || b<e1 || c<e2) continue;
+                int at=y*w+x;
+                float z=(a*A.z+b*B.z+c*C.z)/area;
+                if (!ztex && !ztest(zm,z,depth[at])) continue;
+                uint32_t result=solid;
+                if (!flat || ztex) {
+                    a*=A.iw; b*=B.iw; c*=C.iw;
+                    float inv=1.f/(a+b+c);
+                    a*=inv; b*=inv; c*=inv;
+                    auto col=[&](int j) {return (raster_mask&(1u<<j)) ?
+                        interpolate(v[0]->col[j],v[1]->col[j],v[2]->col[j],a,b,c) : 0;};
+                    for (unsigned mask=tex_mask;mask;mask&=mask-1) {
+                        unsigned k=__builtin_ctz(mask);
+                        tex[k]=sample(sampler[k],v,a,b,c);
+                    }
+                    if (ztex) {
+                        z=z_texture(bp,tex[n-1],z);
+                        if (!ztest(zm,z,depth[at])) continue;
+                    }
+                    if (!flat && !tev.shade(col(0),col(1),tex,result)) continue;
+                }
+                if ((zm&17)==17) depth[at]=z;
+                color[at]=blend(result,color[at],bm);
+                if ((bp[0x42]&0x100) && (bm&16) && (bp[0x43]&7)==1)
+                    color[at]=(color[at]&0xffffff)|(bp[0x42]<<24);
+            }
         }
         }
     }
@@ -512,18 +546,21 @@ static struct Work {
     // spare CPU time for the guest and audio at lower render sizes.
     pthread_t thread[6];
     void render(unsigned lane) const {
-        int top=h*lane/lanes, bottom=h*(lane+1)/lanes;
+        const auto bands=worker_rows(lane,lanes,h,last-first);
         // Clear once per batch, never between draws that feed a texture copy.
         if (visible_only && pending_clear.clear && first==0) {
             auto rgba=__builtin_bswap32(pending_clear.clear_rgba);
             float z=float(pending_clear.clear_z_value);
-            for (int y=rows.lower[top];y<rows.lower[bottom];++y) {
-                std::fill_n(color.data()+y*w,columns.lower.back(),rgba);
-                std::fill_n(depth.data()+y*w,columns.lower.back(),z);
+            for (int row=bands.first;row<h;row+=bands.period) {
+                int end=rows.lower[min(row+bands.height,h)];
+                for (int y=rows.lower[row];y<end;++y) {
+                    std::fill_n(color.data()+y*w,columns.lower.back(),rgba);
+                    std::fill_n(depth.data()+y*w,columns.lower.back(),z);
+                }
             }
         }
         for (size_t i=first;i<last;++i)
-            draw(*batch,batch->cmds[i],top,bottom);
+            draw(*batch,batch->cmds[i],bands);
     }
 } work;
 static void *worker(void *arg) {

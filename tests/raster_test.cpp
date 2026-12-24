@@ -55,6 +55,25 @@ static void check_axis(int source,int target) {
     }
 }
 
+static void check_worker_rows() {
+    // Every row has exactly one owner even with fewer workers, a partial
+    // final strip or a triangle starting in the gap between owned strips.
+    for (int height : {448,720,1080,1296,1440}) for (int n=1;n<=7;++n) {
+        for (int count : {1,449,450,4000}) for (int top : {0,17,24,105,447}) {
+            std::vector<int> seen(height);
+            for (int lane=0;lane<n;++lane) {
+                auto bands=worker_rows(lane,n,height,count);
+                int first=bands.start(top);
+                assert(first+bands.height>top && first>=bands.first);
+                assert(first==bands.first || first-bands.period+bands.height<=top);
+                for (int y=first;y<height;y+=bands.period)
+                    for (int i=max(y,top);i<min(y+bands.height,height);++i) ++seen[i];
+            }
+            for (int i=0;i<height;++i) assert(seen[i]==int(i>=top));
+        }
+    }
+}
+
 static void check_shadow_span() {
     uint32_t before[256],pixels[256];
     for (unsigned a=0;a<256;++a) before[a]=(a<<24)|0x99a2bb;
@@ -102,6 +121,9 @@ static void test_readback() {
     efb.copy.clear=true;
     assert(!compact_frame(race));
     efb.copy.clear=false;
+    // Use an interleaved first batch to exercise the deferred clear.
+    auto copy_params=efb.copy;
+    race.cmds.insert(race.cmds.begin(),500,screen.cmds.front());
     assert(submit(race,true) && front_visible);
     assert(columns.lower.back()>output_w && rows.lower.back()>output_h);
     for (uint32_t p:textures.at(23)->levels[0]) assert(p==0x44332211);
@@ -109,7 +131,7 @@ static void test_readback() {
     for (int y=0;y<rows.lower.back();++y)
         for (int x=0;x<columns.lower.back();++x)
             color[y*w+x]=int(rows.center[y])*w+int(columns.center[x]);
-    raster::copy(efb.copy);
+    raster::copy(copy_params);
     auto &image=textures.at(23)->levels[0];
     for (int y=0;y<224;++y) for (int x=0;x<304;++x)
         assert(image[y*304+x]==uint32_t((y*h/224)*w+x*w/304));
@@ -144,6 +166,7 @@ int main() {
 #ifdef __AVX2__
     test_blending();
 #endif
+    check_worker_rows();
     check_shadow_span();
     test_readback();
     puts("Raster sampling, blending and full readback after compact output passed");
