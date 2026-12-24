@@ -82,12 +82,13 @@ static inline bool supports_blend(unsigned bm) {
     // A subtract operation ignores both factors. For additive blending
     // with both factors set to one, the GX clamp is byte saturation.
     return !(bm&1) || (bm&0x800) || (bm&0x7e0)==0x120 ||
-           (bm&0x7e0)==0x420 || (bm&0x7e0)==0x4a0;
+           (bm&0x7e0)==0x420 || (bm&0x7e0)==0x4a0 || (bm&0x7e0)==0x7c0;
 }
 static inline I blend8(I src,I dst,unsigned bm,unsigned mask) {
     if (bm&0x800) src=_mm256_subs_epu8(dst,src);
     else if (bm&1) {
         if ((bm&0x7e0)==0x4a0) src=over8(src,dst);
+        else if ((bm&0x7e0)==0x7c0) src=over8(dst,src);
         else {
             // Scale then saturate. The destination factor is exactly one.
             if ((bm&0x7e0)==0x420) src=over8(src,word(0));

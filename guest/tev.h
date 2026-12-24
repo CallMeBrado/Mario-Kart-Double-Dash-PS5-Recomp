@@ -161,6 +161,7 @@ private:
         TintOverlay, Fade, Palette, PaletteMask, InverseTint, RasterMix,
         LayeredBias, LayeredBiasReverse, BiasTextureAlpha, BiasRasterAlpha,
         TextureAlpha, PaletteAlpha, RaceFlash, PaletteModulate,
+        CourseModulate, TextureBias, TextureTint, PaletteAdd,
         Highlight, Shadow, DepthBand, DepthAbove
     };
     Program program = Program::General;
@@ -246,6 +247,12 @@ private:
         switch (program) {
         case Program::Palette:
             return with_alpha(mix(a, b, t0), mul(t0, raster));
+        case Program::PaletteAdd: {
+            auto layer = mul(t1, repeat(lanes(overlay_hi)));
+            return with_alpha(add(mix(a, b, t0), layer), mul(t0, raster));
+        }
+        case Program::TextureTint:
+            return with_alpha(mul(a, t0), mul(t0, a));
         case Program::TextureAlpha:
             return mul(t0,a);
         case Program::PaletteAlpha:
@@ -318,6 +325,25 @@ private:
             return;
         }
         if (s.textured && s.tex_swap == 0xe4 && s.ras_swap == 0xe4) {
+            // Split-screen course surfaces use RAS*TEX and zero alpha.
+            // TEX supplies the rounded weight, so the order matters.
+            if (count==1 && s.channel==0 && s.color==0x08fa8f && s.alpha==0x00fff0) {
+                program=Program::CourseModulate;
+                return;
+            }
+            if (count==1 && s.alpha==0x089ff0 && (s.color==0x0a8ffe || s.color==0x088fff)) {
+                // Add KONST - 128 to RGB, leaving sampled alpha untouched.
+                material0=s.color==0x088fff ? _mm_setzero_si128() :
+                    _mm_sub_epi16(lanes(s.konst & 0xffffff), lanes(0x808080));
+                program=Program::TextureBias;
+                return;
+            }
+            if (count==1 && s.color==0x08f28f && s.alpha==0x08f0f0) {
+                material0=lanes(pack(initial[1]));
+                material1=_mm_setzero_si128();
+                program=Program::TextureTint;
+                return;
+            }
             // Race effects take alpha from the texture scaled by A0.
             if (count==1 && s.alpha==0x08f0f0 && (s.color==0x08f8cf || s.color==0x08428f)) {
                 if (s.color==0x08f8cf) {
@@ -352,6 +378,14 @@ private:
             }
             if (count >= 2 && stages[1].textured && stages[1].tex_swap == 0xe4) {
                 const auto &b = stages[1];
+                if (count==2 && s.channel==0 && s.color==0x08248f && s.alpha==0x08f2f0 &&
+                    b.color==0x08f8e0 && b.alpha==0x00ff80) {
+                    material0=lanes(pack(initial[1]));
+                    material1=lanes(pack(initial[2]));
+                    overlay_hi=b.konst;
+                    program=Program::PaletteAdd;
+                    return;
+                }
                 if (count == 2 && s.color == 0x08fc8f && s.alpha == 0x08ea70 &&
                     b.color == 0x08f20f && b.alpha == 0x00f070) {
                     material0 = lanes(pack(initial[2]));
@@ -564,6 +598,16 @@ public:
         switch (program) {
         case Program::Raster:
             return raster0;
+        case Program::CourseModulate: {
+            auto p = _mm256_packus_epi16(mul(lo(raster0), lo(tex0)), mul(hi(raster0), hi(tex0)));
+            return _mm256_and_si256(p, rgb);
+        }
+        case Program::TextureBias: {
+            auto bias = _mm256_broadcastq_epi64(material0);
+            return _mm256_packus_epi16(add(lo(tex0), bias), add(hi(tex0), bias));
+        }
+        case Program::TextureTint:
+        case Program::PaletteAdd:
         case Program::RaceFlash:
         case Program::PaletteModulate:
         case Program::TextureAlpha:
@@ -670,6 +714,14 @@ public:
         case Program::Raster:
             result = col0;
             break;
+        case Program::CourseModulate:
+            result = rgba8(mul(lanes(col0), lanes(tex[0]))) & 0xffffff;
+            break;
+        case Program::TextureBias:
+            result = rgba8(add(lanes(tex[0]), material0));
+            break;
+        case Program::TextureTint:
+        case Program::PaletteAdd:
         case Program::RaceFlash:
         case Program::PaletteModulate:
         case Program::TextureAlpha:

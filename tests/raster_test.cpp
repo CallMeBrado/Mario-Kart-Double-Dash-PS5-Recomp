@@ -55,6 +55,18 @@ static void check_axis(int source,int target) {
     }
 }
 
+static void check_shadow_span() {
+    uint32_t before[256],pixels[256];
+    for (unsigned a=0;a<256;++a) before[a]=(a<<24)|0x99a2bb;
+    for (unsigned mode : {0x7cd,0x7d5,0x7dd}) {
+        for (uint32_t src : {0u,0xffffffffu,0x134029ddu}) {
+            std::copy_n(before,256,pixels);
+            span(pixels,256,src,mode);
+            for (int i=0;i<256;++i) assert(pixels[i]==blend(src,before[i],mode));
+        }
+    }
+}
+
 static void test_readback() {
     configure(1440);
     Batch screen;
@@ -132,6 +144,7 @@ int main() {
 #ifdef __AVX2__
     test_blending();
 #endif
+    check_shadow_span();
     test_readback();
     puts("Raster sampling, blending and full readback after compact output passed");
 }

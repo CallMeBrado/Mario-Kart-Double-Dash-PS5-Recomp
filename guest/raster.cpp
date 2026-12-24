@@ -202,6 +202,15 @@ static void span(uint32_t *dst, int count, uint32_t src, unsigned bm) {
     unsigned mask=((bm&8)?0xffffffu:0) | ((bm&16)?0xff000000u:0);
     if (!mask) return;
     if (bm&0x801) {
+        // The split-screen shadow pass uses destination alpha. Exchanging
+        // the inputs to over() gives the same factors and rounding.
+        if ((bm&0xfe1)==0x7c1) {
+            for (int i=0;i<count;i++) {
+                uint32_t d=dst[i];
+                dst[i]=(d&~mask)|(over(d,src,d>>24)&mask);
+            }
+            return;
+        }
         if ((bm&0xfe1)!=0x4a1) {
             for (int i=0;i<count;i++) dst[i]=blend(src,dst[i],bm);
             return;
