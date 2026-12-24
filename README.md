@@ -6,7 +6,22 @@
 
 This repository builds a native PS5 test title from a North American disc. Supply a supported ISO locally to build. The source repository excludes disc images, generated game code, binaries, captures, logs and saves.
 
-## Latest checks
+**Widescreen is on by default.** Race cameras render additional scenery on both sides, including in split screen. Menus and movies retain their original 4:3 framing. Hold the touchpad for one second, choose **Graphics → Widescreen** and restart the game to change the framing.
+
+## Widescreen checks
+
+The PS5 ran Luigi Circuit at 2560×1440 internal resolution, a 60 fps cap and 120 Hz output with High anti-aliasing and sharpness off. The test verified TIME and LAP before and after each ten-second acceleration interval. The grid figure covers 30–40 seconds after startup.
+
+| 16:9 build | Grid fps | Acceleration fps | Drawn frames / ticks | Gaps over 21 ms | Longest gap |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| First console test | 52.67 | 56.94 | 570 / 600 | 29 | 26.1 ms |
+| `748214a` | 55.19 | 57.94 | 580 / 600 | 34 | 25.0 ms |
+
+Both acceleration intervals lasted 10.010 seconds. The second run drew more frames and had more gaps over 21 ms. These short runs do not establish sustained 60 fps. Display output is 1920×1080.
+
+On the PC, one through four players reached Luigi Circuit using simulated controllers. The three-player spectator border was checked again after adjusting its corners. At 1440p, replaying 97 captured scenes gave identical pixels and intermediate textures before and after the performance changes in both aspect ratios. With widescreen and filters off, the same scenes matched the previous 4:3 release. Split screen with physical PS5 controllers still needs testing.
+
+## Earlier 4:3 checks
 
 * **PS5 player selection** was measured in two 150-second runs at 1440p internal resolution, a 60 fps cap and measured 120 Hz output. One controller was connected. With one player highlighted, 7,796 game frames were drawn in 130.14 seconds (59.91 fps). With two players highlighted, 7,799 frames were drawn in 130.85 seconds (59.60 fps). Both runs measured 59.94 game clock ticks per second.
 * **Frame pacing** was steady except for the optional diagnostic capture. Writing the second screenshot took one frame to 751 ms. After that capture the PS5 drew all 7,200 submitted frames in 120.12 seconds (59.94 fps), with no display intervals over 21 ms. Ordinary launches skip the capture.
