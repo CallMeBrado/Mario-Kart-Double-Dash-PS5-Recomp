@@ -176,8 +176,11 @@ static void place_overlay(View& camera,const Batch& batch,const Cmd& cmd,
     }
     float centre=(left+right)*.5f;
     if (panel) {
-        // Only the solid shade and row highlight fill the wider canvas.
-        if (image && image->width==8 && image->height==8 && left<=-1 && right>=1) {
+        // Identify the shade and row highlight by their original GX size.
+        // An HD replacement may no longer be 8x8 when it reaches the GPU.
+        const unsigned map=bp[0x28]&7;
+        const unsigned size=bp[(map<4 ? 0x88 : 0xa4)+map]&0xfffff;
+        if ((bp[0x28]&64) && size==(7u | (7u<<10)) && left<=-1 && right>=1) {
             camera.span=w;
             camera.offset=0;
         } else camera=view(st,false);

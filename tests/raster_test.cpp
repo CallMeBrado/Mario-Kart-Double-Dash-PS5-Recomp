@@ -427,12 +427,16 @@ static void check_projection(bool widescreen) {
     auto border=overlay(0,1,0,1);
     assert(border.border && border.span==w && border.offset==0);
     assert(results_start(scene)==scene.cmds.size());
+    st.bp[0x28]=64;
+    st.bp[0x88]=7|(7<<10);
     tex.width=tex.height=8;
     auto dim=overlay(-1-20.f/W,1+20.f/W,-1-20.f/H,1+20.f/H,true);
     assert(results_start(scene)==0 && dim.span==w && dim.offset==0);
+    tex.width=tex.height=32; // HD replacement for the same 8x8 texture
     auto highlight=overlay(-1.1f,1.1f,.2f,.3f,true);
     assert(highlight.span==w && highlight.offset==0);
-    tex.width=tex.height=32;
+    st.bp[0x88]=31|(31<<10);
+    assert(overlay(-1.1f,1.1f,.2f,.3f,true).span==original_w);
     auto digit=overlay(-.9f,-.7f,0,.1f,true);
     assert(digit.offset==pad && digit.clip.l==pad && digit.clip.r==w-pad);
     assert(results_start(scene)==scene.cmds.size());

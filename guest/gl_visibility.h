@@ -5,8 +5,8 @@
 #include <cstring>
 
 namespace gl_render {
-// Only centered, full-screen or tiled race cameras. A run can include several GX
-// draws, so its first vertex span alone cannot prove it is off screen.
+// A run can include several GX draws, so its first vertex span alone
+// cannot prove it is off screen.
 // Inspect the same indexed positions GL will actually draw on this refresh.
 inline bool outside(const gx::Batch &b,const gx::Cmd &run,const uint8_t *mid) {
     if (run.type!=gx::CmdType::Draw || run.prim || !run.count || run.count%3 ||
@@ -14,9 +14,29 @@ inline bool outside(const gx::Batch &b,const gx::Cmd &run,const uint8_t *mid) {
     const auto &s=b.states[run.state];
     const auto *p=s.proj, *v=s.viewport;
     const auto off=s.bp[0x59];
-    if (p[6] || p[1] || p[3] || (s.bp[0]&0x80000)) return false;
+    if (s.bp[0]&0x80000) return false;
     const float x0=v[3]-2*(off&1023), y0=v[4]-2*((off>>10)&1023);
     const bool full=v[0]==304 && v[1]==-224 && x0==304 && y0==224;
+    if (p[6]) {
+        // The standings park a second column of ranks at GX x=-138..-96.
+        // Only check full-screen HUD quads using the original 128x128
+        // rank texture in map 0. HD bindings can have different dimensions.
+        // Ortho positions stay unchanged on the interpolated refresh.
+        if (!full || run.count!=6 || (s.bp[0x40]&31)!=6 ||
+            (s.bp[0x41]&0xfef)!=0x4ad || (s.bp[0x28]&0x47)!=0x40 ||
+            (s.bp[0x88]&0xfffff)!=(127u | (127u<<10))) return false;
+        unsigned sides=3;
+        for (unsigned i=0;i<6;++i) {
+            const auto index=b.indices[size_t(run.first)+i];
+            if (index>=b.verts.size()) return false;
+            const float x=p[0]*b.verts[index].pos[0]+p[1];
+            if (!std::isfinite(x)) return false;
+            sides&=unsigned(x < -1.001f) | ((x > 1.001f)<<1);
+            if (!sides) return false;
+        }
+        return true;
+    }
+    if (p[1] || p[3]) return false;
     if (!full) {
         // A two-pixel gutter separates the tiles. Check both the camera and
         // the actual GX scissor, since a larger clip could reveal geometry.

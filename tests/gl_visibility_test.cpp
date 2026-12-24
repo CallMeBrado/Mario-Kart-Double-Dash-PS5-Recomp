@@ -85,4 +85,39 @@ int main() {
     assert(!outside());
     c.base_vertex=99;
     assert(!outside());
+
+    // Results draw two columns with the same rank textures. Keep the
+    // visible ranks and any sliding across an edge, including at 120 Hz.
+    s.proj[6]=1;
+    s.proj[0]=2.f/608;
+    s.proj[1]=-1;
+    s.bp[0x40]=6;
+    s.bp[0x41]=0xf4ad;
+    s.bp[0x28]=0x3c0;
+    s.bp[0x88]=0x21fc7f;
+    c.count=6;
+    c.vcount=4;
+    c.base_vertex=-2;
+    b.indices={2,3,4,4,3,5};
+    auto rank=[&](float left) {
+        for (int i=0;i<4;++i) {
+            auto &v=b.verts[2+i];
+            v.pos[0]=left+42*(i&1);
+            v.pos[1]=82+42*(i>>1);
+            vertex(b.packed,i,v.pos[0],v.pos[1]);
+        }
+        mid=b.packed;
+        assert(outside()==gl_render::outside(b,c,mid.data()));
+        return outside();
+    };
+    assert(rank(-138) && rank(650));
+    assert(!rank(35) && !rank(-41) && !rank(607));
+    s.viewport[0]=151.5f;
+    assert(!rank(-138));
+    s.viewport[0]=304;
+    s.bp[0x88]=31|(31<<10);
+    assert(!rank(-138));
+    s.bp[0x88]=0x21fc7f;
+    s.bp[0x41]=0x4a9;
+    assert(!rank(-138));
 }
