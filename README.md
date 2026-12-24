@@ -10,16 +10,29 @@ This repository builds a native PS5 test title from a North American disc. Suppl
 
 * **PS5 player selection** was measured in two 150-second runs at 1440p internal resolution, a 60 fps cap and measured 120 Hz output. One controller was connected. With one player highlighted, 7,796 game frames were drawn in 130.14 seconds (59.91 fps). With two players highlighted, 7,799 frames were drawn in 130.85 seconds (59.60 fps). Both runs measured 59.94 game clock ticks per second.
 * **Frame pacing** was steady except for the optional diagnostic capture. Writing the second screenshot took one frame to 751 ms. After that capture the PS5 drew all 7,200 submitted frames in 120.12 seconds (59.94 fps), with no display intervals over 21 ms. Ordinary launches skip the capture.
-* **Open issue** — the initial manual session reported 20 fps at 65 and 125 seconds. The player confirmed the first sample came from player selection. Both longer tests reported 60 fps at those times. The cause of the original drop remains unknown. These tests cover the menu only.
+* **Open issue** — the initial manual session reported 20 fps at 65 and 125 seconds. The player confirmed the first sample came from player selection. Both longer tests reported 60 fps at those times. The cause of the original drop remains unknown. The two menu tests did not cover character selection or racing.
 * **Browser setup** accepted a 491,004,992-byte image on loopback, verified the executable and all 166 file extents, and started automatically. The saved copy matched the source SHA-256. The next launch skipped setup. On-console browser transfer speed still needs testing.
 * **Player selection at 1440p** averaged 59.73 fps on the PC with a 60 Hz target and four virtual controllers, up from 48.42 fps. All 31 moves registered. Median time from simulated stick input to a visible selection change fell from 81.1 to 53.2 ms. These figures exclude physical controller and display latency.
-* **1440p rendering** uses the original high-resolution sample positions. When a frame has no texture readbacks and ends with a full clear, workers skip samples that the 1080p display would discard. All 22 captured frames matched the previous version byte for byte at scanout. Four single-player race captures took 14.8–19.1 ms each to replay on the PC, down from 22.1–30.9 ms. Replay timings exclude game execution and console presentation.
-* **Single-player racing** averaged 53.2 fps during a 15.2-second PC sample on Luigi Circuit at 1440p. The slowest one-second interval near the start showed 18 frames. The run included menu automation and capture writes, so a sustained 60 fps remains unverified.
-* **Split screen** reached Luigi Circuit with four virtual controllers at 1440p. The PC averaged 19.3 fps over 12.2 seconds of racing. An earlier 11.4-second sample averaged 12.1 fps. These runs cover different race intervals. Native resolution remains the better starting point for four players.
+* **PS5 character and kart selection** improved from 106 frames in 5.013 seconds (21.1 fps) to 300 frames in 5.005 seconds (59.9 fps) between 20 and 25 seconds into the same automated route. The last two runs had no frame gaps over 21 ms in that interval. This is a different screen from the player count menu.
+* **PS5 single-player racing** on Luigi Circuit used 1440p internal rendering, a 60 fps cap and 120 Hz display output. Each run accelerated for ten seconds with the single-player HUD visible at both ends. Screenshot capture was off.
+
+| Build | Drawn frames | Drawn fps | Game clock | Longest frame |
+| --- | ---: | ---: | ---: | ---: |
+| `34f0d76` | 302 in 10.018 s | 30.1 | 59.99 Hz | 41.8 ms |
+| `027e284` | 313 in 10.010 s | 31.3 | 59.94 Hz | 50.1 ms |
+| `eb7f215` | 329 in 10.018 s | 32.8 | 59.99 Hz | 50.0 ms |
+
+The interval from 30 to 40 seconds around the start improved from 28.7 to 33.1 fps. After automatic inputs ended, the interval from 60 to 90 seconds varied from 23.5 to 36.0 fps across builds, with 30.1 fps on the latest run. The kart and camera can end up in different positions. Across the final 90.29 seconds the latest build averaged 31.6 fps with a 59.94 Hz game clock. These are short samples of one course. The latest run still exceeded 21 ms on every frame of the ten-second driving sample.
+
+* **Rendering checks** compared eight captured frames at 1080p, 1296p and 1440p against the previous renderer (`6ebeb51`). The displayed pixels and copied texture data matched byte for byte in all 24 comparisons. These included menus, the START effect and races with one and four players. High-resolution frames retain all samples needed for display and texture copies when the game fully clears the buffer. Large batches now split the work into interleaved 24-row strips.
+* **PC single-player racing** completed the same ten-second acceleration check at 1440p with 593 frames in 10.006 seconds (59.3 fps). Four frame gaps exceeded 21 ms. The host uses simulated controls and a silent audio sink.
+* **PC split screen** reached Luigi Circuit with four virtual controllers at 1440p. The latest run drew 801 frames in 14.093 seconds of racing (56.8 fps). An earlier run averaged 19.3 fps over 12.2 seconds. These short samples cover slightly different race intervals. Four physical controllers on PS5 still need testing.
 
 For local startup diagnostics, `/data/mkdd/boot-test.once` requests counters and two game framebuffer captures at 15 and 30 seconds. The app consumes the marker before booting. Ordinary launches skip captures. Captures stay on the console unless manually retrieved.
 
 The separate `/data/mkdd/menu-test.once` marker enables a one-time player-count test. It sends Cross during the intro and stops at player selection. A marker starting with the digit `2` adds one downward stick movement to highlight two players without confirming. Once the menu settles, the test records ten seconds of frame counts and gaps in `boot.log`. A button press or left stick movement cancels the test. This marker alone saves no images. Ordinary launches send no automatic inputs.
+
+Use `/data/mkdd/race-test.once` for the single-player check. The game presses Cross through the default choices, looks for TIME and LAP on the race HUD and holds acceleration from about 42 seconds after startup. It records ten seconds of game clock ticks, drawn frames and frame gaps in `boot.log`. Controller input cancels automation. The test stops within 58 seconds and leaves the game running. This marker saves no screenshots. Use only one automatic input test per launch.
 
 For a longer passive test, `/data/mkdd/timing-test.once` starts a 150-second trace in `/data/mkdd/timing.log`. Each five-second interval gives elapsed milliseconds, display submissions, retraces, guest frames submitted and drawn, frames on player selection, the last highlighted row and average microseconds spent on input, the app, flip submission and display waiting. The last two fields show the longest frame and the number over 21 ms. Physical input stays active. These measurements stay on the PS5 and this marker saves no images.
 
@@ -48,7 +61,7 @@ If the game fails to start, check the following files under `/data/mkdd/`. The l
 
 The recompiler translated 13,434 functions. The build checked 166 disc file entries, verified the DOL and compared the staged disc against the original. It links the translated code and GameCube runtime to a CPU renderer, four input ports, audio and a PS5 display backend. The PC harness runs the same translated game, renderer and menu using simulated controllers and a silent audio sink.
 
-The test suite covers settings, HUD, reporting, controller mapping, texture combining, audio, display tiling, mocked refresh modes and memory allocation. The CPU renderer uses nearest sampling and has incomplete fog, indirect texture effects and framebuffer copies. PS5 race performance, four physical controllers, save persistence and long sessions need further testing.
+The test suite covers settings, HUD, reporting, controller mapping, texture combining, audio, display tiling, mocked refresh modes and memory allocation. The CPU renderer uses nearest sampling and has incomplete fog, indirect texture effects and framebuffer copies. Further checks should cover other tracks, four physical controllers, save persistence and long sessions on PS5.
 
 ## Timing and next steps
 
@@ -93,10 +106,11 @@ wsl.exe -d PS5Build --exec sh tools/smoke.sh 60 31 1 1440 probe
 wsl.exe -d PS5Build --exec sh tools/smoke.sh 60 32 1 1440 probe2
 wsl.exe -d PS5Build --exec sh tools/smoke.sh 120 61 4
 wsl.exe -d PS5Build --exec sh tools/smoke.sh 60 51 1 1440
-wsl.exe -d PS5Build --exec sh tools/smoke.sh 60 54 4 1440
+wsl.exe -d PS5Build --exec sh tools/smoke.sh 60 59 1 1440 race
+wsl.exe -d PS5Build --exec sh tools/smoke.sh 60 56 4 1440
 ```
 
-The smoke test checks for visible game output, the expected clock range, the debug HUD, the in-game overlay and the player menu in longer multiplayer runs. Inspect the captures to confirm the chosen race and split-screen layout. The optional `menu` mode alternates stick directions with two to four virtual controllers and times the first rendered frame showing the expected player count. The `probe` mode exercises the one-time menu test with no physical input.
+The smoke test checks for visible game output, the expected clock range, the debug HUD, the in-game overlay and the player menu in longer multiplayer runs. Inspect the captures to confirm the chosen race and split-screen layout. The optional `menu` mode alternates stick directions with two to four virtual controllers and times the first rendered frame showing the expected player count. The `probe` mode exercises the one-time menu test with no physical input. The `race` mode requires a fresh single-player result in the log.
 
 ## Sources
 
