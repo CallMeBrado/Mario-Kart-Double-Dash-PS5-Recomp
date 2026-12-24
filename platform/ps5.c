@@ -48,7 +48,7 @@ static void record(const char *stage, int rc)
 // Only observe frame timing. Physical input remains active throughout.
 typedef struct {
     uint64_t start, mark, input, draw, submit, wait, longest;
-    unsigned frames, menu, slow, vi, gx, sent;
+    unsigned frames, menu, slow, vi, gx, sent, over_budget;
 } FrameTiming;
 
 static int timing_sample(FrameTiming *t, const uint32_t *pixels, uint64_t start,
@@ -59,6 +59,7 @@ static int timing_sample(FrameTiming *t, const uint32_t *pixels, uint64_t start,
     t->draw+=draw-input;
     t->submit+=submit-draw;
     t->wait+=end-submit;
+    if (submit-start>16683) ++t->over_budget;
     if (end-start>t->longest) t->longest=end-start;
     if (end-start>21000) ++t->slow;
     int row=selected_player(pixels,FRAME_W);
@@ -72,10 +73,10 @@ static int timing_sample(FrameTiming *t, const uint32_t *pixels, uint64_t start,
     FILE *f=fopen(DATA_DIR "/timing.log","a");
     if (f) {
         fprintf(f,"t=%u ms=%u out=%u vi=%u sent=%u gx=%u menu=%u row=%d "
-                "pad_us=%u app_us=%u flip_us=%u wait_us=%u max_us=%u slow=%u\n",
+                "pad_us=%u app_us=%u flip_us=%u wait_us=%u max_us=%u slow=%u over_budget=%u\n",
                 elapsed,(unsigned)(interval/1000),n,vi-t->vi,sent-t->sent,gx-t->gx,t->menu,row,
                 (unsigned)(t->input/n),(unsigned)(t->draw/n),(unsigned)(t->submit/n),
-                (unsigned)(t->wait/n),(unsigned)t->longest,t->slow);
+                (unsigned)(t->wait/n),(unsigned)t->longest,t->slow,t->over_budget);
         fclose(f);
     }
     *t=(FrameTiming){.start=t->start,.mark=end,.vi=vi,.gx=gx,.sent=sent};
@@ -326,6 +327,24 @@ static unsigned configure_refresh(int video)
     return 60;
 }
 
+/* A late frame has already spent a whole NTSC tick on the CPU. Start
+ * drawing the next frame into the independent linear staging buffer.
+ * Fence the outstanding flip before touching either scanout buffer. */
+static int can_overlap(int cap,uint64_t elapsed)
+{
+    return cap==60 && elapsed>=16683;
+}
+
+static int finish_flip(int video)
+{
+    int rc;
+    while ((rc=sceVideoOutIsFlipPending(video))>0) {
+        rc=sceVideoOutWaitVblank(video);
+        if (rc<0) break;
+    }
+    return rc;
+}
+
 int main(void)
 {
     mkdir(DATA_DIR, 0755);
@@ -349,6 +368,7 @@ int main(void)
     if (measure) record("local frame timing armed", 0);
 #endif
 
+    int outstanding=0;
     for (int64_t frame = 1; ; ++frame) {
         uint64_t now = time_us();
         AppPad pads[4];
@@ -360,25 +380,27 @@ int main(void)
 #ifdef MKDD_GUEST
         uint64_t drawn=measure ? time_us() : 0;
 #endif
+        if (outstanding && (rc=finish_flip(video))<0) break;
         int index = (int)((frame - 1) & 1);
         scanout_copy(frames[index].data, pixels);
         rc = sceVideoOutSubmitFlip(video, index, PS5_VIDEO_OUT_FLIP_VSYNC, frame);
         if (rc < 0) break;
         if (frame == 1) record("first flip, hide splash", sceSystemServiceHideSplashScreen());
-#ifdef MKDD_GUEST
-        uint64_t submitted=measure ? time_us() : 0;
-#endif
+        uint64_t submitted=time_us();
         /* Limit presentation only. Guest retraces have their own time base.
          * Never reuse a scanout buffer before its replacement has flipped. */
         int cap = app_target_fps();
         /* Count the rendering time towards the limit. Wait for the target
          * vblank with half a refresh period of scheduling tolerance. */
         uint64_t minimum = cap > 0 && cap < (int)hz ? 1000000u / (unsigned)cap - 500000u / hz : 0;
-        do {
-            rc = sceVideoOutWaitVblank(video);
-            if (rc < 0) break;
-        } while (time_us() - now < minimum || (rc = sceVideoOutIsFlipPending(video)) > 0);
-        if (rc < 0) break;
+        outstanding=can_overlap(cap,submitted-now);
+        if (!outstanding) {
+            do {
+                rc = sceVideoOutWaitVblank(video);
+                if (rc < 0) break;
+            } while (time_us() - now < minimum);
+            if (rc<0 || (rc=finish_flip(video))<0) break;
+        }
 #ifdef MKDD_GUEST
         if (measure) measure=timing_sample(&timing,pixels,now,input,drawn,submitted,time_us());
 #endif

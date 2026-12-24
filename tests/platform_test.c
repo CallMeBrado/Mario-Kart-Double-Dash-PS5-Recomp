@@ -26,6 +26,23 @@ static int supported=1, restore, period=8342, userids[4]={1,2,3,4}, foreground=1
 int sceVideoOutIsOutputSupported(int32_t h,uint32_t m,const void*a,const void*b,const void*c){return supported;}
 int sceVideoOutConfigureOutput(int32_t h,uint32_t m,const void*a,const void*b,const void*c){if(m==1)++restore;return 0;}
 int sceVideoOutWaitVblank(int32_t h){elapsed+=period;return 0;}
+static int pending;
+int sceVideoOutIsFlipPending(int32_t h) {
+    if (pending<=0) return pending;
+    --pending;
+    return 1;
+}
+static void test_overlap(void) {
+    assert(!can_overlap(60,16682) && can_overlap(60,16683));
+    assert(!can_overlap(30,20000) && !can_overlap(120,21000));
+    uint64_t start=elapsed;
+    pending=2;
+    assert(finish_flip(1)==0 && elapsed==start+2*period);
+    assert(finish_flip(1)==0 && elapsed==start+2*period);
+    pending=-5;
+    assert(finish_flip(1)==-5 && elapsed==start+2*period);
+    pending=0;
+}
 int32_t sceUserServiceGetLoginUserIdList(int32_t users[4]){memcpy(users,userids,16);return 0;}
 int32_t sceUserServiceGetForegroundUser(int32_t *u){*u=foreground;return 0;}
 int32_t sceUserServiceGetInitialUser(int32_t *u){return -1;}
@@ -46,7 +63,7 @@ static void test_timing(void)
         int running=timing_sample(&t,pixels,start,start+20,start+40000,start+42000,start+50000);
         assert(running==(i<2999));
         if (i==98) {
-            assert(t.frames==99 && t.slow==99 && t.menu==0);
+            assert(t.frames==99 && t.slow==99 && t.menu==0 && t.over_budget==99);
             assert(t.draw==99*39980 && t.submit==99*2000 && t.wait==99*8000);
         }
         if (i%100==99) {
@@ -149,6 +166,7 @@ int main(void){
  assert(p[0].buttons==2 && !p[1].connected && p[1].lx==128 && p[1].l2==0 && p[2].buttons==8 && p[3].buttons==16);
  userids[3]=5;read_pads(1020000,p); assert(p[0].buttons==2 && p[1].buttons==32 && p[2].buttons==8 && p[3].buttons==16);
  test_poller();
+ test_overlap();
  test_timing();
  puts("Mocked display, four-pad mapping, asynchronous input, tap and menu capture checks passed");
 }
