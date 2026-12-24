@@ -17,6 +17,11 @@ The resolution setting controls how many pixels the renderer draws. OpenGL reque
 
 OpenGL requests 60 Hz at launch unless you saved a 120 fps cap. Restart after switching to 120 fps to request 120 Hz on a compatible display. Check **Display** after launch. The game clock remains near 60 Hz.
 
+For racing, use **60 fps** for the most consistent frame timing in the
+[Luigi Circuit tests](ps5-rendering.md#120-hz-tests). At 120 Hz, **OUT**
+can approach 120 while **GAME** stays near 60. The same view can remain on
+screen for more than one refresh.
+
 On the widescreen results screen, the standings and lap times stay centered over a full-width background. The optional debug panel uses smaller text in the left margin to keep the standings visible.
 
 **Anti-aliasing** and **Sharpness** each offer Off, Low and High. Both start off, apply immediately and save across launches. Anti-aliasing blends jagged edges in the final game image. Sharpness emphasizes local detail and skips edges that the anti-aliasing filter softened. The game HUD is part of that image. The port menu, debug panel and FPS counter draw afterward and stay unfiltered.

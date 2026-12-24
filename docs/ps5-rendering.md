@@ -42,6 +42,47 @@ Traffic and steering vary between runs, so these results cover the grid and
 part of the course. Full laps, other courses and multiplayer still need
 hardware testing. No interpolated images count toward the frame totals.
 
+## 120 Hz tests
+
+On the same PS5, the OpenGL driver accepted 120 Hz at both resolutions.
+With the 120 FPS cap, the display loop can reuse the last game texture
+when there is no new GX batch. The guest runs at the original NTSC rate
+with normal physics. No intermediate motion is generated.
+
+| 120 Hz run | Output updates/s | New game FPS | Gaps over 21 ms | Longest gap |
+| --- | ---: | ---: | ---: | ---: |
+| Standard, 1440p | 119.51 | 59.95 | 281 | 25.70 ms |
+| Standard, 2160p | 118.96 | 59.93 | 629 | 27.64 ms |
+| Scene redraw test, 1440p | 119.47 | 59.94 | 221 | 26.96 ms |
+| Scene redraw test, 2160p | 117.10 | 59.94 | 143 | 30.89 ms |
+
+The standard runs used `019c6a9`. A temporary test build drew the last
+race batch again on spare refreshes. It re-uploaded the vertex and index
+buffers and repeated drawing, framebuffer effects and filtering without
+advancing the game or changing texture lifetimes. Counters confirmed
+119.47 complete scene passes per second at 1440p and
+117.10 at 2160p. Those extra passes reused the same positions.
+Computing intermediate views would require additional work.
+
+The output column uses complete one-second samples inside the 35–80 second
+window. It counts app updates, with no external HDMI measurement. The
+other columns use the full 45-second grid interval and count gaps between
+new game frames. The speedometer check did not verify sustained forward
+motion. The kart could stop or face the wrong way. These tests exercise
+the race scene and traffic, with different routes across runs.
+
+A separate 1440p test held the accelerator for 10.010 seconds without
+automatic steering. The regular build drew 600 new frames in 600 game ticks
+(59.94 FPS), with 40 gaps above 21 ms and a longest gap of 25.78 ms.
+Complete one-second samples within that interval averaged 119.85 display
+updates per second. Captures outside the measured interval showed the kart
+on the grid and then farther along the track at 25 mph against a barrier.
+
+For regular play use the 60 FPS cap. In these tests the standard build
+produced about the same number of new frames at both caps and many fewer
+long gaps at 60. At 120 Hz, one additional refresh before a new image can
+stretch a nominal 16.7 ms interval to roughly 25 ms.
+
 ## Reproducing the console test
 
 Build with `python -B build.py --opengl` after [SDK setup](../README.md#rebuild-and-verify).
