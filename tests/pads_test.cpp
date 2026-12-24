@@ -5,23 +5,24 @@
 #endif
 #include <cassert>
 #include <cstdio>
+#include <initializer_list>
 
 int main()
 {
     const AppPad idle{0, 128, 128, 128, 128, 0, 0, 1};
     const struct { uint32_t buttons; uint16_t result; } cases[] = {
         {0x4000, PAD_A}, {0x2000, PAD_B}, {0x8000, PAD_X}, {0x1000, PAD_Y},
-        {2, PAD_Z}, {4, PAD_Z}, {8, PAD_START}, {0x10, PAD_UP}, {0x20, PAD_RIGHT},
-        {0x40, PAD_DOWN}, {0x80, PAD_LEFT}, {0x400, PAD_L}, {0x800, PAD_R},
-        {0x100000, 0}, {0x300, 0}, {0xcc10, PAD_X | PAD_A | PAD_L | PAD_R | PAD_UP}
+        {2, 0}, {4, 0}, {8, PAD_START}, {0x10, PAD_UP}, {0x20, PAD_RIGHT},
+        {0x40, PAD_DOWN}, {0x80, PAD_LEFT}, {0x400, 0}, {0x800, PAD_Z},
+        {0x100, PAD_L}, {0x200, PAD_R}, {0x300, PAD_L | PAD_R},
+        {0x100000, 0}, {0xcb10, PAD_X | PAD_A | PAD_Z | PAD_L | PAD_R | PAD_UP}
     };
     for (auto row : cases) {
         AppPad p = idle;
         p.buttons = row.buttons;
         PadState out = game_pad(p);
         assert(out.connected && out.buttons == row.result);
-        assert(out.trig_l == ((row.result & PAD_L) ? 255 : 0));
-        assert(out.trig_r == ((row.result & PAD_R) ? 255 : 0));
+        assert(out.trig_l == 0 && out.trig_r == 0);
     }
     AppPad p = idle;
     p.l2 = 233;
@@ -31,6 +32,21 @@ int main()
     p.l2 = 255;
     p.r2 = 31;
     assert(game_pad(p).buttons == PAD_L);
+    // R1 never forces a drift. L2/R2 register even before full travel,
+    // and releasing a trigger while holding R1 releases only the drift.
+    p.l2 = 98;
+    p.r2 = 107;
+    for (unsigned trigger : {0x100u,0x200u}) {
+        p.buttons = 0x800 | trigger;
+        out = game_pad(p);
+        assert(out.buttons == (PAD_Z | (trigger == 0x100 ? PAD_L : PAD_R)));
+        assert(out.trig_l == p.l2 && out.trig_r == p.r2);
+        p.buttons = 0x800;
+        assert(game_pad(p).buttons == PAD_Z);
+    }
+    p.l2 = p.r2 = 255;
+    p.buttons = 0;
+    assert(game_pad(p).buttons == (PAD_L | PAD_R));
 
     PadState last{};
     for (int i = 0; i < 256; ++i) {

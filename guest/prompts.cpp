@@ -18,7 +18,7 @@ void replace(uint8_t *p, const char (&from)[N], const char (&to)[M]) {
     std::memset(p+M,0,N-M);
 }
 
-enum Key { Cross, Circle, Square, Triangle, L1, R1, LeftStick, R3, Title, Lan };
+enum Key { Cross, Circle, Square, Triangle, L2, R2, LeftStick, R1, Title, Lan };
 struct Sprite { uint64_t hash; unsigned w,h; Key key; };
 // Content IDs are shared by the different character, map and course menus.
 // Match the game's decoded art, never a texture slot or an arbitrary letter.
@@ -28,10 +28,10 @@ constexpr Sprite sprites[]={
     {0x52e2f3afc32fb006ULL,32,32,Circle}, // LAN
     {0xd07d86fd5a2d2b09ULL,32,48,Square},
     {0xbd09c3df819e925aULL,48,32,Triangle},
-    {0xa3e9ddaa009beb18ULL,32,32,L1},
-    {0x69c702d3480880d3ULL,32,32,R1},
+    {0xa3e9ddaa009beb18ULL,32,32,L2},
+    {0x69c702d3480880d3ULL,32,32,R2},
     {0x96226dd7b9b749cdULL,32,32,LeftStick}, // STEER
-    {0x64561adcd05c046fULL,64,64,R3}, // SWITCH (either stick click)
+    {0x64561adcd05c046fULL,64,64,R1}, // SWITCH
     {0x2817b7fcbac14b88ULL,480,40,Title},
     {0x8a875cde7d925d63ULL,608,48,Lan},
 };
@@ -64,12 +64,13 @@ float marking(Key key,float x,float y) {
     case Square: return std::abs(std::max(u,v)-6.4f)-1.45f;
     case Triangle: return stroke(u,y,{{0,-8},{8,6},{0,6}})-1.45f;
     case LeftStick: return stroke(x,y,{{-3,-6},{-3,6},{4,6}})-1.65f;
-    case L1: case R1: case R3: {
-        float letter=key==L1 ? stroke(x,y,{{-7,-5.5f},{-7,5.5f},{-1,5.5f}}) :
+    case L2: case R2: case R1: {
+        float letter=key==L2 ? stroke(x,y,{{-7,-5.5f},{-7,5.5f},{-1,5.5f}}) :
             stroke(x,y,{{-8,5.5f},{-8,-5.5f},{-3,-5.5f},{-1,-3.5f},{-1,-1},
                         {-3,1},{-8,1},{-5,1},{-1,5.5f}});
-        float digit=key==R3 ? stroke(x,v,{{4,0},{7,0},{9,2},{9,4},{7,5.5f},{3,5.5f}}) :
-            stroke(x,y,{{3,-3},{6,-5.5f},{6,5.5f}});
+        float digit=key==R1 ? stroke(x,y,{{3,-3},{6,-5.5f},{6,5.5f}}) :
+            stroke(x,y,{{2.5f,-4},{4,-5.5f},{7,-5.5f},{9,-3.5f},{9,-2},
+                        {2.5f,4},{2.5f,5.5f},{9,5.5f}});
         return std::min(letter,digit)-1.35f;
     }
     default: return 100;
@@ -82,7 +83,7 @@ uint32_t gray(float value,float alpha) {
 
 uint32_t button(Key key,float x,float y,float scale) {
     float d=length(x,y)-15.75f;
-    if (key==L1 || key==R1) {
+    if (key==L2 || key==R2 || key==R1) {
         float u=std::abs(x)-10.5f,v=std::abs(y)-6;
         d=length(std::max(0.f,u),std::max(0.f,v))+std::min(0.f,std::max(u,v))-5.25f;
     }
@@ -149,7 +150,7 @@ void render(const gx::TexData &src,gx::TexData &out,Key key,int scale) {
     out.height=src.height*scale;
     auto &pixels=out.levels.emplace_back(out.width*out.height);
     if (key==Title) return title(out,scale);
-    const float size=scale*(key==R3 ? 1.4f : key==Lan ? 1.45f : 1.f);
+    const float size=scale*(key==R1 ? 1.4f : key==Lan ? 1.45f : 1.f);
     for (unsigned y=0;y<out.height;++y) for (unsigned x=0;x<out.width;++x) {
         auto &pixel=pixels[y*out.width+x];
         if (key==Lan && (x<256 || x>=304)) {

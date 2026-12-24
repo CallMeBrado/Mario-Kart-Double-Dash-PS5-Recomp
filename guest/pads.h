@@ -12,20 +12,21 @@ inline PadState game_pad(AppPad p)
     out.connected = true;
     // Raw ScePad button bits as used by Pokopia's ps5/compat/include/orbis/Pad.h.
     constexpr struct { uint32_t dualsense; uint16_t gamecube; } map[] = {
-        {0x0002 | 0x0004, PAD_Z}, // L3 or R3
         {0x0008, PAD_START},
         {0x0010, PAD_UP},    {0x0020, PAD_RIGHT},
         {0x0040, PAD_DOWN},  {0x0080, PAD_LEFT},
+        {0x0100, PAD_L},     {0x0200, PAD_R}, // L2/R2 drift
+        {0x0800, PAD_Z}, // R1 switches drivers
         {0x1000, PAD_Y},     {0x2000, PAD_B},
         {0x4000, PAD_A},     {0x8000, PAD_X},
     };
     for (auto binding : map)
         if (p.buttons & binding.dualsense) out.buttons |= binding.gamecube;
 
-    // L1/R1 give an instant full press. The trigger bits alone can be set
-    // with very little travel, so use the analog value for the GC click.
-    out.trig_l = (p.buttons & 0x0400) ? 255 : p.l2;
-    out.trig_r = (p.buttons & 0x0800) ? 255 : p.r2;
+    // The game reads digital clicks for drift. Honor short taps latched by
+    // the poller above, pass travel through and also support analog-only pads.
+    out.trig_l = p.l2;
+    out.trig_r = p.r2;
     if (out.trig_l >= 234) out.buttons |= PAD_L;
     if (out.trig_r >= 234) out.buttons |= PAD_R;
 

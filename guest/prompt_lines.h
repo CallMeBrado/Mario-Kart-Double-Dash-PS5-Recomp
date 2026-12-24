@@ -44,20 +44,20 @@ class Guides {
                 }
             }
         };
-        // L1, R1 and left stick
-        if (coop) segment(201,128,254,131);
+        // L2 and R2 sit behind the bumpers at the top of the diagram.
+        if (coop) segment(201,128,251,128);
         else {
             segment(201,114,237,114);
-            segment(237,114,254,131);
+            segment(237,114,251,128);
         }
         const int top=coop ? 121 : 104;
         segment(201,top,322,top);
-        segment(322,top,351,131);
+        segment(322,top,347,128);
         segment(201,coop?205:199,275,182);
-        // R3 goes above the face buttons.
-        segment(327,178,327,144);
-        segment(327,144,376,126);
-        segment(376,126,coop?376:407,coop?110:72);
+        // Approach R1 from the outside so it stays distinct from R2.
+        segment(356,133,368,133);
+        segment(368,133,376,125);
+        segment(376,125,coop?376:407,coop?110:72);
         // Triangle and Square share the item panel.
         segment(355,146,375,141);
         segment(375,141,406,126);

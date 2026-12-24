@@ -41,9 +41,9 @@ For softer edges at 1440p, try Low anti-aliasing first. If the image looks too s
 
 ## Game controls
 
-The title screen, menus, records, pause guides and written button instructions use DualSense prompts. **Press Options** starts the game. On the pause screen, the circled **L** means move the left stick to steer. **R3** means click the right stick to switch drivers. L3 works too. In shared-kart play both players must click together.
+The title screen, menus, records, pause guides and written button instructions use DualSense prompts. Press **Options** to start. The circled **L** in the pause guide means move the left stick to steer.
 
-The random selection shortcut shows **L1 + R1**. The shoulder buttons also give an immediate full press for drifting. L2 and R2 retain their analog range.
+Press **R1** to switch drivers. In shared-kart play, both players press **R1** together. Hold **L2** or **R2** while turning to drift. The rear player uses those triggers for side attacks. Press **L2 + R2** together for Random on selection screens.
 
 | DualSense | GameCube |
 | --- | --- |
@@ -54,9 +54,8 @@ The random selection shortcut shows **L1 + R1**. The shoulder buttons also give 
 | Circle | B |
 | Square | X |
 | Triangle | Y |
-| L1 or R1 | Full press of L or R |
-| L2 or R2 | Analog L or R, with a click at 234 of 255 |
-| L3 or R3 | Z |
+| L2 or R2 | L or R |
+| R1 | Z |
 | Options | Start |
 
 Sign each controller into a separate user and check the four slots in Debug info. Disconnected slots report neutral inputs. The 15-count dead zone on either side of stick center reduces drift. The left stick uses the [Double Dash recomp's steering ranges](https://github.com/ethannicholas/mariokartdd-recomp/blob/3c56e8379e6eef2e5db7ad68908e6c24ced358de/docs/dev/controls.md). Four virtual controllers reached a split-screen race on the PC. Controller discovery, steering feel and split-screen performance still need console testing.
