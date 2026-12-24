@@ -9,6 +9,8 @@
 #include <unistd.h>
 
 static uint32_t screen[1920*1080];
+static unsigned trace_reads;
+static uint64_t test_clock(void) { return 10u * ++trace_reads; }
 
 static uint64_t micros(void) {
     struct timespec ts;
@@ -232,6 +234,12 @@ int main(int argc, char **argv) {
         fprintf(stderr,"Failed to recognize the player selection screen\n");
         ok=0;
     }
+    // Trace exactly one frame, then leave the timing clock disabled.
+    guest_measure_frames(test_clock);
+    app_frame(screen,1920,micros(),pads);
+    GuestWork trace=guest_work();
+    assert(trace_reads==4 && trace.queue_us==10 && trace.render_us==10 && trace.present_us==10);
+    guest_measure_frames(NULL);
     // Also exercise the overlay with actual game pixels behind it.
     pads[0].buttons=0x100000;
     uint64_t touch=micros();
@@ -243,6 +251,7 @@ int main(int argc, char **argv) {
         if (delay>0) usleep(delay);
     }
     assert(screen[220*1920+500]==0xff263480);
+    assert(trace_reads==4);
     capture("in-game-settings");
     pads[0].buttons=0;
     app_frame(screen,1920,micros(),pads);

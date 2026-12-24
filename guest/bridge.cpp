@@ -14,6 +14,8 @@ uint32_t boot_load(const char *);
 extern std::atomic<uint32_t> g_vi_retrace_count;
 static std::atomic<unsigned> frames;
 static GuestWork last_work;
+static uint64_t (*trace_clock)();
+void guest_measure_frames(uint64_t (*clock_us)()) { trace_clock=clock_us; }
 GuestWork guest_work() { return last_work; }
 static bool wide_camera;
 
@@ -122,13 +124,24 @@ void guest_set_pads(const AppPad pads[4]) {
 
 FrameLayout guest_update(const AppPad pads[4], uint32_t *pixels, int stride, int aa, int sharpness) {
     if (pads) guest_set_pads(pads);
+    const auto now=trace_clock;
+    const auto start=now ? now() : 0;
     auto batch=latest();
+    const auto ready=now ? now() : 0;
     if (batch && raster::submit(*batch,true,feed.render_plan.get())) {
         ++frames;
         last_work.commands=unsigned(batch->cmds.size());
         last_work.triangles=unsigned(batch->indices.size()/3);
     }
+    const auto drawn=now ? now() : 0;
     last_work.wide=frames.load() && raster::present(pixels,stride,{aa,sharpness});
+    if (now) {
+        last_work.queue_us=unsigned(ready-start);
+        last_work.render_us=unsigned(drawn-ready);
+        last_work.present_us=unsigned(now()-drawn);
+        last_work.compact=raster::compact_visible();
+        last_work.results=raster::results_visible();
+    }
     if (!last_work.wide) return FRAME_STANDARD;
     return raster::results_visible() ? FRAME_WIDE_RESULTS : FRAME_WIDE;
 }

@@ -186,6 +186,7 @@ static bool wide_scene(const Batch &batch) {
 static bool scene_wide; // Only submit and its workers. The feed computes its own.
 static size_t panel_start;
 bool results_visible() { return front_panel; }
+bool compact_visible() { return front_visible; }
 
 // The results table starts with a shade extending ten GX pixels beyond
 // every edge. Its digits, portraits and headings form a single 4:3 layout,

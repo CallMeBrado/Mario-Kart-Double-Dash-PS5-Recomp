@@ -65,6 +65,8 @@ For a longer passive test, `/data/mkdd/timing-test.once` starts a 150-second tra
 
 For a manual race, start the marker with the digit `1` to sample every second for five minutes. The game consumes the marker at startup and leaves all inputs to the players. Each row adds the number of output frames using the expanded camera, the mean GX command and triangle counts of the displayed batches, and the batch counts at the longest app update. An update includes waiting for a batch, rendering, filters and UI. Repeated frames retain the previous batch counts. The widescreen flag includes grid and course previews. The trace records no course name or kart position. Use the latest time reset in the log to isolate a run and divide total `gx` by elapsed seconds for drawn fps.
 
+The detailed trace also averages the time in microseconds spent acquiring a game frame (`queue_us`), drawing it (`render_us`) and preparing the display image including filters (`present_us`). The display flip is timed separately. `results` counts frames showing the widescreen standings table. `compact` counts frames using the optimized sample layout for high resolutions. These fields stay in the local timing log. Normal play skips the extra clock reads.
+
 ## Installation and normal launch
 
 1. Use the same homebrew setup as [Pokopia](https://github.com/CallMeBrado/Pokopia-PS5-Recomp). Check that `PPSA94042` is unused. If it belongs to another installed title, stop before copying.

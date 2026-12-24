@@ -54,7 +54,7 @@ static AppPad sent[4];
 unsigned guest_retraces(void) { return 300; }
 unsigned guest_submitted(void) { return 299; }
 unsigned guest_presented(void) { return 100; }
-GuestWork guest_work(void) { return (GuestWork){1700,32123,1}; }
+GuestWork guest_work(void) { return (GuestWork){1700,32123,1,1,1,300,23500,2300}; }
 static void test_timing(void)
 {
     static uint32_t pixels[FRAME_W*FRAME_H];
@@ -66,6 +66,7 @@ static void test_timing(void)
         if (i==98) {
             assert(t.frames==99 && t.slow==99 && t.menu==0 && t.over_budget==99);
             assert(t.draw==99*39980 && t.submit==99*2000 && t.wait==99*8000);
+            assert(!t.queue_us && !t.render_us && !t.present_us && !t.results && !t.compact);
         }
         if (i%100==99) {
             assert(!t.frames && !t.slow && t.longest==0);
@@ -79,6 +80,8 @@ static void test_timing(void)
         assert(running==(i<5999) && t.detail);
         assert(t.frames==(i+1)%20 && t.wide==t.frames);
         assert(t.commands==1700*t.frames && t.triangles==32123*t.frames);
+        assert(t.results==t.frames && t.compact==t.frames);
+        assert(t.queue_us==300*t.frames && t.render_us==23500*t.frames && t.present_us==2300*t.frames);
         if (t.frames) assert(t.peak_us==39980 && t.peak_cmds==1700 && t.peak_tri==32123);
     }
 }

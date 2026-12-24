@@ -49,8 +49,8 @@ static void record(const char *stage, int rc)
 typedef struct {
     uint64_t start, mark, input, draw, submit, wait, longest;
     unsigned frames, menu, slow, vi, gx, sent, over_budget;
-    unsigned detail, wide, peak_us, peak_tri, peak_cmds;
-    uint64_t triangles, commands;
+    unsigned detail, wide, results, compact, peak_us, peak_tri, peak_cmds;
+    uint64_t triangles, commands, queue_us, render_us, present_us;
 } FrameTiming;
 
 static int timing_sample(FrameTiming *t, const uint32_t *pixels, uint64_t start,
@@ -67,6 +67,11 @@ static int timing_sample(FrameTiming *t, const uint32_t *pixels, uint64_t start,
     if (t->detail) {
         GuestWork w=guest_work();
         t->wide+=w.wide;
+        t->results+=w.results;
+        t->compact+=w.compact;
+        t->queue_us+=w.queue_us;
+        t->render_us+=w.render_us;
+        t->present_us+=w.present_us;
         t->triangles+=w.triangles;
         t->commands+=w.commands;
         if (draw-input>t->peak_us) {
@@ -91,9 +96,11 @@ static int timing_sample(FrameTiming *t, const uint32_t *pixels, uint64_t start,
                 (unsigned)(t->input/n),(unsigned)(t->draw/n),(unsigned)(t->submit/n),
                 (unsigned)(t->wait/n),(unsigned)t->longest,t->slow,t->over_budget);
         if (t->detail)
-            fprintf(f," wide=%u cmds=%u tris=%u peak_app_us=%u peak_cmds=%u peak_tris=%u",
+            fprintf(f," wide=%u cmds=%u tris=%u peak_app_us=%u peak_cmds=%u peak_tris=%u"
+                      " results=%u compact=%u queue_us=%u render_us=%u present_us=%u",
                     t->wide,(unsigned)(t->commands/n),(unsigned)(t->triangles/n),
-                    t->peak_us,t->peak_cmds,t->peak_tri);
+                    t->peak_us,t->peak_cmds,t->peak_tri,t->results,t->compact,
+                    (unsigned)(t->queue_us/n),(unsigned)(t->render_us/n),(unsigned)(t->present_us/n));
         fputc('\n',f);
         fclose(f);
     }
@@ -388,6 +395,7 @@ int main(void)
         fclose(marker);
     }
     int measure=remove(DATA_DIR "/timing-test.once")==0;
+    if (measure && timing.detail) guest_measure_frames(time_us);
     if (measure) record("local frame timing armed", 0);
 #endif
 
@@ -425,7 +433,10 @@ int main(void)
             if (rc<0 || (rc=finish_flip(video))<0) break;
         }
 #ifdef MKDD_GUEST
-        if (measure) measure=timing_sample(&timing,pixels,now,input,drawn,submitted,time_us());
+        if (measure && !timing_sample(&timing,pixels,now,input,drawn,submitted,time_us())) {
+            measure=0;
+            guest_measure_frames(NULL);
+        }
 #endif
     }
 

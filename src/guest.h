@@ -10,7 +10,12 @@ unsigned guest_retraces(void);
 unsigned guest_submitted(void);
 unsigned guest_presented(void);
 /* Last drawn batch on the display thread, for local timing traces. */
-typedef struct { unsigned commands, triangles, wide; } GuestWork;
+typedef struct {
+    unsigned commands, triangles, wide, results, compact;
+    unsigned queue_us, render_us, present_us;
+} GuestWork;
+/* Supply a monotonic clock during a local trace. NULL disables measurements. */
+void guest_measure_frames(uint64_t (*clock_us)(void));
 GuestWork guest_work(void);
 unsigned guest_peak(void);
 /* Direct samples go through the runtime's synchronized SI channel API. */
