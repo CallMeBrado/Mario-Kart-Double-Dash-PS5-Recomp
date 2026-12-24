@@ -2,7 +2,7 @@
 
 Hold the first controller's touchpad for one second to open **Port settings**. Use L1 and R1 to switch tabs, Up and Down to select a row, and Left, Right or Cross to change it. Circle or a touchpad press closes the menu. Changes save immediately. Restart the title to apply a different render resolution.
 
-**Graphics** offers a 30, 60 or 120 fps cap and native 608Ã—448, 720p, 900p, 1080p, 1296p or 1440p rendering. Start at native 448p and 60 fps. Higher settings increase CPU work. The 4:3 picture is centered on a 1920Ã—1080 output. A 120 fps cap allows faster presentation if the display supports it. The current renderer does not generate intermediate game frames.
+**Graphics** offers a 30, 60 or 120 fps cap and native 608×448, 720p, 900p, 1080p, 1296p or 1440p rendering. Start at native 448p and 60 fps. Higher settings increase CPU work. The 4:3 picture is centered on a 1920×1080 output. A 120 fps cap allows faster presentation if the display supports it. The current renderer does not generate intermediate game frames.
 
 **System** controls the FPS counter at the top right, the debug panel at the top left and [anonymous diagnostic uploads](reports.md). The FPS counter and anonymous logs default to On. Debug info starts off. A saved Off choice for logs takes precedence. The menu consumes player one's input while open. The game continues to run and players two through four retain control. Press Options first if you want to pause a race.
 

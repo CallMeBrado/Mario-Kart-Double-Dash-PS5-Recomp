@@ -1,26 +1,27 @@
 # Mario Kart Double Dash!! for PS5
 
-**First-load build Â· GM4E01 Â· installed PS5 title PPSA94042**
+**GM4E01 / PS5 title PPSA94042**
 
-[Browser setup](docs/setup.md) Â· [Controls](docs/controls.md) Â· [Anonymous reports](docs/reports.md) Â· [PC split-screen capture](build/preview/four-player.png)
+[Browser setup](docs/setup.md) / [Controls](docs/controls.md) / [Anonymous reports](docs/reports.md)
 
-This folder contains a native PS5 test build made from the supplied North American disc. The game code has run on the PC through a Grand Prix start and a four-player race on Luigi Circuit. The PS5 loaded the game and played its opening movie.
+This repository builds a native PS5 test title from a North American disc. Supply a supported ISO locally to build. The source repository excludes disc images, generated game code, binaries, captures, logs and saves.
 
-## First PS5 run
+## Latest checks
 
-ShadowMountPlus installed the complete folder under `/data/homebrew/PPSA94042`. All five file hashes matched the PC build after FTP transfer. The console accepted 120 Hz output and all five measured refresh intervals passed. The game ran at native 448p with a 60 fps cap. At 30 seconds it had processed 1,797 video interrupts and drawn 1,539 frames, averaging 59.9 Hz and 51.3 fps over startup. Audio samples were present. No controller was detected in these samples.
+* **PS5** launched directly into the game at 1440p internal resolution, a 60 fps cap and measured 120 Hz output. The first 30 seconds of the opening movie averaged 54.8 drawn frames and 59.9 game clock ticks per second. This measures startup only.
+* **Browser setup** accepted a 491,004,992-byte image on loopback, verified the executable and all 166 file extents, and started automatically. The saved copy matched the source SHA-256. The next launch skipped setup. On-console browser transfer speed still needs testing.
+* **1440p rendering** now reuses repeated nearest-neighbour samples across full-screen effects, shades groups of eight pixels with AVX2 for common materials, and uses up to seven CPU bands. Four captured single-player race frames took 23-32 ms each to replay on the development PC, down from 183-204 ms. All eight compared frames matched the original 1080p output byte for byte. Replay timings exclude the running game and console presentation.
+* **Split screen** is still CPU intensive. With four simulated controllers at 1440p, the PC averaged 12.1 fps during 11.4 seconds of a race. Use native resolution for four players until the rendering cost comes down.
 
-[15-second capture](build/console/ps5-15.png) Â· [30-second capture](build/console/ps5-30.png) Â· [Boot log](build/console/boot.log) Â· [Display log](build/console/platform.log)
-
-This run used a one-shot `/data/mkdd/boot-test.once` marker to start without a controller. The app consumes the file before starting and writes two local framebuffer captures to `/data/mkdd/boot-15.bgra` and `boot-30.bgra`. They are never sent to the log server. Current builds boot automatically. Ordinary launches skip these captures.
+For local startup diagnostics, `/data/mkdd/boot-test.once` requests counters and two game framebuffer captures at 15 and 30 seconds. The app consumes the marker before booting. Ordinary launches skip captures. Captures stay on the console unless manually retrieved.
 
 ## Installation and normal launch
 
 1. Use the same homebrew setup as [Pokopia](https://github.com/CallMeBrado/Pokopia-PS5-Recomp). Check that `PPSA94042` is unused. If it belongs to another installed title, stop before copying.
 2. For a new installation, copy the entire `build/setup/PPSA94042` folder into `/data/homebrew/`. This version excludes the ISO. The alternative private build in `build/title/PPSA94042` contains your game image. Both use the same title ID. Install only one.
 3. Run ShadowMountPlus and launch the title. A valid `game/game.iso` or `/data/mkdd/game.iso` starts the game immediately. Otherwise use the [first-launch browser uploader](docs/setup.md) on your phone or computer. After verification the server closes and the game starts automatically. **Options** maps to Start.
-4. Keep **Native 448p** and **60 fps** for the first race. Hold P1's touchpad for one second to open [Port settings](build/preview/settings.png). Tap R1 for **System** and enable **Debug info**. Close with Circle. Resolution changes take effect at the next launch.
-5. Confirm the title screen, music, steering and a race start. For split screen, sign additional controllers into separate users and verify P1â€“P4. For a 120 Hz test, confirm **DISPLAY 120 HZ** before changing the cap. **VI** should stay near 60. **GAME** counts newly drawn game frames.
+4. Keep **Native 448p** and **60 fps** for the first race. Hold P1's touchpad for one second to open **Port settings**. Tap R1 for **System** and enable **Debug info**. Close with Circle. Resolution changes take effect at the next launch.
+5. Confirm the title screen, music, steering and a race start. For split screen, sign additional controllers into separate users and verify P1–P4. For a 120 Hz test, confirm **DISPLAY 120 HZ** before changing the cap. **VI** should stay near 60. **GAME** counts newly drawn game frames.
 
 If the game fails to start, check the following files under `/data/mkdd/`. The local logs work independently of report uploads.
 
@@ -32,22 +33,13 @@ If the game fails to start, check the following files under `/data/mkdd/`. The l
 | `port-settings.ini` | Saved settings. Rename it while the app is closed to reset to defaults |
 | `memcard_a.raw` | Virtual memory card shared across users in this prototype. Back up before testing saves |
 
-**Send anonymous logs** defaults to On. An existing Off setting is respected. When enabled, the port sends a limited diagnostic report to the Pokopia Docker endpoint with the new project key `mkdd-ps5`. The collector may need that key enabled. The connection uses plain HTTP and the server can see the source IP. The [reporting guide](docs/reports.md) lists the fields, schedule, local server override and privacy limits. Automated tests use loopback only.
+**Send anonymous logs** defaults to On. An existing Off setting is respected. When enabled, the port sends a limited diagnostic report to the Pokopia Docker endpoint with the new project key `mkdd-ps5`. The connection uses plain HTTP and the server can see the source IP. The [reporting guide](docs/reports.md) lists the fields, schedule, local server override and privacy limits. Automated tests use loopback only.
 
 ## What works on the PC
 
 The recompiler translated 13,434 functions. The build checked 166 disc file entries, verified the DOL and compared the staged disc against the original. It links the translated code and GameCube runtime to a CPU renderer, four input ports, audio and a PS5 display backend. The PC harness runs the same translated game, renderer and menu using simulated controllers and a silent audio sink.
 
-| Local test | Observed result |
-| --- | --- |
-| [60 Hz startup](build/timing-60.log) and [120 Hz startup](build/timing-120.log) | Both averaged 59.48 VI ticks per second including startup |
-| [Four-player test](build/native-test.log) | A [race start](build/preview/four-player.png) and [driving](build/preview/driving.png) at native resolution. Over 23.2 seconds the game averaged 59.92 VI ticks and 48.12 rendered frames per second |
-| [Four-player repeat](build/retest.log) | 59.81 VI ticks per second across startup, menus and racing at the 120 Hz output target |
-| [Overlay test](build/overlay-test.log) | Switched to [System](build/preview/system.png), enabled debug info, started the game and reopened [Port settings over the game](build/preview/in-game-settings.png) |
-| [Component tests](build/tests.log) | Settings, HUD, reporting, pad mapping, texture combining, audio, display tiling, mocked display modes and memory allocation passed |
-| [PS5 build](build/package.log) | Native executable integrity passed. [File checksums](build/PPSA94042.sha256) cover all five staged files |
-
-These are PC measurements. PS5 race performance, audible output, controller discovery, save persistence and long sessions remain unverified. The CPU renderer currently uses nearest sampling and has incomplete fog, indirect texture effects and framebuffer copies. Higher resolutions can reduce frame rate substantially.
+The test suite covers settings, HUD, reporting, controller mapping, texture combining, audio, display tiling, mocked refresh modes and memory allocation. The CPU renderer uses nearest sampling and has incomplete fog, indirect texture effects and framebuffer copies. PS5 race performance, four physical controllers, save persistence and long sessions need further testing.
 
 ## Timing and next steps
 
@@ -78,13 +70,14 @@ The Pokopia builder's Zig and PS5 tools are under `.local/zig/` and `.local/tool
 
 The first build fetches pinned upstream sources into `.local/dd/` if absent. Generated game code, the disc copy, binaries, captures and local test saves stay under `build/`. Keep that folder, the source disc and `.local/` out of source control.
 
-Run the host tests after building. This machine has Clang and LLD in the PS5Build WSL distribution. The smoke test arguments set display Hz, seconds, number of pads and optional render height. It writes raw 1920Ã—1080 BGRA captures, a test settings file and a separate virtual card in `build/preview/`.
+Run the host tests after building. This machine has Clang and LLD in the PS5Build WSL distribution. The smoke test arguments set display Hz, seconds, number of pads and optional render height. It writes raw 1920×1080 BGRA captures, a test settings file and a separate virtual card in `build/preview/`.
 
 ```powershell
 wsl.exe -d PS5Build --exec sh tools/test.sh
 wsl.exe -d PS5Build --exec python3 -B tests/setup_test.py
 wsl.exe -d PS5Build --exec sh tools/smoke.sh 60 10 1
 wsl.exe -d PS5Build --exec sh tools/smoke.sh 120 61 4
+wsl.exe -d PS5Build --exec sh tools/smoke.sh 60 52 4 1440
 ```
 
 The smoke test checks for visible game output, the expected clock range, the debug HUD, the in-game overlay and the player menu in longer multiplayer runs. Inspect the captures to confirm the chosen race and split-screen layout.
