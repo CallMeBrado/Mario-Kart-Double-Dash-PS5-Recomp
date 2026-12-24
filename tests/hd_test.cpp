@@ -76,8 +76,10 @@ static void exercise(const char *dir,bool native,const unsigned char *blocks) {
     unsigned seen=0;
     auto deadline=steady_clock::now()+seconds(5);
     while (seen<2 && steady_clock::now()<deadline) {
-        hd::apply(batch);
+        size_t uploaded=hd::apply(batch,true);
+        size_t bytes=0;
         for (const auto &t:batch.new_textures) {
+            for (const auto &level:t->levels) bytes+=4*level.size();
             if (!seen) {
                 assert(t->id==6 && t->hash==66);
                 check_png(*t);
@@ -87,6 +89,7 @@ static void exercise(const char *dir,bool native,const unsigned char *blocks) {
             }
             ++seen;
         }
+        assert(bytes==uploaded && batch.new_textures.size()<=2);
         batch.dead_textures.clear();
         batch.new_textures.clear();
         if (seen<2) std::this_thread::sleep_for(milliseconds(1));

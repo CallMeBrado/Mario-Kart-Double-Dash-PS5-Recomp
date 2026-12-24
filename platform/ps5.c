@@ -55,7 +55,8 @@ typedef struct {
     unsigned frames, menu, slow, vi, gx, mid, sent, over_budget, over12;
     uint64_t matched, moved, eligible;
     unsigned detail, wide, results, compact, peak_us, peak_tri, peak_cmds;
-    uint64_t triangles, commands, queue_us, render_us, present_us;
+    uint64_t triangles, commands, queue_us, render_us, present_us, hd_bytes;
+    unsigned peak_hd, peak_queue, peak_render, peak_present, upload_peak_us;
 } FrameTiming;
 
 static int timing_sample(FrameTiming *t, const uint32_t *pixels, uint64_t start,
@@ -83,8 +84,14 @@ static int timing_sample(FrameTiming *t, const uint32_t *pixels, uint64_t start,
         t->matched+=w.matched;
         t->moved+=w.moved;
         t->eligible+=w.eligible;
+        t->hd_bytes+=w.hd_bytes;
+        if (w.hd_bytes && draw-input>t->upload_peak_us) t->upload_peak_us=(unsigned)(draw-input);
         if (draw-input>t->peak_us) {
             t->peak_us=(unsigned)(draw-input);
+            t->peak_hd=w.hd_bytes;
+            t->peak_queue=w.queue_us;
+            t->peak_render=w.render_us;
+            t->peak_present=w.present_us;
             t->peak_tri=w.triangles;
             t->peak_cmds=w.commands;
         }
@@ -110,6 +117,10 @@ static int timing_sample(FrameTiming *t, const uint32_t *pixels, uint64_t start,
         if (t->detail) {
             fprintf(f," matched=%u moved=%u eligible=%u",
                     (unsigned)t->matched,(unsigned)t->moved,(unsigned)t->eligible);
+            fprintf(f," hd_bytes=%llu peak_hd_bytes=%u hd_max_us=%u"
+                      " peak_queue_us=%u peak_render_us=%u peak_present_us=%u",
+                    (unsigned long long)t->hd_bytes,t->peak_hd,t->upload_peak_us,
+                    t->peak_queue,t->peak_render,t->peak_present);
             fprintf(f," wide=%u cmds=%u tris=%u peak_app_us=%u peak_cmds=%u peak_tris=%u"
                       " results=%u compact=%u queue_us=%u render_us=%u present_us=%u",
                     t->wide,(unsigned)(t->commands/n),(unsigned)(t->triangles/n),

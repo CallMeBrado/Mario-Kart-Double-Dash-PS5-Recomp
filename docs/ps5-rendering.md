@@ -168,6 +168,19 @@ measures intervals between app updates even if the image repeated.
 The OpenGL driver can wait for refresh during a drawing call. Those CPU
 durations include waiting and cannot measure GPU execution time in isolation.
 
+For HD packs, `hd_bytes` counts replacement texture bytes submitted during
+the interval. `hd_max_us` is the longest app update that submitted any
+replacement bytes. Compare `peak_hd_bytes` with `peak_queue_us`,
+`peak_render_us` and `peak_present_us` on the slowest update. A zero byte
+count rules out a new upload on that update, though earlier GPU work may
+still be in flight. These measurements stay in the local timing log.
+
+The widescreen race HUD keeps both scrolling icons, their clipping bounds
+and all four decorative layers together for each item slot. The single-player
+clock uses the same positions as the original 608-pixel view from its left
+edge. This leaves the course map and moving player markers at the right.
+The CPU and OpenGL renderers share these placement rules.
+
 ## Earlier software measurements
 
 Build `2e9c44d` ran Luigi Circuit in widescreen with a 2560 × 1440 internal

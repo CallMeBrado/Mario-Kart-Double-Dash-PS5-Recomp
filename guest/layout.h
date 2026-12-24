@@ -86,9 +86,51 @@ static bool screen_effect(const Batch& batch,const Cmd& cmd,const PixelState& st
     return true;
 }
 
-// The race HUD uses dithered, alpha-blended sprites. Keep the lap counter,
-// position, speedometer and timer at their original distance from the outer
-// edges. Leave the shared map, banners and per-camera tags on their anchors.
+// Each item slot draws a tinted backdrop, two scrolling icons with the
+// same small scissor, the gold frame and two highlights. Follow that
+// scissor for all six layers, even while the drivers swap positions.
+static bool item_slot(View &camera,const Batch &batch,const Cmd &cmd) {
+    size_t i=&cmd-batch.cmds.data();
+    for (size_t k=i>5 ? i-5 : 0;k<=i && k+5<batch.cmds.size();++k) {
+        const Cmd &a=batch.cmds[k+1], &b=batch.cmds[k+2];
+        if (a.type!=CmdType::Draw || b.type!=CmdType::Draw || a.count!=6 || b.count!=6 ||
+            a.state>=batch.states.size() || b.state>=batch.states.size()) continue;
+        const auto *p=batch.states[a.state].bp, *q=batch.states[b.state].bp;
+        const int width=int((p[0x21]>>12)&2047)+1-int((p[0x20]>>12)&2047);
+        if (width<=0 || width>96 || p[0x20]!=q[0x20] || p[0x21]!=q[0x21]) continue;
+        const int height=int(p[0x21]&2047)+1-int(p[0x20]&2047);
+        if (height<=0 || std::abs(height-width)>3 || (p[0x41]&0xfef)!=0x4ad) continue;
+        const int left=int((p[0x20]>>12)&2047)-int(p[0x59]&1023)*2;
+        camera.offset=left+width/2<W/2 ? 0 : w-original_w;
+        if (i==k+1 || i==k+2) {
+            camera.clip.l=max(0,int(camera.x(left)));
+            camera.clip.r=min(w,int(camera.x(left+width)));
+        }
+        return true;
+    }
+    return false;
+}
+
+// The race HUD uses dithered, alpha-blended sprites. Group the time label,
+// digits and punctuation by their authored positions, independent of texture
+// resolution. Moving the entire strip clears the highest point of the map
+// without changing the map scale or separating markers from the course.
+static bool race_clock(const Batch &batch,const Cmd &cmd,const PixelState &st,
+                       float left,float right) {
+    const float x=(left+1.f)*W/2, width=(right-left)*W/2;
+    if (x<350.f) return false;
+    const bool label=fabsf(width-51.f)<.5f;
+    if (!label && fabsf(width-24.f)>.5f) return false;
+    float top=H,bottom=0;
+    for (unsigned i=0;i<6;++i) {
+        float y=batch.verts[batch.indices[cmd.first+i]].pos[1];
+        y=(1.f-(st.proj[2]*y+st.proj[3]))*H/2;
+        top=min(top,y);
+        bottom=max(bottom,y);
+    }
+    return fabsf(top-(label ? 23.f : 25.f))<.5f && fabsf(bottom-49.f)<.5f;
+}
+
 static void place_overlay(View& camera,const Batch& batch,const Cmd& cmd,
                           const PixelState& st,bool textured,const TexData *image,bool panel) {
     if (cmd.count!=6) {
@@ -111,6 +153,8 @@ static void place_overlay(View& camera,const Batch& batch,const Cmd& cmd,
         return;
     }
     auto bp=st.bp;
+    if (!panel && (bp[0x40]&31)==6 && (bp[0x41]&0xfef)==0x4ad &&
+        item_slot(camera,batch,cmd)) return;
     if (!textured || (bp[0x40]&31)!=6 ||
         camera.clip.l || camera.clip.r!=w || camera.clip.t || camera.clip.b!=h) return;
     // The two layers of a split-screen player badge at the starting grid
@@ -146,6 +190,12 @@ static void place_overlay(View& camera,const Batch& batch,const Cmd& cmd,
         camera.span=w;
         camera.offset=0;
         camera.border=true;
+        return;
+    }
+    if (!badge && race_clock(batch,cmd,st,left,right)) {
+        camera.offset=0;
+        // During the countdown the digits scroll in from beyond x=608.
+        camera.clip.r=original_w;
         return;
     }
     if (fabsf(centre)>(badge ? .75f : .25f))

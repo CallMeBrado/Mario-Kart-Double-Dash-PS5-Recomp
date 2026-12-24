@@ -4,7 +4,7 @@
 
 namespace hd {
 void start(bool native_bc7);
-void apply(gx::Batch &batch);
+size_t apply(gx::Batch &batch,bool racing=false);
 void stop();
 // Only the OpenGL upload queue carries BC7. One 16-byte block per 4x4
 // tile cannot be mistaken for RGBA8 on a base level at least 4x4.

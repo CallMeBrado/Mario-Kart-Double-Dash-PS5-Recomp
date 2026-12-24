@@ -91,12 +91,18 @@ def generate(source, header):
     patch('        upload_textures(b);', '        if (!gl_render::replay) upload_textures(b);')
     # HD textures arrive asynchronously under an existing GX ID. Release the
     # old GL object and avoid expanding native BC7 blocks on the CPU.
-    patch('#include "gl_gx.h"', '#include "gl_gx.h"\n#include "hd.h"')
+    patch('#include "gl_gx.h"', '#include "gl_gx.h"\n#include "hd.h"\n#include "gl_display.h"')
+    patch('    g.hash = t.hash;', '''    g.hash = t.hash;
+    const bool blocks=hd::compressed(t);
+    const bool allocated=blocks && gl_display_bc7_storage((int)t.levels.size(),t.width,t.height);''')
     patch('    g_textures[t.id] = g;', '''    auto old=g_textures.find(t.id);
     if (old!=g_textures.end()) glDeleteTextures(1,&old->second.tex);
     g_textures[t.id] = g;''')
     patch('        glTexImage2D(GL_TEXTURE_2D, (GLint)l, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, t.levels[l].data());',
-          '''        if (hd::compressed(t))
+          '''        if (allocated)
+            glCompressedTexSubImage2D(GL_TEXTURE_2D,(GLint)l,0,0,w,h,0x8e8c,
+                                      (GLsizei)(t.levels[l].size()*4),t.levels[l].data());
+        else if (blocks)
             glCompressedTexImage2D(GL_TEXTURE_2D,(GLint)l,0x8e8c /* RGBA BPTC UNORM */,w,h,0,
                                    (GLsizei)(t.levels[l].size()*4),t.levels[l].data());
         else

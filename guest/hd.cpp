@@ -113,9 +113,9 @@ void start(bool native_bc7) {
 // On the display thread, after frame coalescing. Do not replace an ID before
 // its initial upload or after it has been retired. Pace large uploads across
 // frames and never hold a renderer or simulation lock while reading the ZIP.
-void apply(gx::Batch &b) {
+size_t apply(gx::Batch &b,bool racing) {
     auto &s=loader;
-    if (!s.active) return;
+    if (!s.active) return 0;
     std::lock_guard lock(s.mutex);
     for (auto id:b.dead_textures) {
         s.matching.erase(id);
@@ -135,9 +135,12 @@ void apply(gx::Batch &b) {
     }
     const bool notify=!s.ready.empty() || !b.new_textures.empty();
     size_t sent=0;
-    for (int n=0;n<12 && !s.ready.empty();++n) {
+    // Keep large bursts in loading screens. During a race send at most
+    // two textures per game update, letting a large image go through alone.
+    const size_t budget=racing ? MiB/2 : 2*MiB;
+    for (int n=0;n<(racing ? 2 : 12) && !s.ready.empty();++n) {
         Image &image=s.ready.front();
-        if (sent && sent+image.bytes>2*MiB) break;
+        if (sent && sent+image.bytes>budget) break;
         if (auto i=s.live.find(image.texture->id);i!=s.live.end()) {
             if (s.resident+image.bytes<=resident_limit) {
                 i->second=image.bytes;
@@ -154,6 +157,7 @@ void apply(gx::Batch &b) {
         s.ready.pop_front();
     }
     if (notify) s.changed.notify_one();
+    return sent;
 }
 
 void stop() {

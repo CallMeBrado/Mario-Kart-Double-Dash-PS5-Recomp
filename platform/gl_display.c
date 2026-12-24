@@ -16,6 +16,7 @@ static struct {
     EGLContext context;
     int width,height,hz,ready,game,wide,aa,sharp;
     GLuint program,vao,ui,scene,linear,read_fbo,read_tex;
+    void (GLAD_API_PTR *storage)(GLenum,GLsizei,GLenum,GLsizei,GLsizei);
     GLint mode,filter;
     uint32_t *scratch,*ui_copy;
     void (*record)(const char *,int);
@@ -144,6 +145,12 @@ int gl_display_init(int height,int cap,void (*log)(const char *,int))
     if (!gladLoadGL((GLADloadfunc)eglGetProcAddress) || !GLAD_GL_VERSION_3_3) goto error;
     log((const char *)glGetString(GL_RENDERER),0);
     log((const char *)glGetString(GL_VERSION),0);
+    GLint major=0,minor=0;
+    glGetIntegerv(GL_MAJOR_VERSION,&major);
+    glGetIntegerv(GL_MINOR_VERSION,&minor);
+    if (major>4 || (major==4 && minor>=2))
+        g.storage=(void (GLAD_API_PTR *)(GLenum,GLsizei,GLenum,GLsizei,GLsizei))
+                  eglGetProcAddress("glTexStorage2D");
     if (!program()) goto error;
     glClearColor(0,0,0,1);
     glClear(GL_COLOR_BUFFER_BIT);
@@ -164,6 +171,15 @@ error:
 }
 
 int gl_display_active(void) { return g.ready; }
+
+/* GLAD only exposes the 3.3 entry points. On 4.2+ the complete mip chain
+ * can be allocated once, before any BC7 blocks are submitted. */
+int gl_display_bc7_storage(int levels,int width,int height)
+{
+    if (!g.storage) return 0;
+    g.storage(GL_TEXTURE_2D,levels,0x8e8c /* RGBA BPTC UNORM */,width,height);
+    return 1;
+}
 int gl_display_refresh(void) { return g.ready ? g.hz : 0; }
 
 static void begin(GLuint texture, int mode)

@@ -55,7 +55,7 @@ unsigned guest_retraces(void) { return 300; }
 unsigned guest_submitted(void) { return 299; }
 unsigned guest_presented(void) { return 100; }
 unsigned guest_interpolated(void) { return 98; }
-GuestWork guest_work(void) { return (GuestWork){1700,32123,1,1,1,300,23500,2300,1000,901,1020}; }
+GuestWork guest_work(void) { return (GuestWork){1700,32123,1,1,1,300,23500,2300,1000,901,1020,16384}; }
 static void test_timing(void)
 {
     static uint32_t pixels[FRAME_W*FRAME_H];
@@ -85,7 +85,11 @@ static void test_timing(void)
         assert(t.matched==1000*t.frames && t.moved==901*t.frames);
         assert(t.results==t.frames && t.compact==t.frames);
         assert(t.queue_us==300*t.frames && t.render_us==23500*t.frames && t.present_us==2300*t.frames);
-        if (t.frames) assert(t.peak_us==39980 && t.peak_cmds==1700 && t.peak_tri==32123);
+        if (t.frames) {
+            assert(t.peak_us==39980 && t.peak_cmds==1700 && t.peak_tri==32123);
+            assert(t.hd_bytes==16384*t.frames && t.peak_hd==16384 && t.upload_peak_us==39980);
+            assert(t.peak_render==23500 && t.peak_queue==300 && t.peak_present==2300);
+        }
     }
 }
 static _Atomic unsigned samples;

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../guest/raster.cpp"
+#include <array>
 #include <cassert>
 #include <cstdio>
 #include <random>
@@ -387,6 +388,40 @@ static void check_projection(bool widescreen) {
     assert(overlay(-.9f,-.7f,0,.1f).offset==0);
     assert(overlay(.7f,.9f,0,.1f).offset==2*pad);
     assert(overlay(-.2f,.2f,0,.1f).offset==pad);
+    // The 1P clock, including a digit still entering during countdown,
+    // clears the P1 marker at the very top of the course.
+    auto hud=[&](float x,float y,float dx,float dy) {
+        return overlay(2*x/W-1,2*(x+dx)/W-1,1-2*y/H,1-2*(y+dy)/H);
+    };
+    auto clock=hud(370,23,51,26), digit0=hud(558,25,24,24);
+    assert(clock.offset==0 && digit0.offset==clock.offset && clock.clip.r==original_w);
+    assert(hud(798,25,24,24).clip.r==original_w);
+    auto marker=hud(455,24,32,32);
+    assert(marker.offset==2*pad && marker.x(455)>digit0.x(582));
+
+    // Backdrop, two roulette icons, frame and highlights move as a unit.
+    // GX clips only the icons. Test both slots and a right-side split HUD.
+    for (auto [left,width,offset] : {std::array{134,60,0}, std::array{208,39,0},
+                                     std::array{488,40,2*pad}}) {
+        Batch slots;
+        slots.verts=scene.verts;
+        slots.indices=scene.indices;
+        slots.states={st,st};
+        auto &crop=slots.states.back();
+        crop.bp[0x20]=(left<<12)|24;
+        crop.bp[0x21]=((left+width-1)<<12)|(24+width-2);
+        slots.cmds.assign(6,cmd);
+        slots.cmds[1].state=slots.cmds[2].state=1;
+        for (auto &c:slots.cmds) {
+            auto &s=slots.states[c.state];
+            auto space=view(s,true);
+            place_overlay(space,slots,c,s,true,&tex,false);
+            assert(space.offset==offset);
+            if (c.state) {
+                assert(space.clip.l==int(space.x(left)) && space.clip.r==int(space.x(left+width)));
+            } else assert(!space.clip.l && space.clip.r==w);
+        }
+    }
     tex.width=304;
     tex.height=224;
     auto border=overlay(0,1,0,1);

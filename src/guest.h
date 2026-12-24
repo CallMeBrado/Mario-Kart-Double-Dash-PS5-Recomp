@@ -16,6 +16,7 @@ typedef struct {
     unsigned commands, triangles, wide, results, compact;
     unsigned queue_us, render_us, present_us;
     unsigned matched, moved, eligible;
+    unsigned hd_bytes;
 } GuestWork;
 /* Supply a monotonic clock during a local trace. NULL disables measurements. */
 void guest_measure_frames(uint64_t (*clock_us)(void));

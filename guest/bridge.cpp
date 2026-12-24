@@ -235,11 +235,11 @@ FrameLayout guest_update(const AppPad pads[4], uint32_t *pixels, int stride, int
 #endif
     // Both renderers see the same stream. The interpolated endpoint reuses
     // all resources uploaded with its midpoint.
+    last_work.hd_bytes=0;
 #ifdef MKDD_OPENGL
-    if (batch && !endpoint) hd::apply(*batch);
-#else
-    if (batch) hd::apply(*batch);
+    if (!endpoint)
 #endif
+    if (batch) last_work.hd_bytes=unsigned(hd::apply(*batch,last_work.wide));
     const auto ready=now ? now() : 0;
     bool submitted=false;
 #ifdef MKDD_OPENGL
