@@ -17,11 +17,11 @@ int reports_status(void)
 #include "reports/dns.h"
 #include <arpa/inet.h>
 #include <errno.h>
-#include <fcntl.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <pthread.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -79,14 +79,21 @@ static bool ready(int fd, short events, uint64_t deadline)
 static int open_socket(int type)
 {
     phase = "socket";
-    int fd = socket(AF_INET, type, 0);
-    if (fd >= 0) {
-        phase = "socket flags";
-        int flags = fcntl(fd, F_GETFL, 0);
-        if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
-            close(fd);
-            return -1;
-        }
+    // The PS5 sandbox can deny fcntl on a valid network socket.
+    // Request nonblocking at creation, otherwise use socket timeouts.
+    int fd;
+#ifdef SOCK_NONBLOCK
+    fd = socket(AF_INET, type | SOCK_NONBLOCK, 0);
+    if (fd>=0) return fd;
+#endif
+    fd=socket(AF_INET,type,0);
+    if (fd<0) return -1;
+    phase="socket timeout";
+    struct timeval wait = { .tv_sec = type==SOCK_DGRAM ? 1 : 3 };
+    if (setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&wait,sizeof wait)<0 ||
+        setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&wait,sizeof wait)<0) {
+        close(fd);
+        return -1;
     }
     return fd;
 }

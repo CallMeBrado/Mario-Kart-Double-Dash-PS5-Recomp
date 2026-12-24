@@ -10,8 +10,9 @@ received a report in transit. Host builds stay offline.
 
 The client follows the [Pokopia reporting protocol](https://github.com/CallMeBrado/Pokopia-PS5-Recomp/blob/bd1a2b5bbf982e08d6c2a446ea25989efb3f545b/gfx-bridge/telemetry.c).
 It posts JSON to `http://logs.callmebrado.xyz/api/v1/ingest` with the
-project key **mkdd-ps5**. If your collector filters projects, add that key
-to its allowlist and dashboard. Any HTTP 2xx status counts as delivery.
+project key **mkdd-ps5**. The existing Docker collector accepts that key
+alongside the Pokopia and Z-A projects. If deploying a new instance,
+include the project key in its `PROJECTS` allowlist. Any HTTP 2xx status counts as delivery.
 The client ignores the response body and redirects. Automated tests use a local loopback server.
 
 To point the title at a different Docker host, put a single line such as
@@ -34,9 +35,12 @@ lookup through 1.1.1.1 as in Pokopia.
   arbitrary log files or remote commands. The collector can see the source
   IP at connection time. HTTP is unencrypted. Check the retention policy of
   both the collector and any reverse proxy before enabling reports.
-* One worker handles one snapshot at a time with a 1.5-second DNS timeout
-  and a 3.5-second HTTP timeout. Failed attempts wait for the next minute.
+* One worker handles one snapshot at a time. The PS5 uses socket timeouts
+  and polls for readiness without changing descriptor flags. Failed attempts wait for the next minute.
   No report queue persists across runs.
+* `/data/mkdd/delivery.log` holds the last result on the console. For example,
+  `HTTP 200` indicates acceptance. Failures before HTTP record a stage and
+  a numeric diagnostic code. This file contains no server address or session IDs.
 
 ## Local verification
 

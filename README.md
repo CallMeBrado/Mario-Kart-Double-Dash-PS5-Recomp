@@ -29,6 +29,7 @@ If the game fails to start, check the following files under `/data/mkdd/`. The l
 | --- | --- |
 | `platform.log` | PS5 startup, display negotiation, buffer and platform errors |
 | `boot.log` | Disc verification, game startup, audio and first frame |
+| `delivery.log` | Last anonymous report result. The live PS5 test returned HTTP 200 |
 | `fatal.txt` | Runtime failure details if the fatal handler ran |
 | `port-settings.ini` | Saved settings. Rename it while the app is closed to reset to defaults |
 | `memcard_a.raw` | Virtual memory card shared across users in this prototype. Back up before testing saves |

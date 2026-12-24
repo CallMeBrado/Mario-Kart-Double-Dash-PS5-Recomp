@@ -6,7 +6,6 @@
 #include "setup/page.h"
 #include <arpa/inet.h>
 #include <errno.h>
-#include <fcntl.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <pthread.h>
@@ -16,6 +15,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -289,9 +289,13 @@ static void *serve(void *unused)
         socklen_t len = sizeof peer;
         int fd = accept(server.listener, (struct sockaddr *)&peer, &len);
         if (fd < 0) continue;
-        int flags = fcntl(fd, F_GETFL, 0);
-        bool ready = flags >= 0 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) >= 0 &&
-                     local_peer(peer.sin_addr.s_addr) && handle(fd, buffer);
+        // Use socket timeouts on accepted connections too. PS5 can deny
+        // F_GETFL and F_SETFL even when accept() succeeds.
+        struct timeval wait = { .tv_usec = 150000 };
+        bool ready = local_peer(peer.sin_addr.s_addr) &&
+                     !setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&wait,sizeof wait) &&
+                     !setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&wait,sizeof wait) &&
+                     handle(fd,buffer);
         close(fd);
         if (ready) break;
     }
