@@ -6,6 +6,8 @@ Hold the first controller's touchpad for one second to open **Port settings**. U
 
 **Widescreen** defaults to On (16:9), including on upgrades that have no saved widescreen preference. Each race camera shows more scenery on the left and right at the original vertical field of view. The kart and HUD retain their proportions. Menus and movies remain centered in 4:3. Choose Off (4:3) and restart to restore the original framing for races. At 1440p the internal race image is 2560×1440 in widescreen or 1920×1440 in 4:3. Both use 1920×1080 display output.
 
+On the widescreen results screen, the standings and lap times stay centered over a full-width background. The optional debug panel uses smaller text in the left margin to keep the standings visible.
+
 **Anti-aliasing** and **Sharpness** each offer Off, Low and High. Both start off, apply immediately and save across launches. Anti-aliasing blends jagged edges in the final game image. Sharpness emphasizes local detail and skips edges that the anti-aliasing filter softened. The game HUD is part of that image. The port menu, debug panel and FPS counter draw afterward and stay unfiltered.
 
 For softer edges at 1440p, try Low anti-aliasing first. If the image looks too soft, try Low sharpness. Turn both off for the most headroom during races.

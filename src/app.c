@@ -350,7 +350,7 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
         // The filter benchmark has the same inputs as the short race.
         // Never write its temporary choices to the UI or settings file.
         bool filters=app.menu.active && app.menu.filters;
-        app.stats.wide_frame=guest_update(frame_input,dst,stride,
+        app.stats.layout=guest_update(frame_input,dst,stride,
             filters ? 2 : app.ui.anti_aliasing,filters ? 2 : app.ui.sharpness);
         vi = guest_retraces();
         gx = guest_presented();

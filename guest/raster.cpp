@@ -59,7 +59,7 @@ struct Axis {
     }
 };
 static Axis columns,rows;
-static bool visible_only, front_visible, front_wide, clean=true;
+static bool visible_only, front_visible, front_wide, front_panel, clean=true;
 static EfbCopyCmd pending_clear{};
 static inline float sample_x(int i) { return visible_only ? columns.center[i] : i+.5f; }
 static inline float sample_y(int i) { return visible_only ? rows.center[i] : i+.5f; }
@@ -71,7 +71,7 @@ static void map_bounds(int& x0,int& x1,int& y0,int& y1) {
 static void start_workers();
 
 void configure(int height,bool widescreen) {
-    visible_only=front_visible=front_wide=false;
+    visible_only=front_visible=front_wide=front_panel=false;
     clean=true;
     pending_clear={};
     h = height;
@@ -184,6 +184,33 @@ static bool wide_scene(const Batch &batch) {
     return false;
 }
 static bool scene_wide; // Only submit and its workers. The feed computes its own.
+static size_t panel_start;
+bool results_visible() { return front_panel; }
+
+// The results table starts with a shade extending ten GX pixels beyond
+// every edge. Its digits, portraits and headings form a single 4:3 layout,
+// even though they use the same blending state as the movable race HUD.
+static size_t results_start(const Batch& batch) {
+    size_t first=batch.cmds.size();
+    for (size_t i=first;i>0;--i) {
+        const auto &cmd=batch.cmds[i-1];
+        if (cmd.type!=CmdType::Draw || cmd.prim || cmd.state>=batch.states.size()) continue;
+        const auto &st=batch.states[cmd.state];
+        if (!st.proj[6]) break;
+        if (cmd.count!=6 || (st.bp[0x40]&31)!=6 || (st.bp[0x41]&0xfef)!=0x4ad) continue;
+        auto p=st.proj;
+        unsigned corners=0;
+        for (int j=0;j<6;++j) {
+            auto a=batch.verts[batch.indices[cmd.first+j]].pos;
+            float x=p[0]*a[0]+p[1], y=p[2]*a[1]+p[3];
+            if (fabsf(fabsf(x)-(1+20.f/W))>.001f || fabsf(fabsf(y)-(1+20.f/H))>.001f)
+                break;
+            corners|=1u<<((x>0)+2*(y>0));
+        }
+        if (corners==15) first=i-1;
+    }
+    return first;
+}
 
 static View view(const PixelState& st,bool expanded) {
     auto bp=st.bp;
@@ -221,7 +248,21 @@ static bool screen_effect(const Batch& batch,const Cmd& cmd,const PixelState& st
 // position, speedometer and timer at their original distance from the outer
 // edges. Leave the shared map, banners and per-camera tags on their anchors.
 static void place_overlay(View& camera,const Batch& batch,const Cmd& cmd,
-                          const PixelState& st,bool textured,const TexData *image) {
+                          const PixelState& st,bool textured,const TexData *image,bool panel) {
+    if (cmd.count!=6) {
+        // The checkered wipe is a single untextured grid of black tiles.
+        // Its first column starts at the left edge of the original picture.
+        if (!textured && cmd.count>6 && cmd.count%6==0 &&
+            (st.bp[0x41]&0xfff)==0x4a9 && (st.bp[0x40]&31)==6 &&
+            !camera.clip.l && camera.clip.r==w && !camera.clip.t && camera.clip.b==h) {
+            auto col=batch.verts[batch.indices[cmd.first]].col[0];
+            if (!(col[0]|col[1]|col[2])) {
+                camera.span=w;
+                camera.offset=0;
+            }
+        }
+        return;
+    }
     if (screen_effect(batch,cmd,st,textured)) {
         camera.span=w;
         camera.offset=0;
@@ -234,7 +275,12 @@ static void place_overlay(View& camera,const Batch& batch,const Cmd& cmd,
     // use the banner blend mode but belong at the outer corners.
     bool badge=(bp[0x41]&0xfff)==0x4b9 && image &&
         ((image->width==88 && image->height==48) || (image->width==64 && image->height==32));
-    if ((bp[0x41]&0xfef)!=0x4ad && !badge) return;
+    if ((bp[0x41]&0xfef)!=0x4ad && !badge) {
+        // Intro text can be parked just outside the authored picture.
+        // Keep it hidden while leaving the centred START banner intact.
+        if ((bp[0x41]&0xfff)==0x4a9 && image && image->width<W/2) camera=view(st,false);
+        return;
+    }
     auto p=st.proj;
     float left=p[0]*batch.verts[batch.indices[cmd.first]].pos[0]+p[1],right=left;
     for (unsigned i=1;i<6;++i) {
@@ -243,6 +289,14 @@ static void place_overlay(View& camera,const Batch& batch,const Cmd& cmd,
         right=max(right,x);
     }
     float centre=(left+right)*.5f;
+    if (panel) {
+        // Only the solid shade and row highlight fill the wider canvas.
+        if (image && image->width==8 && image->height==8 && left<=-1 && right>=1) {
+            camera.span=w;
+            camera.offset=0;
+        } else camera=view(st,false);
+        return;
+    }
     // The fourth view in a three-player race has a transparent frame
     // covering the lower-right quadrant. Its course logo is a separate draw.
     if (image && image->width==W/2 && image->height==H/2 &&
@@ -749,8 +803,10 @@ static void draw(const Batch& batch, const Cmd& cmd, RowBands bands,
     }
     uint32_t tex[16]{}, solid=0;
     bool flat=tev.constant(solid);
+    if (!persp && scene_wide)
+        place_overlay(camera,batch,cmd,st,tex_mask && !flat,sampler[0].image,
+                      size_t(&cmd-batch.cmds.data())>=panel_start);
     if (!persp && cmd.count==6) {
-        if (scene_wide) place_overlay(camera,batch,cmd,st,tex_mask && !flat,sampler[0].image);
         bool handled=true;
         for (int y=begin;y<box.b;y+=bands.period) {
             Bounds clip{box.l,max(y,box.t),box.r,min(y+bands.height,box.b)};
@@ -1036,6 +1092,7 @@ bool submit(const Batch& b, bool render, const Prepared *plan) {
     for (auto &texture:b.new_textures) textures[texture->id]=texture;
     bool shown=false;
     scene_wide=wide_scene(b);
+    panel_start=render && scene_wide ? results_start(b) : b.cmds.size();
     visible_only=render && compact_frame(b);
     if (visible_only) plan_samples(b);
     if (render && !b.cmds.empty()) {
@@ -1059,6 +1116,7 @@ bool submit(const Batch& b, bool render, const Prepared *plan) {
             case CmdType::Present:
                 front_visible=visible_only;
                 front_wide=scene_wide;
+                front_panel=panel_start<i;
                 if (cmd.copy.clear && cmd.copy.clear_color && !cmd.copy.src_x && !cmd.copy.src_y &&
                     cmd.copy.src_w==W && cmd.copy.src_h==H) front.swap(color);
                 else front=color;

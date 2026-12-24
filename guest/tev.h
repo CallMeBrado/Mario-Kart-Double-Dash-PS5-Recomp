@@ -160,7 +160,8 @@ public:
         General, Raster, Modulate, ModulateBias, ModulateRasterAlpha,
         Road, Sky, Background, Tint, TintRasterAlpha, TintModulate,
         TintOverlay, Fade, Palette, PaletteMask, InverseTint, RasterMix,
-        LayeredBias, LayeredBiasReverse, BiasTextureAlpha, BiasRasterAlpha,
+        LayeredBias, LayeredBiasReverse, LayeredRasterAlpha,
+        BiasTextureAlpha, BiasRasterAlpha,
         TextureAlpha, PaletteAlpha, RaceFlash, PaletteModulate,
         CourseModulate, TextureBias, TextureTint, PaletteAdd,
         Icon, IconLayers, LitIcon, GroundAdd, Glow, GlowLayers,
@@ -293,6 +294,8 @@ private:
         }
         case Program::RasterMix:
             return with_alpha(add(mix(a, t0, raster), b), mul(t0, a));
+        case Program::LayeredRasterAlpha:
+            return with_alpha(add(clip(add(mul(t0, raster), a)), mul(b, t1)), raster);
         case Program::LayeredBias:
             return add(clip(add(mul(t0, raster), a)), mul(b, t1));
         case Program::LayeredBiasReverse:
@@ -368,6 +371,14 @@ private:
                 material0=s.color==0x088fff ? _mm_setzero_si128() :
                     _mm_sub_epi16(lanes(s.konst & 0xffffff), lanes(0x808080));
                 program=Program::TextureBias;
+                return;
+            }
+            // Results text and icons first copy TEX into PREV. The second
+            // stage then computes TEX * RAS, including the vertex alpha.
+            if (count==2 && s.color==0x088fff && s.alpha==0x089ff0 &&
+                stages[1].color==0x08f0af && stages[1].alpha==0x08e2f0 &&
+                stages[1].channel==0 && stages[1].ras_swap==0xe4) {
+                program=Program::Modulate;
                 return;
             }
             if (count==1 && s.color==0x08f28f && s.alpha==0x08f0f0) {
@@ -471,6 +482,18 @@ private:
                     material1 = lanes(~pack(initial[1]));
                     overlay_lo = (pack(initial[1]) >> 24) * 0x01010101u;
                     program = Program::InverseTint;
+                    return;
+                }
+                // Close-up race models use the vertex alpha after adding
+                // a texture highlight weighted by KONST or register A0.
+                if (count == 2 && s.channel == 0 && s.alpha == 0x08f2f0 &&
+                    b.channel == 0 && b.ras_swap == 0xe4 && b.alpha == 0x00bff0 &&
+                    ((s.color == 0x08f8af && b.color == 0x08fe80) ||
+                     (s.color == 0x08f8a2 && b.color == 0x08f380))) {
+                    material0 = s.color == 0x08f8af ? _mm_setzero_si128() : bias();
+                    material1 = lanes(b.color == 0x08fe80 ? b.konst :
+                                      (pack(initial[1]) >> 24) * 0x010101u);
+                    program = Program::LayeredRasterAlpha;
                     return;
                 }
                 if (count == 2 && s.color == 0x08f8a2 && s.alpha == 0x08f2f0 &&
@@ -694,6 +717,7 @@ public:
         case Program::PaletteMask:
         case Program::InverseTint:
         case Program::RasterMix:
+        case Program::LayeredRasterAlpha:
         case Program::LayeredBias:
         case Program::LayeredBiasReverse:
         case Program::BiasTextureAlpha:
@@ -814,6 +838,7 @@ public:
         case Program::PaletteMask:
         case Program::InverseTint:
         case Program::RasterMix:
+        case Program::LayeredRasterAlpha:
         case Program::LayeredBias:
         case Program::LayeredBiasReverse:
         case Program::BiasTextureAlpha:

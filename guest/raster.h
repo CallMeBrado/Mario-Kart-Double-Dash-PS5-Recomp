@@ -11,5 +11,6 @@ void prepare(const gx::Batch &batch,std::shared_ptr<Prepared> &slot);
 bool submit(const gx::Batch &batch,bool render,const Prepared *plan=nullptr);
 // The debug overlay needs to know where the game put its race HUD.
 bool present(uint32_t *dst,int stride,post::Settings filters={});
+bool results_visible();
 void shutdown();
 }

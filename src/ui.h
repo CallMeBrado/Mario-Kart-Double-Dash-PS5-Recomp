@@ -3,6 +3,7 @@
 #define MKDD_UI_H
 
 #include <stdint.h>
+#include "app.h"
 
 typedef struct {
     int open, render_height, widescreen, target_fps, show_fps, show_debug, anonymous_logs;
@@ -22,7 +23,8 @@ typedef struct {
     const char *log_status;
     float gx_fps;
     unsigned audio_peak;
-    int active_widescreen, wide_frame;
+    int active_widescreen;
+    FrameLayout layout;
 } UiStats;
 
 /* The caller owns ini_path for the lifetime of ui. NULL keeps changes in memory. */

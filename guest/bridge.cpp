@@ -120,7 +120,7 @@ void guest_set_pads(const AppPad pads[4]) {
     for (int i = 0; i < 4; ++i) pad_set_state(i, game_pad(pads[i]));
 }
 
-int guest_update(const AppPad pads[4], uint32_t *pixels, int stride, int aa, int sharpness) {
+FrameLayout guest_update(const AppPad pads[4], uint32_t *pixels, int stride, int aa, int sharpness) {
     if (pads) guest_set_pads(pads);
     auto batch=latest();
     if (batch && raster::submit(*batch,true,feed.render_plan.get())) {
@@ -129,7 +129,8 @@ int guest_update(const AppPad pads[4], uint32_t *pixels, int stride, int aa, int
         last_work.triangles=unsigned(batch->indices.size()/3);
     }
     last_work.wide=frames.load() && raster::present(pixels,stride,{aa,sharpness});
-    return last_work.wide;
+    if (!last_work.wide) return FRAME_STANDARD;
+    return raster::results_visible() ? FRAME_WIDE_RESULTS : FRAME_WIDE;
 }
 void guest_shutdown() {
     feed.stopping.store(true);

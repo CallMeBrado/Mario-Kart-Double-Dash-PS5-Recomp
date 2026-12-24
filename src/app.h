@@ -6,6 +6,8 @@ typedef struct {
     uint8_t lx, ly, rx, ry, l2, r2, connected;
 } AppPad;
 
+typedef enum { FRAME_STANDARD, FRAME_WIDE, FRAME_WIDE_RESULTS } FrameLayout;
+
 #ifdef __cplusplus
 extern "C" {
 #endif

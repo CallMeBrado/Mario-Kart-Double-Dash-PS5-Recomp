@@ -315,14 +315,14 @@ static void check_projection(bool widescreen) {
     st.proj[6]=1;
     cmd.count=6;
     TexData tex{};
-    auto overlay=[&](float l,float r,float t,float b) {
+    auto overlay=[&](float l,float r,float t,float b,bool results=false) {
         unsigned corners[]={0,1,2,2,1,3};
         for (int i=0;i<6;++i) {
             scene.verts[i].pos[0]=(corners[i]&1) ? r : l;
             scene.verts[i].pos[1]=(corners[i]&2) ? b : t;
         }
         auto panel=view(st,true);
-        place_overlay(panel,scene,cmd,st,true,&tex);
+        place_overlay(panel,scene,cmd,st,true,&tex,results);
         return panel;
     };
     assert(overlay(-1,1,-1,1).span==original_w); // 2D title art
@@ -337,6 +337,24 @@ static void check_projection(bool widescreen) {
     tex.height=224;
     auto border=overlay(0,1,0,1);
     assert(border.border && border.span==w && border.offset==0);
+    assert(results_start(scene)==scene.cmds.size());
+    tex.width=tex.height=8;
+    auto dim=overlay(-1-20.f/W,1+20.f/W,-1-20.f/H,1+20.f/H,true);
+    assert(results_start(scene)==0 && dim.span==w && dim.offset==0);
+    auto highlight=overlay(-1.1f,1.1f,.2f,.3f,true);
+    assert(highlight.span==w && highlight.offset==0);
+    tex.width=tex.height=32;
+    auto digit=overlay(-.9f,-.7f,0,.1f,true);
+    assert(digit.offset==320 && digit.clip.l==320 && digit.clip.r==w-320);
+    assert(results_start(scene)==scene.cmds.size());
+    st.bp[0x41]=0x4a9;
+    assert(overlay(-1.2f,-1.1f,0,.1f).clip.l==320);
+    auto wipe=view(st,true);
+    cmd.count=12;
+    scene.indices.insert(scene.indices.end(),{0,1,2});
+    memset(scene.verts[0].col[0],0,3);
+    place_overlay(wipe,scene,cmd,st,false,nullptr,false);
+    assert(wipe.span==w && wipe.offset==0);
 }
 
 int main(int argc,char **argv) {

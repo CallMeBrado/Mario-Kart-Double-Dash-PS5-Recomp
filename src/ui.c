@@ -403,14 +403,14 @@ static void menu(Canvas c, const Ui *ui, const UiStats *stats)
     label(c, X + 284, TOP + 645, 20, ink, "Left/Right  Change    Up/Down  Select    L1/R1  Tabs");
 }
 
-static void hud_panel(Canvas c, int x, int width, int n, const char *const *lines)
+static void hud_panel(Canvas c, int x, int width, int scale, int n, const char *const *lines)
 {
     enum { Y = 24 };
-    int h = 10 + n * 20;
+    int h = 10 + n * 10 * scale;
     fill(c, x, Y, width, h, 0xff585858);
     fill(c, x + 1, Y + 1, width - 2, h - 2, 0xff101010);
     for (int i = 0; i < n; ++i)
-        ui_text(c.p, c.stride, x + 8, Y + 8 + i * 20, 2, 0xffe0e0e0, lines[i]);
+        ui_text(c.p, c.stride, x + 8, Y + 8 + i * 10 * scale, scale, 0xffe0e0e0, lines[i]);
 }
 
 void ui_draw(const Ui *ui, uint32_t *pixels, int stride, const UiStats *stats)
@@ -422,7 +422,7 @@ void ui_draw(const Ui *ui, uint32_t *pixels, int stride, const UiStats *stats)
         snprintf(fps, sizeof fps, "FPS %.1f", stats->gx_fps);
         const char *lines[] = {fps};
         // Leave space for the player badge at the upper-right of the grid.
-        hud_panel(c, WIDTH - 24 - 128 - (stats->wide_frame ? 144 : 0), 128, 1, lines);
+        hud_panel(c, WIDTH - 24 - 128 - (stats->layout == FRAME_WIDE ? 144 : 0), 128, 2, 1, lines);
     }
     if (ui->show_debug) {
         char stage[34], pc[34], timing[34], graphics[34], pads[34], logs[34], game[34];
@@ -436,7 +436,11 @@ void ui_draw(const Ui *ui, uint32_t *pixels, int stride, const UiStats *stats)
                  stats->pad_mask & 4 ? "ON" : "--", stats->pad_mask & 8 ? "ON" : "--");
         snprintf(logs, sizeof logs, "LOGS   %.26s", stats->log_status ? stats->log_status : "OFF");
         const char *lines[] = {stage, pc, game, timing, graphics, pads, logs};
-        // Leave the position indicator visible when it moves to the left edge.
-        hud_panel(c, stats->wide_frame ? 340 : 24, 420, COUNT(lines), lines);
+        // Keep the race position visible, then use the free left margin
+        // beside the centred results table once it replaces the race HUD.
+        if (stats->layout == FRAME_WIDE_RESULTS)
+            hud_panel(c, 12, 216, 1, COUNT(lines), lines);
+        else
+            hud_panel(c, stats->layout == FRAME_WIDE ? 340 : 24, 420, 2, COUNT(lines), lines);
     }
 }

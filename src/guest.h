@@ -20,8 +20,8 @@ void guest_set_pads(const AppPad pads[4]);
 int ps5_capture_pad(int captured);
 #endif
 /* NULL pads means that a platform poller is the sole input writer.
-   Returns 1 while displaying an expanded race frame. */
-int guest_update(const AppPad pads[4], uint32_t *pixels, int stride, int aa, int sharpness);
+   Returns the layout of the frame displayed, including repeat frames. */
+FrameLayout guest_update(const AppPad pads[4], uint32_t *pixels, int stride, int aa, int sharpness);
 void guest_shutdown(void);
 #ifdef __cplusplus
 }

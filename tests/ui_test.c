@@ -5,6 +5,7 @@
 #endif
 #include <assert.h>
 #include <stdio.h>
+#include <string.h>
 
 enum {
     UP = 0x10, RIGHT = 0x20, DOWN = 0x40, LEFT = 0x80, L1 = 0x400, R1 = 0x800,
@@ -146,11 +147,17 @@ static void test_draw(void)
     assert(p[24 * STRIDE + 1920 - 24 - 128] == 0xff585858);
     open_menu(&ui);
     ui.show_debug = 1;
-    stats.wide_frame = 1;
+    stats.layout = FRAME_WIDE;
     ui_draw(&ui, p, STRIDE, &stats);
     assert(p[24 * STRIDE + 340] == 0xff585858 && p[24 * STRIDE + 24] == 0);
     assert(p[24 * STRIDE + 1920 - 24 - 128 - 144] == 0xff585858);
-    stats.wide_frame = 0;
+    stats.layout = FRAME_WIDE_RESULTS;
+    memset(p, 0, 180 * STRIDE * sizeof *p);
+    ui_draw(&ui, p, STRIDE, &stats);
+    assert(p[24 * STRIDE + 12] == 0xff585858);
+    assert(p[24 * STRIDE + 240] == 0 && p[24 * STRIDE + 340] == 0);
+    assert(p[24 * STRIDE + 1920 - 24 - 128] == 0xff585858);
+    stats.layout = FRAME_STANDARD;
     ui_draw(&ui, p, STRIDE, &stats);
     assert(p[24 * STRIDE + 24] == 0xff585858);
     assert(p[220 * STRIDE + 500] == 0xff263480);
