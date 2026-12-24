@@ -1,0 +1,139 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include "ui.h"
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+#include <assert.h>
+#include <stdio.h>
+
+enum {
+    UP = 0x10, RIGHT = 0x20, DOWN = 0x40, LEFT = 0x80, L1 = 0x400, R1 = 0x800,
+    CIRCLE = 0x2000, CROSS = 0x4000, TOUCH = 0x100000, STRIDE = 1952, H = 1080
+};
+static uint64_t us;
+
+static int input(Ui *ui, unsigned b)
+{
+    us += 1000;
+    return ui_input(ui, b, us);
+}
+
+static void tap(Ui *ui, unsigned b)
+{
+    assert(input(ui, b));
+    input(ui, 0);
+}
+
+static void open_menu(Ui *ui)
+{
+    assert(input(ui, TOUCH));
+    us += 998999;
+    assert(input(ui, TOUCH) && !ui->open);
+    assert(ui_input(ui, TOUCH, ++us) && ui->open);
+    assert(input(ui, TOUCH) && ui->open);
+    input(ui, 0);
+}
+
+static void test_menu(Ui *ui, const char *path)
+{
+    ui_init(ui, path);
+    assert(!ui->open && ui->show_fps && !ui->show_debug && !ui->anonymous_logs);
+    assert(ui->target_fps == 60 && ui->render_height == 448);
+    assert(!input(ui, CROSS));
+    tap(ui, TOUCH);
+    assert(!ui->open);
+    open_menu(ui);
+    tap(ui, RIGHT);
+    assert(ui->target_fps == 120);
+    tap(ui, CROSS);
+    assert(ui->target_fps == 30);
+    tap(ui, LEFT);
+    assert(ui->target_fps == 120);
+    tap(ui, DOWN);
+    const int heights[] = {720, 900, 1080, 1296, 1440, 448, 720, 900, 1080, 1296};
+    for (unsigned i = 0; i < sizeof heights / sizeof heights[0]; ++i) {
+        tap(ui, RIGHT);
+        assert(ui->render_height == heights[i]);
+    }
+    tap(ui, R1);
+    tap(ui, CROSS);
+    assert(!ui->show_fps);
+    tap(ui, DOWN);
+    tap(ui, LEFT);
+    assert(ui->show_debug);
+    tap(ui, DOWN);
+    assert(input(ui, CROSS) && ui->anonymous_logs);
+    us += 500000;
+    assert(input(ui, CROSS) && ui->anonymous_logs);
+    assert(!ui->save_failed);
+    Ui saved;
+    ui_init(&saved, path);
+    assert(!saved.show_fps && saved.show_debug && saved.anonymous_logs);
+    assert(saved.target_fps == 120 && saved.render_height == 1296);
+    tap(ui, RIGHT);
+    assert(!ui->anonymous_logs);
+    ui_init(&saved, path);
+    assert(!saved.anonymous_logs);
+    tap(ui, L1);
+    tap(ui, UP);
+    assert(input(ui, CROSS) && !ui->open);
+    assert(input(ui, CROSS) && !ui->open);
+    assert(!input(ui, 0));
+    open_menu(ui);
+    tap(ui, CIRCLE);
+    assert(!ui->open);
+    open_menu(ui);
+    tap(ui, TOUCH);
+    assert(!ui->open);
+}
+
+static void test_draw(void)
+{
+    static uint32_t fb[H + 2][STRIDE];
+    uint32_t *p = fb[1];
+    Ui ui;
+    ui_init(&ui, NULL);
+    UiStats stats = {119.9f, 60.f, 5, 120, "Test boot", 0x80003154, 1080, "Off", 59.9f, 32000};
+    ui_draw(&ui, p, STRIDE, &stats);
+    assert(p[24 * STRIDE + 24] == 0);
+    assert(p[24 * STRIDE + 1920 - 24 - 128] == 0xff585858);
+    open_menu(&ui);
+    ui.show_debug = 1;
+    ui_draw(&ui, p, STRIDE, &stats);
+    assert(p[24 * STRIDE + 24] == 0xff585858);
+    assert(p[220 * STRIDE + 500] == 0xff263480);
+    tap(&ui, R1);
+    ui_draw(&ui, p, STRIDE, &stats);
+    assert(ui_label_width(60, "AAA") == 123);
+    ui_label(p, STRIDE, -20, 10, 60, 0xffffffff, "Cut at top left");
+    ui_text(p, STRIDE, 1910, 1075, 4, 0xffffffff, "Cut at bottom right");
+    for (int i = 0; i < STRIDE; ++i) assert(!fb[0][i] && !fb[H + 1][i]);
+    for (int j = 1; j <= H; ++j)
+        for (int i = 1920; i < STRIDE; ++i) assert(!fb[j][i]);
+}
+
+int main(int argc, char **argv)
+{
+    if (argc != 2) {
+        fprintf(stderr, "Usage: ui_test <new temporary ini file>\n");
+        return 2;
+    }
+    Ui ui;
+    ui_init(&ui, NULL);
+    assert(ui.anonymous_logs);
+    ui_init(&ui, argv[1]);
+    assert(ui.anonymous_logs);
+    FILE *file = fopen(argv[1], "wx");
+    if (!file) {
+        fprintf(stderr, "Use an unused path for test settings.\n");
+        return 2;
+    }
+    fputs("render_height=999\nframe_cap=121\nanonymous_logs=1bad\nanonymous_logs=-1\n"
+          "anonymous_logs=100000\nfps_counter=5\ndebug_info=2\n", file);
+    assert(!fclose(file));
+    test_menu(&ui, argv[1]);
+    assert(remove(argv[1]) == 0);
+    test_draw();
+    puts("Port settings, persistence and HUD tests passed.");
+    return 0;
+}

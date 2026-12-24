@@ -1,0 +1,35 @@
+# DualSense controls
+
+Hold the first controller's touchpad for one second to open **Port settings**. Use L1 and R1 to switch tabs, Up and Down to select a row, and Left, Right or Cross to change it. Circle or a touchpad press closes the menu. Changes save immediately. Restart the title to apply a different render resolution.
+
+**Graphics** offers a 30, 60 or 120 fps cap and native 608×448, 720p, 900p, 1080p, 1296p or 1440p rendering. Start at native 448p and 60 fps. Higher settings increase CPU work. The 4:3 picture is centered on a 1920×1080 output. A 120 fps cap allows faster presentation if the display supports it. The current renderer does not generate intermediate game frames.
+
+**System** controls the FPS counter at the top right, the debug panel at the top left and [anonymous diagnostic uploads](reports.md). The FPS counter starts on. Debug info and uploads start off. The menu consumes player one's input while open. The game continues to run and players two through four retain control. Press Options first if you want to pause a race.
+
+| Debug field | Reading |
+| --- | --- |
+| MKDD / PPC ENTRY | Startup stage and the verified executable's entry address |
+| GAME | Newly drawn game frames per second, also shown by the FPS counter |
+| OUT | Number of display updates per second, including repeated frames |
+| VI | GameCube video interrupts per second. Expect about 60 at either display rate |
+| AUDIO | Peak sample level seen in the last measurement interval |
+| RENDER / DISPLAY | Active internal height and detected display refresh |
+| PADS / LOGS | Connected controller slots and upload status |
+
+## Game controls
+
+| DualSense | GameCube |
+| --- | --- |
+| Left stick | Control Stick |
+| Right stick | C Stick |
+| D-pad | D-pad |
+| Cross | A |
+| Circle | B |
+| Square | X |
+| Triangle | Y |
+| L1 or R1 | Full press of L or R |
+| L2 or R2 | Analog L or R, with a click at 234 of 255 |
+| L3 or R3 | Z |
+| Options | Start |
+
+Sign each controller into a separate user and check the four slots on the first-load screen before starting. Disconnected slots report neutral inputs. The 15-count dead zone on either side of stick center reduces drift. The left stick uses the [Double Dash recomp's steering ranges](https://github.com/ethannicholas/mariokartdd-recomp/blob/3c56e8379e6eef2e5db7ad68908e6c24ced358de/docs/dev/controls.md). Four virtual controllers reached a split-screen race on the PC. Controller discovery, steering feel and split-screen performance still need console testing.

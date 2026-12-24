@@ -1,0 +1,49 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#pragma once
+
+#include "app.h"
+#include "hw/pad.h"
+
+// Pure conversion for each SI channel. Never carry buttons across a disconnect.
+inline PadState game_pad(AppPad p)
+{
+    PadState out{};
+    if (!p.connected) return out;
+    out.connected = true;
+    // Raw ScePad button bits as used by Pokopia's ps5/compat/include/orbis/Pad.h.
+    constexpr struct { uint32_t dualsense; uint16_t gamecube; } map[] = {
+        {0x0002 | 0x0004, PAD_Z}, // L3 or R3
+        {0x0008, PAD_START},
+        {0x0010, PAD_UP},    {0x0020, PAD_RIGHT},
+        {0x0040, PAD_DOWN},  {0x0080, PAD_LEFT},
+        {0x1000, PAD_Y},     {0x2000, PAD_B},
+        {0x4000, PAD_A},     {0x8000, PAD_X},
+    };
+    for (auto binding : map)
+        if (p.buttons & binding.dualsense) out.buttons |= binding.gamecube;
+
+    // L1/R1 give an instant full press. The trigger bits alone can be set
+    // with very little travel, so use the analog value for the GC click.
+    out.trig_l = (p.buttons & 0x0400) ? 255 : p.l2;
+    out.trig_r = (p.buttons & 0x0800) ? 255 : p.r2;
+    if (out.trig_l >= 234) out.buttons |= PAD_L;
+    if (out.trig_r >= 234) out.buttons |= PAD_R;
+
+    // The game already clamps and quantizes its main stick. Map travel past
+    // the dead zone onto the useful offsets measured by the upstream project
+    // (mariokartdd-recomp/src/controls.cpp and docs/dev/controls.md).
+    auto axis = [](uint8_t raw, bool invert, int first, int last) -> uint8_t {
+        constexpr int dead = 15;
+        int delta = int(raw) - 128;
+        int distance = delta < 0 ? -delta : delta;
+        if (distance <= dead) return 128;
+        int span = (delta < 0 ? 128 : 127) - dead - 1;
+        int offset = first + ((distance - dead - 1) * (last - first) + span / 2) / span;
+        return static_cast<uint8_t>(128 + ((delta < 0) != invert ? -offset : offset));
+    };
+    out.stick_x  = axis(p.lx, false, 19, 75);
+    out.stick_y  = axis(p.ly, true,  33, 69);
+    out.cstick_x = axis(p.rx, false,  1, 100);
+    out.cstick_y = axis(p.ry, true,   1, 100);
+    return out;
+}

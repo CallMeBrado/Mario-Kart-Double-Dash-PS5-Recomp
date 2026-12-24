@@ -1,0 +1,41 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#ifndef MKDD_UI_H
+#define MKDD_UI_H
+
+#include <stdint.h>
+
+typedef struct {
+    int open, render_height, target_fps, show_fps, show_debug, anonymous_logs;
+    int tab, row, save_failed, wait_release;
+    uint32_t previous;
+    uint64_t touch_start_us, repeat_us;
+    const char *ini_path;
+} Ui;
+
+typedef struct {
+    float fps, sim_hz;
+    unsigned pad_mask, display_hz;
+    const char *stage;
+    uint32_t pc;
+    int active_height;
+    const char *log_status;
+    float gx_fps;
+    unsigned audio_peak;
+} UiStats;
+
+/* The caller owns ini_path for the lifetime of ui. NULL keeps changes in memory. */
+void ui_init(Ui *ui, const char *ini_path);
+/* Poll with raw DualSense bits. A nonzero return consumes the pad for this tick. */
+int ui_input(Ui *ui, uint32_t buttons, uint64_t now_us);
+
+/* Draw into 1920x1080 BGRA. Stride in pixels. Colors are 0xffRRGGBB. */
+void ui_draw(const Ui *ui, uint32_t *pixels, int stride, const UiStats *stats);
+/* Proportional ASCII, size in pixels, y at the baseline. */
+void ui_label(uint32_t *pixels, int stride, int x, int baseline, int size,
+              uint32_t color, const char *text);
+int ui_label_width(int size, const char *text);
+/* HUD font, 5x7 uppercase, 6*scale pixels per character, top left at (x, y). */
+void ui_text(uint32_t *pixels, int stride, int x, int y, int scale,
+             uint32_t color, const char *text);
+
+#endif

@@ -1,0 +1,12 @@
+#pragma once
+#include <stdint.h>
+
+typedef struct {
+    uint32_t buttons;
+    uint8_t lx, ly, rx, ry, l2, r2, connected;
+} AppPad;
+
+void app_init(const char *game_dir, const char *data_dir, unsigned display_hz);
+void app_frame(uint32_t *pixels, int stride, uint64_t now_us, const AppPad pads[4]);
+void app_shutdown(void);
+int app_target_fps(void);

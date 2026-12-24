@@ -1,0 +1,71 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include "../guest/pads.h"
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+#include <cassert>
+#include <cstdio>
+
+int main()
+{
+    const AppPad idle{0, 128, 128, 128, 128, 0, 0, 1};
+    const struct { uint32_t buttons; uint16_t result; } cases[] = {
+        {0x4000, PAD_A}, {0x2000, PAD_B}, {0x8000, PAD_X}, {0x1000, PAD_Y},
+        {2, PAD_Z}, {4, PAD_Z}, {8, PAD_START}, {0x10, PAD_UP}, {0x20, PAD_RIGHT},
+        {0x40, PAD_DOWN}, {0x80, PAD_LEFT}, {0x400, PAD_L}, {0x800, PAD_R},
+        {0x100000, 0}, {0x300, 0}, {0xcc10, PAD_X | PAD_A | PAD_L | PAD_R | PAD_UP}
+    };
+    for (auto row : cases) {
+        AppPad p = idle;
+        p.buttons = row.buttons;
+        PadState out = game_pad(p);
+        assert(out.connected && out.buttons == row.result);
+        assert(out.trig_l == ((row.result & PAD_L) ? 255 : 0));
+        assert(out.trig_r == ((row.result & PAD_R) ? 255 : 0));
+    }
+    AppPad p = idle;
+    p.l2 = 233;
+    p.r2 = 234;
+    PadState out = game_pad(p);
+    assert(out.trig_l == 233 && out.trig_r == 234 && out.buttons == PAD_R);
+    p.l2 = 255;
+    p.r2 = 31;
+    assert(game_pad(p).buttons == PAD_L);
+
+    PadState last{};
+    for (int i = 0; i < 256; ++i) {
+        p.lx = p.ly = p.rx = p.ry = static_cast<uint8_t>(i);
+        out = game_pad(p);
+        if (i == 0) {
+            assert(out.stick_x == 53 && out.stick_y == 197);
+            assert(out.cstick_x == 28 && out.cstick_y == 228);
+        } else {
+            assert(out.stick_x >= last.stick_x && out.stick_y <= last.stick_y);
+            assert(out.cstick_x >= last.cstick_x && out.cstick_y <= last.cstick_y);
+        }
+        if (i == 112) assert(out.stick_x == 109 && out.stick_y == 161);
+        if (i >= 113 && i <= 143) {
+            assert(out.stick_x == 128 && out.stick_y == 128);
+            assert(out.cstick_x == 128 && out.cstick_y == 128);
+        }
+        if (i == 144) assert(out.stick_x == 147 && out.stick_y == 95);
+        last = out;
+    }
+    assert(last.stick_x == 203 && last.stick_y == 59);
+    assert(last.cstick_x == 228 && last.cstick_y == 28);
+
+    AppPad slots[] = {idle, idle, idle, idle};
+    uint16_t expected[] = {PAD_A, PAD_B, PAD_X, PAD_Y};
+    slots[0].buttons = 0x4000;
+    slots[1].buttons = 0x2000;
+    slots[2].buttons = 0x8000;
+    slots[3].buttons = 0x1000;
+    for (int i = 0; i < 4; ++i) assert(game_pad(slots[i]).buttons == expected[i]);
+    slots[1].connected = 0;
+    slots[1].l2 = 255;
+    slots[1].lx = 0;
+    out = game_pad(slots[1]);
+    assert(!out.connected && !out.buttons && !out.trig_l && out.stick_x == 128);
+    assert(game_pad(slots[2]).buttons == PAD_X);
+    std::puts("DualSense to GameCube mappings passed.");
+}

@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data:; form-action 'none'; base-uri 'none'">
+<link rel="icon" href="data:,">
+<title>Double Dash!! · PS5 setup</title>
+<style>
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+:root{font:16px/1.45 system-ui,"Segoe UI",sans-serif;color:#192b49;--blue:#205ed5;--gold:#ffd453}
+body{min-height:100vh;min-height:100svh;margin:0;display:grid;justify-items:center;align-items:center;
+  background:linear-gradient(120deg,#101e3b 22%,#1b3664 100%);isolation:isolate;overflow-wrap:anywhere}
+body:before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
+  background:linear-gradient(117deg,transparent 62%,#ffffff0a 62%,#ffffff0a 63%,transparent 63%,transparent 64%,#ffffff06 64%)}
+main{width:min(100%,610px);padding:32px 20px}
+header,.row,.transfer,.foot,button{display:flex;align-items:center}
+header,.row,.transfer{justify-content:space-between;gap:14px}
+header{color:white;margin:0 4px 20px}
+.brand{transform:skewX(-10deg);font-weight:950;letter-spacing:-.06em;font-size:clamp(28px,8vw,44px);line-height:1.05}
+.brand b{color:var(--gold)}
+.series{display:flex;align-items:center;gap:10px;color:var(--gold);font-size:13px;letter-spacing:.15em;text-transform:uppercase;margin:0 0 4px 2px}
+.series:after{content:"";height:10px;width:72px;transform:skewX(-15deg);background:repeating-linear-gradient(90deg,var(--gold) 0 11px,transparent 11px 15px)}
+.platform{font-size:14px;font-weight:650;color:#e2ebff;white-space:nowrap}
+section{border-radius:20px;overflow:hidden;background:white;box-shadow:0 16px 48px #0002}
+section:before{content:"";display:block;height:16px;background:conic-gradient(#ffd453 25%,#172947 0 50%,#ffd453 0 75%,#172947 0) 0 0/16px 16px}
+.content{padding:clamp(20px,5vw,32px)}
+h1,p{margin:0}
+h1{font-size:25px;letter-spacing:-.03em;line-height:1.22;margin-bottom:6px}
+p{color:#526584}
+.row{margin:24px 0 18px}
+label{font-weight:700;display:block}
+small{font-size:14px;color:#526584}
+input,button{font:inherit;color:inherit;min-width:0}
+input{background:#fff;border:1.5px solid #9cacc3;border-radius:10px;font-weight:700;font-size:22px;text-align:center;
+  width:144px;letter-spacing:.18em;padding:9px 0 9px .18em;font-variant-numeric:tabular-nums}
+input::placeholder{color:#8293aa}
+input:focus-visible,button:focus-visible{outline:3px solid #3883ef;outline-offset:3px}
+button{cursor:pointer;font-weight:700;justify-content:center;gap:10px;border:none;border-radius:12px;min-height:48px;padding:12px}
+button:disabled{cursor:default}
+#drop{padding:22px 14px;width:100%;flex-direction:column;gap:4px;background:#f2f7ff;color:#1c55c4;border:2px dashed #a9c4ef}
+#drop:hover:not(:disabled),#drop.over{background:#e5f0ff;border-color:var(--blue)}
+#drop svg{margin-bottom:4px}
+#drop small{font-weight:450}
+#filename{max-width:100%;overflow-wrap:anywhere}
+#send{background:var(--blue);color:white;margin-top:18px;width:100%;min-height:52px}
+#send:hover:not(:disabled){background:#184db3}
+#send:disabled{color:#556682;background:#dde6f3}
+#cancel{background:transparent;color:var(--blue);font-size:14px;padding:4px 0;margin:auto}
+#transfer{margin-top:20px}
+#transfer p{font-size:14px}
+progress{display:block;width:100%;height:10px;border:0;border-radius:5px;background:#e3edfa;accent-color:var(--blue);margin:12px 0;overflow:hidden}
+progress::-webkit-progress-bar{background:#e3edfa}
+progress::-webkit-progress-value{background:var(--blue)}
+#error{margin:16px 0 0;color:#992116;padding:12px 14px;background:#fff0ec;border-radius:10px;font-size:15px}
+#done{text-align:center;padding:14px 0}
+#done svg{margin-bottom:12px;color:#147854}
+.foot{color:#cdddfb;gap:8px;font-size:13px;justify-content:center;margin:18px auto 0}
+.foot svg{flex:none}
+@media(max-width:460px){
+  main{padding:24px 14px}
+  .platform{font-size:12px}
+  .series{font-size:11px}
+  .row{flex-wrap:wrap;gap:8px}
+  .row>div{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+  input{width:100%}
+  h1{font-size:22px}
+  .foot{font-size:12px}
+}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="brand"><span class="series">Mario Kart</span>Double Dash<b>!!</b></div>
+    <span class="platform">PS5 setup</span>
+  </header>
+  <section><div class="content">
+    <form id="setup" novalidate>
+      <h1>Add your game disc</h1>
+      <p>Use your North American GameCube ISO <b>(GM4E01)</b>.</p>
+      <noscript>Enable JavaScript to send the ISO to your console.</noscript>
+      <div class="row">
+        <div><label for="code">TV code</label><small id="hint">Six digits on your PS5 screen</small></div>
+        <input type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required id="code" aria-describedby="hint" placeholder="000000">
+      </div>
+      <input type="file" id="picker" accept=".iso" hidden>
+      <button type="button" id="drop">
+        <svg width="44" height="44" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+          <circle cx="24" cy="24" r="21" fill="#dfebff" stroke="currentColor" stroke-width="2.5"/>
+          <path d="M10 24a14 14 0 0 1 14-14m14 14a14 14 0 0 1-14 14" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+          <circle cx="24" cy="24" r="5" fill="white" stroke="currentColor" stroke-width="2"/>
+        </svg>
+        <span id="filename">Choose an ISO file</span>
+        <small id="filehint">or drop it here</small>
+      </button>
+      <p id="error" role="alert" hidden></p>
+      <button id="send" type="submit" disabled>Send to PS5
+        <svg width="19" height="19" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M1 10h16m-6-6 6 6-6 6"/></svg>
+      </button>
+      <div id="transfer" hidden>
+        <div class="transfer"><b id="phase" role="status"></b><span id="percent"></span></div>
+        <progress id="bar" max="100" value="0" aria-labelledby="phase"></progress>
+        <p id="details"></p>
+        <button type="button" id="cancel">Cancel transfer</button>
+      </div>
+    </form>
+    <div id="done" hidden tabindex="-1">
+      <svg width="54" height="54" viewBox="0 0 54 54" fill="none" aria-hidden="true">
+        <circle cx="27" cy="27" r="26" fill="#deffe9"/><path d="m14 27 9 9 17-18" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <h1>Disc verified</h1><p>Continue on your PS5. You can close this tab.</p>
+    </div>
+  </div></section>
+  <p class="foot">
+    <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M2 7q8-7 16 0M5 10q5-4 10 0M8 13q2-2 4 0M10 16h.01"/></svg>
+    Files go directly to your PS5 over HTTP. Use a trusted network.
+  </p>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const code = $('code'), picker = $('picker'), drop = $('drop'), send = $('send');
+const query = new URLSearchParams(location.search).get('key');
+const valid = pin => /^[0-9]{6}$/.test(pin);
+if (valid(query)) {
+  code.value = query;
+  history.replaceState(null, '', location.pathname);
+}
+let file = null, selection = 0, active = null, complete = false;
+const mb = n => (n / 1e6).toFixed(1) + ' MB';
+
+function error(text) {
+  $('error').textContent = text;
+  $('error').hidden = !text;
+}
+function refresh() {
+  send.disabled = !file || !valid(code.value) || !!active;
+  send.hidden = code.disabled = drop.disabled = !!active;
+  $('transfer').hidden = !active;
+}
+function chooseLabel(title, hint) {
+  $('filename').textContent = title;
+  $('filehint').textContent = hint;
+}
+async function select(files) {
+  if (active || complete || !files.length) return;
+  const id = ++selection;
+  const candidate = files[0];
+  file = null;
+  refresh();
+  error('');
+  chooseLabel('Checking file…', 'Reading the disc header on this device');
+  let problem = '';
+  if (files.length !== 1) problem = 'Choose one ISO at a time.';
+  else if (!/\.iso$/i.test(candidate.name)) problem = 'Choose an uncompressed .iso file.';
+  else if (candidate.size > 1459978240 || candidate.size < 0x440) problem = 'This size does not match a GameCube disc. Choose a complete ISO.';
+  else {
+    try {
+      const bytes = await candidate.slice(0, 0x440).arrayBuffer();
+      const view = new DataView(bytes);
+      const disc = String.fromCharCode(...new Uint8Array(bytes, 0, 6));
+      if (disc !== 'GM4E01' || view.getUint16(6) !== 0 || view.getUint32(28) !== 0xc2339f3d) {
+        problem = 'Choose the North American Double Dash!! ISO (GM4E01).';
+      } else if (view.getUint32(0x420) + 3572640 > candidate.size ||
+                 view.getUint32(0x424) + view.getUint32(0x428) > candidate.size) {
+        problem = 'This ISO looks incomplete. Choose a complete copy of your disc.';
+      }
+    } catch {
+      problem = 'This device could not read the ISO. Choose the file again.';
+    }
+  }
+  if (id !== selection) return;
+  if (problem) {
+    chooseLabel('Choose an ISO file', 'or drop it here');
+    error(problem);
+  } else {
+    file = candidate;
+    chooseLabel(file.name, mb(file.size) + ' · Choose another file');
+    if (!valid(code.value)) code.focus();
+  }
+  refresh();
+}
+code.addEventListener('input', () => {
+  code.value = code.value.replace(/[^0-9]/g, '');
+  if (file) error('');
+  refresh();
+});
+drop.onclick = () => picker.click();
+picker.onchange = () => { select(picker.files); picker.value = ''; };
+document.ondragover = event => event.preventDefault();
+document.ondrop = event => event.preventDefault();
+drop.ondragover = () => { if (!active) drop.classList.add('over'); };
+drop.ondragleave = () => drop.classList.remove('over');
+drop.ondrop = event => {
+  event.preventDefault();
+  drop.classList.remove('over');
+  select(event.dataTransfer.files);
+};
+window.addEventListener('beforeunload', event => {
+  if (active) { event.preventDefault(); event.returnValue = ''; }
+});
+$('cancel').onclick = () => { if (active) active.abort(); };
+$('setup').onsubmit = event => {
+  event.preventDefault();
+  if (active || complete || !file || !valid(code.value)) return;
+  // Confirm the TV code before sending any ISO bytes. Browsers can lose an
+  // early HTTP rejection when a large request is still writing to the socket.
+  transfer(true);
+};
+function transfer(checkCode) {
+  const request = new XMLHttpRequest();
+  active = request;
+  error('');
+  refresh();
+  $('cancel').hidden = false;
+  $('phase').textContent = checkCode ? 'Checking TV code' : 'Sending to PS5';
+  $('details').textContent = 'Keep this tab open until your PS5 verifies the disc.';
+  $('bar').value = 0;
+  $('percent').textContent = '0%';
+  function failed(message) {
+    if (active !== request) return;
+    active = null;
+    refresh();
+    error(message);
+    if (request.status === 403) { code.focus(); code.select(); }
+  }
+  if (!checkCode) request.upload.onprogress = event => {
+    if (active !== request) return;
+    const percent = Math.min(100, Math.floor(100 * event.loaded / file.size));
+    $('bar').value = percent;
+    $('percent').textContent = percent + '%';
+    $('details').textContent = mb(event.loaded) + ' of ' + mb(file.size) + ' · Keep this tab open.';
+  };
+  if (!checkCode) request.upload.onload = () => {
+    if (active !== request) return;
+    $('cancel').hidden = true;
+    $('percent').textContent = '100%';
+    $('bar').value = 100;
+    $('phase').textContent = 'Verifying disc';
+    $('details').textContent = 'Keep this tab open while your PS5 checks the ISO.';
+  };
+  request.onload = () => {
+    if (active !== request) return;
+    if (request.status >= 200 && request.status < 300) {
+      if (checkCode) return transfer(false);
+      complete = true;
+      active = file = null;
+      $('setup').hidden = true;
+      $('done').hidden = false;
+      $('done').focus();
+    } else {
+      const body = request.responseText.trim().slice(0, 240);
+      failed(body || 'The PS5 rejected the upload. Check the TV code and ISO, then try again.');
+    }
+  };
+  request.onabort = () => failed('Transfer cancelled. You can send the ISO again.');
+  request.onerror = request.ontimeout = () =>
+    failed('Connection interrupted. Check your TV. If setup is still open, reconnect to the same network and try again.');
+  try {
+    if (checkCode) {
+      request.open('POST', '/check?key=' + code.value);
+      request.timeout = 15000;
+      request.send();
+    } else {
+      request.open('PUT', '/iso?key=' + code.value);
+      request.setRequestHeader('Content-Type', 'application/octet-stream');
+      request.timeout = 30 * 60 * 1000;
+      request.send(file);
+    }
+  } catch {
+    failed('Could not start the transfer. Check the TV address and try again.');
+  }
+}
+refresh();
+</script>
+</body>
+</html>

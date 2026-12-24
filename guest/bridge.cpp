@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "guest.h"
+#include "pads.h"
+#include "runtime.h"
+#include "gx/render.h"
+#include "sound.h"
+#include <mutex>
+#include <pthread.h>
+#include <unordered_map>
+
+uint32_t boot_load(const char *);
+extern std::atomic<uint32_t> g_vi_retrace_count;
+static std::atomic<unsigned> frames;
+namespace gx {
+uint32_t present_count() { return frames.load(); }
+}
+namespace raster {
+void configure(int height);
+bool submit(const gx::Batch& batch, bool draw);
+void present(uint32_t *dst, int stride);
+void shutdown();
+}
+
+// The GX queue has a one-frame bound. Drain it independently of the
+// software renderer, retaining only the most recent set of geometry and
+// coalescing texture creation/deletion by id. A slow frame must never
+// hold up the guest's DVD, audio or 59.94 Hz retraces.
+static struct {
+    std::mutex mutex;
+    std::unique_ptr<gx::Batch> pending;
+    std::unordered_map<uint32_t,std::shared_ptr<gx::TexData>> changes;
+    std::atomic<bool> stopping{false};
+    pthread_t thread;
+    bool started;
+} feed;
+
+static void *receive(void *) {
+    while (!feed.stopping.load()) {
+        auto b=gx::take_batch(5);
+        if (!b) continue;
+        std::lock_guard lock(feed.mutex);
+        if (feed.pending) {
+            for (auto &t:feed.pending->new_textures) feed.changes[t->id]=t;
+            for (auto id:feed.pending->dead_textures) feed.changes[id].reset();
+        }
+        feed.pending=std::move(b);
+    }
+    return nullptr;
+}
+
+static std::unique_ptr<gx::Batch> latest() {
+    if (!feed.started) return gx::take_batch(0);
+    std::lock_guard lock(feed.mutex);
+    if (feed.pending) {
+        // TexData IDs are monotonic. Earlier creations remain valid through
+        // this draw, then the renderer releases all dead IDs in submit().
+        for (auto &[id,t]:feed.changes) {
+            if (t) feed.pending->new_textures.push_back(std::move(t));
+            else feed.pending->dead_textures.push_back(id);
+        }
+        feed.changes.clear();
+    }
+    return std::move(feed.pending);
+}
+
+int guest_boot(const char *image, const char *data_dir, int height) {
+    g_save_dir = data_dir;
+    for (auto &flag : g_log_enabled) flag = false;
+    mem_init();
+    raster::configure(height);
+    timing_init();
+    clock_set_scale(1.0);
+    uint32_t entry = boot_load(image);
+    if (entry != 0x80003154 || !recomp_is_function(entry)) {
+        raster::shutdown();
+        return -1;
+    }
+    feed.started=pthread_create(&feed.thread,nullptr,receive,nullptr)==0;
+    bool sound = audio_open();
+    threads_start_boot(entry);
+    return sound ? 1 : 0;
+}
+
+unsigned guest_retraces() { return g_vi_retrace_count.load(); }
+unsigned guest_presented() { return frames.load(); }
+unsigned guest_peak() { return audio_peak(); }
+
+void guest_update(const AppPad pads[4], uint32_t *pixels, int stride) {
+    for (int i = 0; i < 4; ++i) pad_set_state(i, game_pad(pads[i]));
+    auto batch=latest();
+    if (batch && raster::submit(*batch, true)) ++frames;
+    if (frames.load()) raster::present(pixels, stride);
+}
+void guest_shutdown() {
+    feed.stopping.store(true);
+    if (feed.started) pthread_join(feed.thread,nullptr);
+    raster::shutdown();
+    audio_close();
+    threads_request_quit();
+}

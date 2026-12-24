@@ -1,0 +1,406 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// CPU equivalent of the TEV arithmetic in Ethan Nicholas's gcn-recomp
+// runtime/gx/shadergen.cpp (MIT). One decoded program per draw.
+#pragma once
+#include "gx/render.h"
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#if defined(__SSE2__)
+#include <emmintrin.h>
+#endif
+
+struct Tev {
+private:
+    using Color = std::array<int, 4>;
+    struct Stage {
+        uint32_t color, alpha, konst;
+        uint8_t tex_swap, ras_swap, channel;
+        bool textured;
+        int x, y; // Short form for copy (y < 0) or modulation (x * y).
+    };
+    Stage stages[16];
+    Color initial[4];
+    unsigned count, test, ras_mask = 0, tex_mask = 0;
+    bool simple, fixed, visible, tinted;
+    uint32_t fill, tint_lo, tint_hi;
+
+    static Color unpack(uint32_t p) {
+        return {int(p & 255), int(p >> 8 & 255), int(p >> 16 & 255), int(p >> 24)};
+    }
+    static uint32_t pack(const Color &v) {
+        return (v[0] & 255) | ((v[1] & 255) << 8) | ((v[2] & 255) << 16) | (uint32_t(v[3]) << 24);
+    }
+    static uint32_t swap(uint32_t p, unsigned order) {
+        if (order == 0xe4) return p;
+        uint32_t q = 0;
+        for (int i = 0; i < 4; ++i)
+            q |= ((p >> (8 * ((order >> (2*i)) & 3))) & 255) << (8*i);
+        return q;
+    }
+    static int konst(const Color k[4], unsigned sel, int i) {
+        static constexpr int fractions[] = {255, 223, 191, 159, 128, 96, 64, 32};
+        if (sel < 8) return fractions[sel];
+        if (sel >= 16) return k[sel & 3][(sel - 16) >> 2];
+        if (sel >= 12 && i < 3) return k[sel & 3][i];
+        return 255;
+    }
+    static Color rgb(const Color *src, unsigned sel) {
+        if (sel < 12 && !(sel & 1)) return src[sel >> 1];
+        if (sel == 14) return src[6];
+        int v = sel < 12 ? src[sel >> 1][3] : sel == 12 ? 255 : sel == 13 ? 128 : 0;
+        return {v, v, v, v};
+    }
+    static int combine(uint32_t env, int a, int b, int c, int d, const Color &ca, const Color &cb) {
+        unsigned bias = (env >> 16) & 3, scale = (env >> 20) & 3;
+        bool op = env & (1 << 18);
+        a &= 255;
+        b &= 255;
+        c &= 255;
+        if (bias == 3) {
+            // R8, GR16 and BGR24 compare the colour inputs even for alpha.
+            if (scale < 3) {
+                unsigned mask = 0xffffffu >> (8 * (2 - scale));
+                a = int(pack(ca) & mask);
+                b = int(pack(cb) & mask);
+            }
+            if (op ? a == b : a > b) d += c;
+        } else {
+            c += c >> 7;
+            int factor = scale == 3 ? 1 : 1 << scale;
+            int round = scale == 3 ? 0 : op ? 127 : 128;
+            int lerp = ((a * (256 - c) + b * c) * factor + round) >> 8;
+            d = (d + (bias == 1 ? 128 : bias == 2 ? -128 : 0)) * factor + (op ? -lerp : lerp);
+            if (scale == 3) d /= 2;
+        }
+        return env & (1 << 19) ? std::clamp(d, 0, 255) : std::clamp(d, -1024, 1023);
+    }
+    static void execute(const Stage &s, Color *r) {
+        unsigned c = s.color, a = s.alpha;
+        Color ca = rgb(r, (c >> 12) & 15), cb = rgb(r, (c >> 8) & 15);
+        Color cc = rgb(r, (c >> 4) & 15), cd = rgb(r, c & 15);
+        for (int i = 0; i < 3; ++i)
+            r[c >> 22][i] = combine(c, ca[i], cb[i], cc[i], cd[i], ca, cb);
+        r[a >> 22][3] = combine(a, r[(a >> 13) & 7][3], r[(a >> 10) & 7][3],
+                                r[(a >> 7) & 7][3], r[(a >> 4) & 7][3], ca, cb);
+    }
+    static bool compare(unsigned f, unsigned a, unsigned ref) {
+        // GX_LT, EQ, LE, GT, NE and GE are bit sets over <, =, >.
+        return (f & (a < ref ? 1 : a == ref ? 2 : 4)) != 0;
+    }
+    bool passes(unsigned a) const {
+        if ((test >> 16) == 0x3f || (test >> 16) == 0x7f) return true;
+        if (test == 0x640000) return a != 0;
+        if (test == 0x1eff80) return a >= 128;
+        bool p = compare(test >> 16, a, test & 255), q = compare(test >> 19, a, (test >> 8) & 255);
+        switch (test >> 22) {
+        case 0: return p && q;
+        case 1: return p || q;
+        case 2: return p != q;
+        default: return p == q;
+        }
+    }
+    // Common UI programs read matching RGB and alpha from PREV, TEX, RAS
+    // or KONST, then write PREV. Decode both stages once for the entire draw.
+    static bool shortcut(Stage &s) {
+        auto source = [](unsigned rgb, unsigned a) {
+            if (rgb == 0 && a == 0) return 0;
+            if (rgb == 8 && a == 4) return 1;
+            if (rgb == 10 && a == 5) return 2;
+            if (rgb == 14 && a == 6) return 3;
+            return -1;
+        };
+        uint32_t c = s.color, a = s.alpha;
+        if ((c & 0xfffff0) == 0x08fff0 && (a & 0xffff80) == 0x08ff80) {
+            s.x = source(c & 15, (a >> 4) & 7);
+            s.y = -1;
+            return s.x > 0; // D = PREV could need signed clamping.
+        }
+        if ((c & 0xfff00f) != 0x08f00f || (a & 0xffe070) != 0x08e070) return false;
+        s.x = source((c >> 8) & 15, (a >> 10) & 7);
+        s.y = source((c >> 4) & 15, (a >> 7) & 7);
+        return s.x >= 0 && s.y >= 0;
+    }
+    static uint32_t modulate(uint32_t p, uint32_t q) {
+        if (p == 0xffffffff) return q;
+        if (q == 0xffffffff) return p;
+        uint32_t out = 0;
+        for (int i = 0; i < 32; i += 8) {
+            unsigned b = (p >> i) & 255, c = (q >> i) & 255;
+            out |= ((b * (c + (c >> 7)) + 128) >> 8) << i;
+        }
+        return out;
+    }
+    // J2D mixes two material colors with the sampled texel, then modulates
+    // the result by the vertex color. Most panels have white vertices, and
+    // black-to-white endpoints reduce the first stage to the texel itself.
+    uint32_t tint(uint32_t texel) const {
+        if (tint_lo == 0 && tint_hi == 0xffffffffu) return texel;
+        if ((tint_lo & 0xffffff) == 0 && (tint_hi & 0xffffff) == 0xffffff &&
+            (tint_lo >> 24) == (tint_hi >> 24))
+            return (texel & 0xffffff) | (tint_hi & 0xff000000);
+        uint32_t out = 0;
+        for (int i = 0; i < 32; i += 8) {
+            unsigned a = (tint_lo >> i) & 255, b = (tint_hi >> i) & 255;
+            unsigned c = (texel >> i) & 255;
+            c += c >> 7;
+            out |= ((a * (256 - c) + b * c + 128) >> 8) << i;
+        }
+        return out;
+    }
+
+#if defined(__SSE2__)
+    // Programs observed on the track and in the menus. Only specialize
+    // exact register operations, enabled samples and identity swizzles.
+    // Other states continue through the scalar interpreter.
+    enum class Program {
+        General, Raster, Modulate, ModulateBias, ModulateRasterAlpha,
+        Road, Sky, Background, Shadow, DepthBand, DepthAbove
+    };
+    Program program = Program::General;
+    __m128i material0, material1;
+    uint32_t alpha, shadow_rgb, low, high;
+
+    static __m128i lanes(uint32_t rgba) {
+        return _mm_unpacklo_epi8(_mm_cvtsi32_si128(rgba), _mm_setzero_si128());
+    }
+    static uint32_t rgba8(__m128i v) {
+        return uint32_t(_mm_cvtsi128_si32(_mm_packus_epi16(v, v)));
+    }
+    static __m128i weight(__m128i v) {
+        return _mm_add_epi16(v, _mm_srli_epi16(v, 7));
+    }
+    static __m128i rounded(__m128i v) {
+        return _mm_srli_epi16(_mm_add_epi16(v, _mm_set1_epi16(128)), 8);
+    }
+    static __m128i mul(__m128i b, __m128i c) {
+        return rounded(_mm_mullo_epi16(b, weight(c)));
+    }
+    static __m128i mix(__m128i a, __m128i b, __m128i c) {
+        // a*256 + (b-a)*weight always lands in [0, 65280]. The
+        // intermediate signed product may wrap, the final sum cannot.
+        auto delta = _mm_mullo_epi16(_mm_sub_epi16(b, a), weight(c));
+        return rounded(_mm_add_epi16(_mm_slli_epi16(a, 8), delta));
+    }
+    void specialize() {
+        const auto &s = stages[0];
+        if (count == 3 && tex_mask == 7 &&
+            s.color == 0x1382cf && s.alpha == 0x53ff74 &&
+            stages[1].color == 0x1348cf &&
+            (stages[1].alpha == 0x13fd74 || stages[1].alpha == 0x00ffa4) &&
+            stages[2].color == 0x00fff8 && stages[2].alpha == 0x00e0f0 &&
+            stages[2].tex_swap == 0xe4) {
+            // GR16 compares gate alpha. The final texture supplies all RGB.
+            // A0 belongs to the first compare. The second either compares
+            // the other bound or passes A1 through unchanged.
+            low = pack(initial[1]) & 0xffff;
+            high = pack(initial[2]) & 0xffff;
+            alpha = modulate(pack(initial[2]), s.konst) & 0xff000000;
+            program = stages[1].alpha == 0x13fd74 ? Program::DepthBand : Program::DepthAbove;
+            return;
+        }
+        if (count == 1 && tex_mask == 1 && s.tex_swap == 0xe4 &&
+            s.color == 0x08fff4 && s.alpha == 0x289f90) {
+            shadow_rgb = 0;
+            for (int i=0; i<3; ++i)
+                shadow_rgb |= uint32_t(std::clamp(initial[2][i], 0, 255)) << (i*8);
+            program = Program::Shadow;
+            return;
+        }
+        if (ras_mask != 1 || s.ras_swap != 0xe4) return;
+        if (count == 1 && s.color == 0x08fffa && s.alpha == 0x08ffd0) {
+            program = Program::Raster;
+            return;
+        }
+        if (!s.textured || s.tex_swap != 0xe4) return;
+        if (count == 1) {
+            if (s.color == 0x08f8af && s.alpha == 0x08f2f0) {
+                program = Program::Modulate;
+            } else if (s.color == 0x08f8af && s.alpha == 0x08bff0) {
+                program = Program::ModulateRasterAlpha;
+            } else if (s.color == 0x08f8a2 && s.alpha == 0x08f2f0) {
+                material0 = _mm_set_epi16(0, 0, 0, 0, 0, initial[1][2], initial[1][1], initial[1][0]);
+                program = Program::ModulateBias;
+            } else if (s.color == 0x38fa88 && s.alpha == 0x08fff0) {
+                program = Program::Sky;
+            }
+        } else if (count == 2 && stages[1].textured && stages[1].tex_swap == 0xe4) {
+            const auto &b = stages[1];
+            if (s.color == 0x082a8f && s.alpha == 0x00fff0 &&
+                b.color == 0x08f80f && b.alpha == 0x00fff0) {
+                material0 = lanes(pack(initial[1]));
+                program = Program::Road;
+            } else if (s.color == 0x08f48f && s.alpha == 0x08ffc0 &&
+                       b.color == 0x08f280 && b.alpha == 0x08f470 && b.ras_swap == 0xe4) {
+                material0 = lanes(pack(initial[2]));
+                material1 = lanes(pack(initial[1]));
+                program = Program::Background;
+            }
+        }
+    }
+#endif
+
+public:
+    explicit Tev(const gx::PixelState &st) {
+        const auto *bp = st.bp;
+        auto sx = [](unsigned v) { return int((v & 2047) ^ 1024) - 1024; };
+        Color k[4];
+        for (int i = 0; i < 4; ++i) {
+            const auto *r = st.tev_reg[i], *v = st.tev_konst[i];
+            initial[i] = {sx(r[0]), sx(r[1] >> 12), sx(r[1]), sx(r[0] >> 12)};
+            k[i] = {int(v[0] & 255), int(v[1] >> 12 & 255), int(v[1] & 255), int(v[0] >> 12 & 255)};
+        }
+        auto table = [bp](unsigned id) {
+            return uint8_t((bp[0xf6 + 2*id] & 15) | ((bp[0xf7 + 2*id] & 15) << 4));
+        };
+        count = ((bp[0] >> 10) & 15) + 1;
+        test = bp[0xf3] & 0xffffff;
+        simple = true;
+        for (unsigned i = 0; i < count; ++i) {
+            Stage &s = stages[i];
+            unsigned order = bp[0x28 + i/2] >> (12 * (i & 1));
+            s.color = bp[0xc0 + 2*i] & 0xffffff;
+            s.alpha = bp[0xc1 + 2*i] & 0xffffff;
+            s.channel = (order >> 7) & 7;
+            s.textured = order & 64;
+            s.ras_swap = table(s.alpha & 3);
+            s.tex_swap = table((s.alpha >> 2) & 3);
+            unsigned ks = bp[0xf6 + i/2] >> (10 * (i & 1));
+            unsigned kc = (ks >> 4) & 31, ka = (ks >> 9) & 31;
+            s.konst = pack({konst(k,kc,0), konst(k,kc,1), konst(k,kc,2), konst(k,ka,3)});
+            simple = simple && shortcut(s);
+            bool uses_tex = false, uses_ras = false;
+            for (int j = 0; j < 4; ++j) {
+                unsigned c = (s.color >> (4*j + 1)) & 7, a = (s.alpha >> (3*j + 4)) & 7;
+                uses_tex |= c == 4 || a == 4;
+                uses_ras |= c == 5 || a == 5;
+            }
+            s.textured &= uses_tex;
+            if (!uses_ras) s.channel = 7;
+            if (s.textured) tex_mask |= 1u << i;
+            if (s.channel < 2) ras_mask |= 1u << s.channel;
+        }
+        const auto &s = stages[0];
+        tinted = count == 2 && s.textured && s.color == 0x08248f &&
+                 ((s.alpha & 0xfffff0) == 0x082a70 || (s.alpha & 0xfffff0) == 0x08ffa0) &&
+                 stages[1].color == 0x08fa0f && (stages[1].alpha & 0xfffff0) == 0x08f470 &&
+                 stages[1].channel < 2;
+        if (tinted) {
+            tint_lo = pack(initial[1]);
+            tint_hi = pack(initial[2]);
+            if ((s.alpha & 0xfffff0) == 0x08ffa0) {
+                uint32_t a = uint32_t(std::clamp(initial[2][3], 0, 255)) << 24;
+                tint_lo = (tint_lo & 0xffffff) | a;
+                tint_hi = (tint_hi & 0xffffff) | a;
+            }
+        }
+        fixed = false;
+#if defined(__SSE2__)
+        specialize();
+#endif
+        if (!tex_mask && !ras_mask) {
+            uint32_t white[16]{};
+            visible = shade(0, 0, white, fill);
+            fixed = true;
+        }
+    }
+    unsigned rasters() const { return ras_mask; }
+    unsigned textures() const { return tex_mask; }
+    bool constant(uint32_t &out) const {
+        if (!fixed || !visible) return false;
+        out = fill;
+        return true;
+    }
+    bool shade(uint32_t col0, uint32_t col1, const uint32_t tex[16], uint32_t &result) const {
+#if defined(__SSE2__)
+        switch (program) {
+        case Program::Raster:
+            result = col0;
+            break;
+        case Program::Modulate:
+            result = rgba8(mul(lanes(tex[0]), lanes(col0)));
+            break;
+        case Program::ModulateRasterAlpha:
+            result = rgba8(mul(lanes(tex[0] | 0xff000000), lanes(col0)));
+            break;
+        case Program::ModulateBias:
+            result = rgba8(_mm_add_epi16(material0, mul(lanes(tex[0]), lanes(col0))));
+            break;
+        case Program::Road: {
+            auto lit = mix(material0, lanes(col0), lanes(tex[0]));
+            result = rgba8(mul(lanes(tex[1]), lit)) & 0xffffff;
+            break;
+        }
+        case Program::Sky: {
+            // Divide-by-two TEV stages truncate the product before averaging.
+            auto t = lanes(tex[0]);
+            auto v = _mm_srli_epi16(_mm_mullo_epi16(lanes(col0), weight(t)), 8);
+            result = rgba8(_mm_srli_epi16(_mm_add_epi16(t, v), 1)) & 0xffffff;
+            break;
+        }
+        case Program::Background: {
+            auto a = mul(material0, lanes(tex[0]));
+            auto b = mul(material1, lanes(tex[1]));
+            unsigned c = tex[0] >> 24;
+            unsigned opacity = ((col0 >> 24) * (c + (c >> 7)) + 128) >> 8;
+            result = (rgba8(_mm_add_epi16(a,b)) & 0xffffff) | (opacity << 24);
+            break;
+        }
+        case Program::Shadow: {
+            int value = (int(tex[0] >> 24) + initial[1][3]) * 4;
+            result = shadow_rgb | (uint32_t(std::clamp(value, 0, 255)) << 24);
+            break;
+        }
+        case Program::DepthBand:
+        case Program::DepthAbove: {
+            bool inside = (swap(tex[0], stages[0].tex_swap) & 0xffff) > low &&
+                (program == Program::DepthAbove || (swap(tex[1], stages[1].tex_swap) & 0xffff) < high);
+            result = (tex[2] & 0xffffff) | (inside ? alpha : 0);
+            break;
+        }
+        default:
+            return interpret(col0, col1, tex, result);
+        }
+        return passes(result >> 24);
+#else
+        return interpret(col0, col1, tex, result);
+#endif
+    }
+
+private:
+    bool interpret(uint32_t col0, uint32_t col1, const uint32_t tex[16], uint32_t &result) const {
+        if (fixed) {
+            result = fill;
+            return visible;
+        }
+        if (tinted) {
+            const Stage &s = stages[1];
+            uint32_t v = swap(s.channel ? col1 : col0, s.ras_swap);
+            result = modulate(v, tint(swap(tex[0], stages[0].tex_swap)));
+            return passes(result >> 24);
+        }
+        Color r[8];
+        uint32_t prev = pack(initial[0]);
+        if (!simple) {
+            std::copy_n(initial, 4, r);
+            r[7] = {};
+        }
+        for (unsigned i = 0; i < count; ++i) {
+            const Stage &s = stages[i];
+            uint32_t t = s.textured ? swap(tex[i], s.tex_swap) : 0xffffffffu;
+            // Indirect bump-alpha channels need a separate indirect sample.
+            uint32_t v = s.channel < 2 ? swap(s.channel ? col1 : col0, s.ras_swap) : 0;
+            if (simple) {
+                uint32_t src[] = {prev, t, v, s.konst};
+                prev = s.y < 0 ? src[s.x] : modulate(src[s.x], src[s.y]);
+            } else {
+                r[4] = unpack(t);
+                r[5] = unpack(v);
+                r[6] = unpack(s.konst);
+                execute(s, r);
+            }
+        }
+        result = simple ? prev : pack(r[0]);
+        return passes(result >> 24);
+    }
+};

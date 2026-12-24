@@ -1,0 +1,30 @@
+#!/bin/sh
+# All test output stays in the local project.
+set -eu
+ulimit -c 0
+out=build/tests
+export TMPDIR="$PWD/.local/tmp"
+mkdir -p "$out" "$TMPDIR"
+rt=.local/dd/gcn-recomp/runtime
+flags="-O2 -Isrc -Iplatform -I$rt -ffunction-sections -fdata-sections -Wl,--gc-sections -pthread"
+cc="clang -std=gnu11 $flags"
+cxx="clang++ -std=c++20 $flags"
+$cc tests/ui_test.c src/ui.c -o "$out/ui"
+"$out/ui" "$out/test-$$.ini"
+$cc tests/reports_test.c src/reports.c -o "$out/reports"
+"$out/reports"
+$cc -DMKDD_REPORTS_LOOPBACK tests/reports_test.c src/reports.c -o "$out/loopback"
+"$out/loopback"
+for name in pads tev; do
+    $cxx tests/"$name"_test.cpp -o "$out/$name"
+    "$out/$name"
+done
+$cxx tests/audio_test.cpp platform/gcn_sound.cpp "$rt/audio.cpp" -o "$out/audio"
+"$out/audio"
+$cc tests/scanout_test.c -o "$out/scanout"
+"$out/scanout"
+sdk=.local/toolchain/sdk/target/include
+$cc -idirafter "$sdk" tests/platform_test.c -o "$out/platform"
+"$out/platform"
+$cxx -idirafter "$sdk" tests/direct_memory_test.cpp -o "$out/physical"
+"$out/physical"

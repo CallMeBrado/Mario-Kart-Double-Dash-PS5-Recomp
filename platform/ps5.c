@@ -1,0 +1,219 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include "app.h"
+#include "scanout.h"
+
+#include <orbis/Pad.h>
+#include <orbis/UserService.h>
+#include <ps5platform/kernel.h>
+#include <ps5platform/videoout.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+
+extern int32_t sceUserServiceGetLoginUserIdList(int32_t users[4]);
+extern int sceSystemServiceHideSplashScreen(void);
+extern int sceKernelUsleep(uint32_t us);
+
+#define DATA_DIR "/data/mkdd"
+#define GAME_DIR "/app0/game"
+
+static uint64_t time_us(void)
+{
+    struct timespec t = {0};
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u;
+}
+
+/* Close each entry so the first failed bring-up step survives a forced exit.
+ * Keep these diagnostics local, with no account IDs. */
+static void record(const char *stage, int rc)
+{
+    FILE *f = fopen(DATA_DIR "/platform.log", "a");
+    if (f) {
+        fprintf(f, "%llu %s %d (0x%08x)\n", (unsigned long long)time_us(), stage,
+                rc, (unsigned)rc);
+        fclose(f);
+    }
+}
+
+static _Noreturn void stop(const char *stage, int rc)
+{
+    record(stage, rc);
+    /* Returning from this CRT's main is unreliable on the homebrew launcher.
+     * Leave the title closeable through the system UI. */
+    for (;;) sceKernelUsleep(1000000);
+}
+
+typedef struct {
+    int32_t user, handle;
+} Slot;
+static Slot slots[4] = {{-1,-1}, {-1,-1}, {-1,-1}, {-1,-1}};
+
+static int has_id(const int32_t users[4], int32_t id)
+{
+    for (int i = 0; i < 4; ++i)
+        if (users[i] == id) return 1;
+    return 0;
+}
+
+/* Keep logged-in players in the same port even if the foreground user
+ * changes or another controller is unplugged. Retry failed opens. */
+static void refresh_users(void)
+{
+    int32_t users[4] = {-1,-1,-1,-1}, first = -1;
+    int list_ok = sceUserServiceGetLoginUserIdList(users) == 0;
+    if (sceUserServiceGetForegroundUser(&first) < 0)
+        sceUserServiceGetInitialUser(&first);
+    for (int i = 0; i < 4; ++i) {
+        if (list_ok && slots[i].handle >= 0 && !has_id(users, slots[i].user)) {
+            scePadClose(slots[i].handle);
+            slots[i] = (Slot){-1, -1};
+        }
+    }
+    for (int i = -1; i < 4; ++i) {
+        int32_t id = i == -1 ? first : users[i];
+        if (id == -1) continue;
+        int free_slot = -1, assigned = 0;
+        for (int j = 0; j < 4; ++j) {
+            if (slots[j].user == id) assigned = 1;
+            if (slots[j].handle < 0 && free_slot == -1) free_slot = j;
+        }
+        if (assigned || free_slot == -1) continue;
+        int handle = scePadOpen(id, ORBIS_PAD_PORT_TYPE_STANDARD, 0, NULL);
+        if (handle >= 0)
+            slots[free_slot] = (Slot){id, handle};
+    }
+}
+
+static void read_pads(uint64_t now, AppPad pads[4])
+{
+    static uint64_t next_poll;
+    if (now >= next_poll) {
+        refresh_users();
+        next_poll = now + 500000;
+    }
+    for (int i = 0; i < 4; ++i) {
+        pads[i] = (AppPad){.lx = 128, .ly = 128, .rx = 128, .ry = 128};
+        if (slots[i].handle < 0) continue;
+        OrbisPadData d = {0};
+        if (scePadReadState(slots[i].handle, &d) < 0) {
+            scePadClose(slots[i].handle);
+            slots[i] = (Slot){-1, -1};
+        } else if (d.connected) {
+            pads[i] = (AppPad){d.buttons, d.leftStick.x, d.leftStick.y,
+                d.rightStick.x, d.rightStick.y, d.analogButtons.l2, d.analogButtons.r2, 1};
+        }
+    }
+}
+
+static struct ps5_video_out_buffer frames[2];
+
+static void register_scanout(int video)
+{
+    enum { align = 2 << 20, size = FRAME_SLOT * 2, wc_garlic = 3 };
+    int64_t physical = 0;
+    int rc = sceKernelAllocateDirectMemory(0, sceKernelGetDirectMemorySize(),
+                                           size, align, wc_garlic, &physical);
+    if (rc < 0) stop("scanout allocation", rc);
+    void *base = NULL;
+    rc = sceKernelMapDirectMemory(&base, size, PS5_KERNEL_PROT_CPU_READ | PS5_KERNEL_PROT_CPU_WRITE |
+                                 PS5_KERNEL_PROT_GPU_READ | PS5_KERNEL_PROT_GPU_WRITE, 0, physical, align);
+    if (rc < 0) stop("scanout mapping", rc);
+    memset(base, 0, size);
+    for (size_t off = 0; off < size; off += 64)
+        _mm_clflush((uint8_t *)base + off);
+    _mm_mfence();
+    frames[0].data = base;
+    frames[1].data = (uint8_t *)base + FRAME_SLOT;
+    uint64_t attrs[PS5_VIDEO_OUT_ATTRIBUTE_BYTES / 8] = {0};
+    sceVideoOutSetBufferAttribute2(attrs, PS5_VIDEO_OUT_PIXEL_FORMAT_B8G8R8A8_SDR,
+                                  PS5_VIDEO_OUT_TILING_64KB_R_X, FRAME_W, FRAME_H, 0, 0, 0);
+    rc = sceVideoOutRegisterBuffers2(video, 0, 0, frames, 2, attrs, 0, NULL);
+    if (rc < 0) stop("buffer registration", rc);
+}
+
+/* PS5_Mesa wsi_common_videoout.c documents displays which accept high
+ * frame rate but continue scanning at 59.94 Hz. Check five intervals after
+ * finding the vblank phase. A slow first or last wait won't skew the vote. */
+static int high_rate_active(int video)
+{
+    if (sceVideoOutWaitVblank(video) != 0) return 0;
+    uint64_t previous = time_us();
+    int fast = 0;
+    for (int i = 0; i < 5; ++i) {
+        if (sceVideoOutWaitVblank(video) != 0) return 0;
+        uint64_t now = time_us(), delta = now - previous;
+        if (delta >= 4000 && delta <= 12500) ++fast;
+        previous = now;
+    }
+    record("120 Hz intervals out of five", fast);
+    return fast >= 3;
+}
+
+static unsigned configure_refresh(int video)
+{
+    const unsigned hfr = PS5_VIDEO_OUT_MODE_HIGH_FRAME_RATE;
+    int rc = sceVideoOutIsOutputSupported(video, hfr, NULL, NULL, NULL);
+    record("120 Hz support", rc);
+    if (rc <= 0) return 60;
+    rc = sceVideoOutConfigureOutput(video, hfr, NULL, NULL, NULL);
+    record("configure 120 Hz", rc);
+    if (rc != 0) return 60;
+    if (high_rate_active(video)) return 120;
+    record("restore 60 Hz",
+           sceVideoOutConfigureOutput(video, PS5_VIDEO_OUT_MODE_RESTORE, NULL, NULL, NULL));
+    return 60;
+}
+
+int main(void)
+{
+    mkdir(DATA_DIR, 0755);
+    record("start", 0);
+    record("user service", sceUserServiceInitialize(NULL));
+    record("pad service", scePadInit());
+    uint32_t *pixels = calloc(FRAME_W * FRAME_H, sizeof(*pixels));
+    if (!pixels) stop("staging allocation", -1);
+    int video = sceVideoOutOpen(PS5_VIDEO_OUT_USER_SYSTEM, 0, 0, NULL);
+    if (video < 0) stop("video open", video);
+    unsigned hz = configure_refresh(video);
+    record("display Hz", (int)hz);
+    int rc = sceVideoOutSetFlipRate(video, 0);
+    if (rc < 0) stop("flip rate", rc);
+    register_scanout(video);
+    app_init(GAME_DIR, DATA_DIR, hz);
+    record("initialized", 0);
+
+    for (int64_t frame = 1; ; ++frame) {
+        uint64_t now = time_us();
+        AppPad pads[4];
+        read_pads(now, pads);
+        app_frame(pixels, FRAME_W, now, pads);
+        int index = (int)((frame - 1) & 1);
+        scanout_copy(frames[index].data, pixels);
+        rc = sceVideoOutSubmitFlip(video, index, PS5_VIDEO_OUT_FLIP_VSYNC, frame);
+        if (rc < 0) break;
+        if (frame == 1) record("first flip, hide splash", sceSystemServiceHideSplashScreen());
+        /* Limit presentation only. Guest retraces have their own time base.
+         * Never reuse a scanout buffer before its replacement has flipped. */
+        int cap = app_target_fps();
+        /* Count the rendering time towards the limit. Wait for the target
+         * vblank with half a refresh period of scheduling tolerance. */
+        uint64_t minimum = cap > 0 && cap < (int)hz ? 1000000u / (unsigned)cap - 500000u / hz : 0;
+        do {
+            rc = sceVideoOutWaitVblank(video);
+            if (rc < 0) break;
+        } while (time_us() - now < minimum || (rc = sceVideoOutIsFlipPending(video)) > 0);
+        if (rc < 0) break;
+    }
+
+    record("video error", rc);
+    app_shutdown();
+    for (int i = 0; i < 4; ++i)
+        if (slots[i].handle >= 0) scePadClose(slots[i].handle);
+    if (hz == 120)
+        sceVideoOutConfigureOutput(video, PS5_VIDEO_OUT_MODE_RESTORE, NULL, NULL, NULL);
+    free(pixels);
+    stop("stopped", rc);
+}
