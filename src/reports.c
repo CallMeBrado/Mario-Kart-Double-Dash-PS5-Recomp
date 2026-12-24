@@ -13,6 +13,7 @@ int reports_status(void)
 #if defined(__PROSPERO__) || defined(MKDD_REPORTS_LOOPBACK)
 
 #include "reports/wire.h"
+#include "random_bytes.h"
 #include "reports/dns.h"
 #include <arpa/inet.h>
 #include <errno.h>
@@ -32,6 +33,24 @@ static struct {
     ReportSample sample;
     int result;
 } job;
+// The worker only ever records a fixed operation name and numeric result.
+// The local file holds one line, overwritten on each delivery attempt.
+static const char *phase;
+static int response;
+static void delivery_result(const char *step, int code)
+{
+#ifdef __PROSPERO__
+    FILE *file = fopen("/data/mkdd/delivery.log", "w");
+    if (file) {
+        fprintf(file, "%s %d\n", step, code);
+        fclose(file);
+    }
+#else
+    (void)step;
+    (void)code;
+#endif
+}
+
 static _Atomic bool busy;
 static _Atomic unsigned run;
 static uint64_t enabled_since, next_due;
@@ -59,8 +78,10 @@ static bool ready(int fd, short events, uint64_t deadline)
 
 static int open_socket(int type)
 {
+    phase = "socket";
     int fd = socket(AF_INET, type, 0);
     if (fd >= 0) {
+        phase = "socket flags";
         int flags = fcntl(fd, F_GETFL, 0);
         if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
             close(fd);
@@ -68,21 +89,6 @@ static int open_socket(int type)
         }
     }
     return fd;
-}
-
-static bool random_bytes(void *dst, size_t n)
-{
-#ifdef __PROSPERO__
-    /* As in Pokopia's horizon/entropy.c. Never derive a token from a console ID. */
-    extern int sysctlbyname(const char *, void *, size_t *, const void *, size_t);
-    size_t got = n;
-    if (sysctlbyname("kern.arandom", dst, &got, NULL, 0) == 0 && got == n) return true;
-#endif
-    int fd = open("/dev/urandom", O_RDONLY);
-    if (fd < 0) return false;
-    bool ok = read(fd, dst, n) == (ssize_t)n;
-    close(fd);
-    return ok;
 }
 
 #if defined(MKDD_REPORTS_LOOPBACK)
@@ -98,6 +104,7 @@ static bool endpoint(ReportEndpoint *dest, struct in_addr *ip)
 static bool endpoint(ReportEndpoint *dest, struct in_addr *ip)
 {
     *dest = (ReportEndpoint){ REPORT_DEFAULT_SERVER, 80 };
+    phase = "settings";
     FILE *f = fopen("/data/mkdd/telemetry-server.txt", "rb");
     if (f) {
         char text[160];
@@ -119,6 +126,7 @@ static bool endpoint(ReportEndpoint *dest, struct in_addr *ip)
     if (fd < 0) return false;
     struct sockaddr_in dns = { .sin_family = AF_INET, .sin_port = htons(53) };
     ip->s_addr = 0;
+    phase = "DNS";
     if (inet_pton(AF_INET, "1.1.1.1", &dns.sin_addr) == 1 &&
         connect(fd, (struct sockaddr *)&dns, sizeof dns) == 0 && job.run == run &&
         send(fd, query, n, MSG_NOSIGNAL) == (ssize_t)n &&
@@ -137,12 +145,14 @@ static bool exchange(int fd, struct sockaddr_in *addr, const char *p, size_t n)
 {
     uint64_t deadline = time_ms() + 3500;
     if (job.run != run) return false;
+    phase = "connect";
     if (connect(fd, (struct sockaddr *)addr, sizeof *addr) != 0) {
         int err = 0;
         socklen_t len = sizeof err;
         if (errno != EINPROGRESS || !ready(fd, POLLOUT, deadline) ||
             getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) || err) return false;
     }
+    phase = "send";
     while (n) {
         if (!ready(fd, POLLOUT, deadline)) return false;
         ssize_t sent = send(fd, p, n, MSG_NOSIGNAL);
@@ -151,6 +161,7 @@ static bool exchange(int fd, struct sockaddr_in *addr, const char *p, size_t n)
         n -= (size_t)sent;
         p += sent;
     }
+    phase = "read response";
     char reply[13];
     size_t got = 0;
     while (got < sizeof reply) {
@@ -160,12 +171,17 @@ static bool exchange(int fd, struct sockaddr_in *addr, const char *p, size_t n)
         if (count <= 0) return false;
         got += (size_t)count;
     }
+    phase = "HTTP";
+    if (!memcmp(reply, "HTTP/1.", 7) && reply[9]>='1' && reply[9]<='5' &&
+        reply[10]>='0' && reply[10]<='9' && reply[11]>='0' && reply[11]<='9')
+        response=(reply[9]-'0')*100+(reply[10]-'0')*10+reply[11]-'0';
     return report_http_ok(reply, got);
 }
 
 static bool post(void)
 {
-    /* Both protocol IDs live for just one continuous opt-in period. */
+    phase = "session random";
+    response = 0;
     static unsigned token_run;
     static uint8_t tokens[32];
     if (token_run != job.run) {
@@ -177,6 +193,7 @@ static bool post(void)
     if (job.run != run || !endpoint(&dest, &addr.sin_addr)) return false;
     addr.sin_port = htons(dest.port);
     char body[512], request[1024];
+    phase = "encode";
     size_t size = report_json(body, sizeof body, job.sample, tokens);
     if (!size) return false;
     int n = snprintf(request, sizeof request,
@@ -196,6 +213,7 @@ static void *worker(void *unused)
 {
     (void)unused;
     job.result = post() ? REPORTS_DELIVERED : REPORTS_FAILED;
+    if (job.run == run) delivery_result(phase, response ? response : errno);
     busy = false;
     return NULL;
 }
@@ -229,9 +247,11 @@ void reports_tick(bool enabled, uint64_t now_us, unsigned fps, unsigned height,
     status = REPORTS_PENDING;
     busy = true;
     pthread_t thread;
-    if (pthread_create(&thread, NULL, worker, NULL) == 0) {
+    int rc=pthread_create(&thread, NULL, worker, NULL);
+    if (rc == 0) {
         pthread_detach(thread);
     } else {
+        delivery_result("worker",rc);
         status = job.result = REPORTS_FAILED;
         busy = false;
     }

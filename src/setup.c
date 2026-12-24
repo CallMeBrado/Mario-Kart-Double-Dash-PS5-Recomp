@@ -2,6 +2,7 @@
 /* Local single-file setup. Uses the port range and address discovery approach
  * from CallMeBrado/Pokopia-PS5-Recomp, gfx-bridge/setup_web.c. */
 #include "setup.h"
+#include "random_bytes.h"
 #include "setup/page.h"
 #include <arpa/inet.h>
 #include <errno.h>
@@ -66,19 +67,7 @@ static uint64_t milliseconds(void)
 static bool pin(char *out)
 {
     uint32_t value;
-#ifdef __PROSPERO__
-    extern int sysctlbyname(const char *, void *, size_t *, const void *, size_t);
-    size_t n = sizeof value;
-    bool ok = !sysctlbyname("kern.arandom", &value, &n, NULL, 0) && n == sizeof value;
-#else
-    bool ok = false;
-#endif
-    if (!ok) {
-        int fd = open("/dev/urandom", O_RDONLY);
-        if (fd < 0) return false;
-        ok = read(fd, &value, sizeof value) == sizeof value;
-        close(fd);
-    }
+    bool ok = random_bytes(&value, sizeof value);
     if (ok) snprintf(out, 8, "%06u", value % 1000000u);
     return ok;
 }
@@ -301,7 +290,7 @@ static void *serve(void *unused)
         int fd = accept(server.listener, (struct sockaddr *)&peer, &len);
         if (fd < 0) continue;
         int flags = fcntl(fd, F_GETFL, 0);
-        bool ready = flags >= 0 && !fcntl(fd, F_SETFL, flags | O_NONBLOCK) &&
+        bool ready = flags >= 0 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) >= 0 &&
                      local_peer(peer.sin_addr.s_addr) && handle(fd, buffer);
         close(fd);
         if (ready) break;
