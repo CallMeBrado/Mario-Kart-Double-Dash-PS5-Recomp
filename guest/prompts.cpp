@@ -166,6 +166,8 @@ void render(const gx::TexData &src,gx::TexData &out,Key key,int scale) {
 
 void patch_messages(uint8_t *base) {
     for (int offset:{0x73a,0x968}) replace(base+offset,"press the A Button.","press Cross.");
+    // Keep the confirmation short and distinguish V from the lowercase y.
+    replace(base+0xcf3,"Saving complete.","SAVE COMPLETE.");
     replace(base+0x1c9d,"Press START / PAUSE\nto begin play with this number.",
                         "Press Options\nto begin play with this number.");
 }

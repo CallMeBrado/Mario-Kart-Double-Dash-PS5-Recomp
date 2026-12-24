@@ -442,6 +442,29 @@ static void check_projection(bool widescreen) {
     assert(results_start(scene)==scene.cmds.size());
     st.bp[0x41]=0x4a9;
     assert(overlay(-1.2f,-1.1f,0,.1f).clip.l==pad);
+    // The name reels can be fully shown, scrolling or completely clipped.
+    // Their position stays aligned with the boxes when a slot rises.
+    tex.width=tex.height=160;
+    for (int x : {333,393,453}) for (int y : {362,375}) {
+        for (int height : {0,13,32}) {
+            st.bp[0x20]=((x-16)<<12)|(y-16);
+            st.bp[0x21]=((x+15)<<12)|(y-16+height-1);
+            auto reel=hud(x-16,y-16,32,32);
+            assert(reel.offset==pad && reel.span==original_w);
+            assert(reel.clip.l==pad+(x-16)*original_w/W);
+            assert(reel.clip.r==pad+(x+16)*original_w/W);
+            assert(reel.clip.t==(y-16)*h/H && reel.clip.b==(y-16+height)*h/H);
+        }
+    }
+    st.bp[0x20]=0;
+    st.bp[0x21]=((W-1)<<12)|(H-1);
+    st.bp[0x88]=559|(63<<10);
+    tex.width=2800;
+    tex.height=320;
+    auto unused=hud(-623,-25,560,64);
+    assert(unused.clip.l==pad && unused.x(-63)<unused.clip.l);
+    auto headline=hud(25,40,560,64);
+    assert(headline.offset==pad && headline.span==original_w);
     auto wipe=view(st,true);
     cmd.count=12;
     scene.indices.insert(scene.indices.end(),{0,1,2});

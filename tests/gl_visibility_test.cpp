@@ -120,4 +120,11 @@ int main() {
     s.bp[0x88]=0x21fc7f;
     s.bp[0x41]=0x4a9;
     assert(!rank(-138));
+    s.bp[0x88]=559|(63<<10);
+    auto headline=[&](float x) {
+        for (int i=0;i<4;++i) b.verts[2+i].pos[0]=x+560*(i&1);
+        return outside();
+    };
+    assert(headline(-623) && headline(671));
+    assert(!headline(25) && !headline(-552) && !headline(600));
 }

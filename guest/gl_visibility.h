@@ -18,13 +18,15 @@ inline bool outside(const gx::Batch &b,const gx::Cmd &run,const uint8_t *mid) {
     const float x0=v[3]-2*(off&1023), y0=v[4]-2*((off>>10)&1023);
     const bool full=v[0]==304 && v[1]==-224 && x0==304 && y0==224;
     if (p[6]) {
-        // The standings park a second column of ranks at GX x=-138..-96.
-        // Only check full-screen HUD quads using the original 128x128
-        // rank texture in map 0. HD bindings can have different dimensions.
-        // Ortho positions stay unchanged on the interpolated refresh.
+        // The standings park duplicate ranks offscreen. The award scene
+        // does the same with an unused banner. Identify both by their GX
+        // size before HD replacement, and keep partially visible quads.
         if (!full || run.count!=6 || (s.bp[0x40]&31)!=6 ||
-            (s.bp[0x41]&0xfef)!=0x4ad || (s.bp[0x28]&0x47)!=0x40 ||
-            (s.bp[0x88]&0xfffff)!=(127u | (127u<<10))) return false;
+            (s.bp[0x28]&0x47)!=0x40) return false;
+        const unsigned size=s.bp[0x88]&0xfffff;
+        bool rank=(s.bp[0x41]&0xfef)==0x4ad && size==(127u | (127u<<10));
+        bool banner=(s.bp[0x41]&0xfff)==0x4a9 && size==(559u | (63u<<10));
+        if (!rank && !banner) return false;
         unsigned sides=3;
         for (unsigned i=0;i<6;++i) {
             const auto index=b.indices[size_t(run.first)+i];

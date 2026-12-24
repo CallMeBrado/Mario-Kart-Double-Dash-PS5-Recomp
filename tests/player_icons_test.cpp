@@ -91,11 +91,14 @@ static void dialogs() {
     char table[0x2000]{};
     std::strcpy(table+0x73a,"press the A Button.");
     std::strcpy(table+0x968,"press the A Button!"); // mismatch
+    std::strcpy(table+0xcf3,"Saving complete.");
+    table[0xd04]='T'; // next message
     std::strcpy(table+0x1c9d,"Press START / PAUSE\nto begin play with this number.");
     table[0x74e]='F';
     prompts::patch_messages(reinterpret_cast<uint8_t*>(table));
     assert(!std::strcmp(table+0x73a,"press Cross.") && table[0x74e]=='F');
     assert(!std::strcmp(table+0x968,"press the A Button!"));
+    assert(!std::strcmp(table+0xcf3,"SAVE COMPLETE.") && table[0xd04]=='T');
     assert(!std::strcmp(table+0x1c9d,"Press Options\nto begin play with this number."));
 }
 

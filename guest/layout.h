@@ -153,6 +153,21 @@ static void place_overlay(View& camera,const Batch& batch,const Cmd& cmd,
         return;
     }
     auto bp=st.bp;
+    if (textured && (bp[0x40]&31)==6 && (bp[0x41]&0xfff)==0x4a9) {
+        // Each name reel clips its two scrolling glyphs to a 32px slot.
+        // Keep both the mask and glyph in the boxes' original coordinates
+        // instead of treating each scissor as a separate player viewport.
+        const int width=int((bp[0x21]>>12)&2047)+1-int((bp[0x20]>>12)&2047);
+        const int height=int(bp[0x21]&2047)+1-int(bp[0x20]&2047);
+        const unsigned map=bp[0x28]&7;
+        const unsigned size=bp[(map<4 ? 0x88 : 0xa4)+map]&0xfffff;
+        // The unused 560x64 award banner extends into the widescreen
+        // margin. Use its native size even with replacement artwork.
+        if ((width==32 && height>=0 && height<=32) || size==(559u | (63u<<10))) {
+            camera=view(st,false);
+            return;
+        }
+    }
     if (!panel && (bp[0x40]&31)==6 && (bp[0x41]&0xfef)==0x4ad &&
         item_slot(camera,batch,cmd)) return;
     if (!textured || (bp[0x40]&31)!=6 ||
