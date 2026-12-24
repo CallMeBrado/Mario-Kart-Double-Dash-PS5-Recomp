@@ -2,7 +2,7 @@
 #include "guest.h"
 #include "pads.h"
 #include "runtime.h"
-#include "gx/render.h"
+#include "raster.h"
 #include "sound.h"
 #include <chrono>
 #include <condition_variable>
@@ -16,13 +16,6 @@ static std::atomic<unsigned> frames;
 namespace gx {
 uint32_t present_count() { return frames.load(); }
 }
-namespace raster {
-void configure(int height);
-bool submit(const gx::Batch& batch, bool draw);
-void present(uint32_t *dst, int stride);
-void shutdown();
-}
-
 // The GX queue has a one-frame bound. Drain it independently of the
 // software renderer, retaining only the most recent set of geometry and
 // coalescing texture creation/deletion by id. A slow frame must never
@@ -31,6 +24,9 @@ static struct {
     std::mutex mutex;
     std::condition_variable ready;
     std::unique_ptr<gx::Batch> pending;
+    // Rotate private scratch, pending and rendered lists with their batches.
+    // The receiver never touches a list still in use by the render workers.
+    std::shared_ptr<raster::Prepared> pending_plan,render_plan;
     std::unordered_map<uint32_t,std::shared_ptr<gx::TexData>> changes;
     std::atomic<bool> stopping{false};
     pthread_t thread;
@@ -38,15 +34,18 @@ static struct {
 } feed;
 
 static void *receive(void *) {
+    std::shared_ptr<raster::Prepared> scratch;
     while (!feed.stopping.load()) {
         auto b=gx::take_batch(5);
         if (!b) continue;
+        raster::prepare(*b,scratch);
         std::lock_guard lock(feed.mutex);
         if (feed.pending) {
             for (auto &t:feed.pending->new_textures) feed.changes[t->id]=t;
             for (auto id:feed.pending->dead_textures) feed.changes[id].reset();
         }
         feed.pending=std::move(b);
+        feed.pending_plan.swap(scratch);
         feed.ready.notify_one();
     }
     return nullptr;
@@ -70,6 +69,7 @@ static std::unique_ptr<gx::Batch> latest() {
             else feed.pending->dead_textures.push_back(id);
         }
         feed.changes.clear();
+        feed.render_plan.swap(feed.pending_plan);
     }
     return std::move(feed.pending);
 }
@@ -104,7 +104,7 @@ void guest_set_pads(const AppPad pads[4]) {
 void guest_update(const AppPad pads[4], uint32_t *pixels, int stride) {
     if (pads) guest_set_pads(pads);
     auto batch=latest();
-    if (batch && raster::submit(*batch, true)) ++frames;
+    if (batch && raster::submit(*batch,true,feed.render_plan.get())) ++frames;
     if (frames.load()) raster::present(pixels, stride);
 }
 void guest_shutdown() {

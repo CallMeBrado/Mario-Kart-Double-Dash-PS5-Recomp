@@ -86,8 +86,49 @@ static void check_shadow_span() {
     }
 }
 
+static void check_prepared() {
+    Batch mesh;
+    mesh.cmds.resize(min_draws);
+    for (auto &cmd:mesh.cmds) cmd.type=CmdType::Draw;
+    auto &cmd=mesh.cmds[1];
+    cmd.count=3;
+    mesh.indices={0,1,2};
+    mesh.verts.resize(3);
+    mesh.states.resize(1);
+    auto &st=mesh.states[0];
+    st.bp[0x21]=((W-1)<<12)|(H-1);
+    st.proj[0]=st.proj[2]=1.f;
+    st.proj[5]=-.5f;
+    st.viewport[0]=st.viewport[3]=W/2;
+    st.viewport[1]=st.viewport[4]=H/2;
+    // Clip the third vertex at the near plane. The two resulting
+    // triangles cover multiple strips per worker.
+    const float pos[][3]={{-.8f,-.8f,-1.f},{.8f,-.8f,-1.f},{0,.4f,0}};
+    for (int i=0;i<3;++i) {
+        auto &v=mesh.verts[i];
+        std::memcpy(v.pos,pos[i],sizeof v.pos);
+        std::memset(v.col,255,sizeof v.col);
+        std::memset(v.tex,0,sizeof v.tex);
+    }
+    std::shared_ptr<Prepared> plan;
+    prepare(mesh,plan);
+    assert(plan && plan->triangles.size()==2 && !plan->clipped.empty());
+    for (unsigned k=0;k<work.lanes;++k) {
+        auto &list=plan->list[k];
+        assert(list.runs.size()==1 && list.runs[0].cmd==1);
+        assert(list.indices.size()==2 && list.indices[0]==0 && list.indices[1]==1);
+    }
+    for (auto &tri:plan->triangles)
+        for (auto *v:tri.v) assert(v->pos[2]<=-.5f);
+    // Rotating the same scratch slot through a short batch must disable it.
+    mesh.cmds.resize(2);
+    prepare(mesh,plan);
+    assert(plan->begin==plan->end);
+}
+
 static void test_readback() {
     configure(1440);
+    check_prepared();
     Batch screen;
     screen.cmds.resize(3);
     screen.cmds[0].type=CmdType::Draw; // Empty draw, no pixel state.

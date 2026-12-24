@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // First-load GX backend. Accepts already transformed GameCube batches from
 // gcn-recomp. Keep EFB pixels in the runtime's RGBA byte order until scanout.
-#include "gx/render.h"
+#include "raster.h"
 #include "tev.h"
 #include <algorithm>
+#include <deque>
 #include <cmath>
 #include <cstring>
 #include <condition_variable>
@@ -119,11 +120,13 @@ struct RowBands {
     }
 };
 
+constexpr int strip_height=24;
+constexpr unsigned min_draws=450, max_lanes=10;
 static RowBands worker_rows(int lane,int lanes,int height,size_t draws) {
     // Race geometry clusters at the horizon. Interleave 24-row strips so
     // several workers share it. For simple frames and small framebuffers,
     // a single band per worker avoids repeating sprite setup.
-    if (height>=1080 && draws>=450) return {lane*24,24,lanes*24};
+    if (height>=1080 && draws>=min_draws) return {lane*strip_height,strip_height,lanes*strip_height};
     int top=height*lane/lanes;
     return {top,height*(lane+1)/lanes-top,height};
 }
@@ -409,20 +412,140 @@ static int clip_near(const GpuVertex **v, GpuVertex *crossing, float plane) {
     return size;
 }
 #include "wide.h"
-static void draw(const Batch& batch, const Cmd& cmd, RowBands bands) {
-    if (cmd.prim || cmd.state >= batch.states.size()) return;
+struct Triangle {
+    Point u[3];
+    const GpuVertex *v[3];
+    float area;
+    Bounds box;
+};
+
+static Bounds scissor(const uint32_t *bp) {
+    int ox=(bp[0x59]&1023)*2, oy=((bp[0x59]>>10)&1023)*2;
+    auto sx=[&](int n) {return (n-ox)*w/W;};
+    auto sy=[&](int n) {return (n-oy)*h/H;};
+    return {max(0,sx((bp[0x20]>>12)&2047)),max(0,sy(bp[0x20]&2047)),
+            min(w,sx(((bp[0x21]>>12)&2047)+1)),min(h,sy((bp[0x21]&2047)+1))};
+}
+
+
+template<class Emit>
+static void project(const Batch &batch, const Cmd &cmd, Bounds box, Emit emit) {
     const auto &st=batch.states[cmd.state];
     const auto *bp=st.bp;
     const float *p=st.proj, *vp=st.viewport;
     bool persp=p[6]==0;
+    unsigned cull=(bp[0]>>14)&3;
     int ox=(bp[0x59]&1023)*2, oy=((bp[0x59]>>10)&1023)*2;
-    auto sx=[&](int n) {return (n-ox)*w/W;};
-    auto sy=[&](int n) {return (n-oy)*h/H;};
-    Bounds box{max(0,sx((bp[0x20]>>12)&2047)),max(bands.first,sy(bp[0x20]&2047)),
-               min(w,sx(((bp[0x21]>>12)&2047)+1)),min(h,sy((bp[0x21]&2047)+1))};
+    float plane=-.01f;
+    if (persp && !st.clip_disable && p[4]<1.f) plane=min(plane,p[5]/(1.f-p[4]));
+    for (unsigned i=0; i+2<cmd.count; i+=3) {
+        const GpuVertex *poly[4];
+        for (unsigned j=0;j<3;++j) poly[j]=&batch.verts[batch.indices[cmd.first+i+j]];
+        GpuVertex crossing[2];
+        int count=3;
+        if (persp && (poly[0]->pos[2]>plane || poly[1]->pos[2]>plane || poly[2]->pos[2]>plane))
+            count=clip_near(poly,crossing,plane);
+        for (int tri=2;tri<count;++tri) {
+            Point u[3];
+            const GpuVertex *v[3]={poly[0],poly[tri-1],poly[tri]};
+            bool clipped=false;
+            for (int j=0;j<3;++j) {
+                const float *a=v[j]->pos;
+                float z=persp ? a[2] : 1.f;
+                if (persp && z>=-0.0001f) { clipped=true; break; }
+                float iw=persp ? -1.f/z : 1.f;
+                float x=(vp[3]-ox+vp[0]*(p[0]*a[0]+p[1]*z)*iw)*w/W;
+                float y=(vp[4]-oy+vp[1]*(p[2]*a[1]+p[3]*z)*iw)*h/H;
+                if (!(fabsf(x)<1e7f && fabsf(y)<1e7f)) {clipped=true; break;}
+                u[j]={x,y,min(vp[5],16777215.f)+vp[2]*(p[4]*a[2]+p[5])*iw,iw};
+            }
+            if (clipped) continue;
+            float area=edge(u[0],u[1],u[2].x,u[2].y);
+            // EFB rows run downward. The OpenGL backend flips Y at presentation,
+            // while this backend writes top-down rows directly.
+            if (fabsf(area)<0.0001f || (cull & (area<0 ? 1u : 2u))) continue;
+            if (area<0) { std::swap(u[1],u[2]); std::swap(v[1],v[2]); area=-area; }
+            const auto [A,B,C]=u;
+            int left=max(box.l,int(floorf(min({A.x,B.x,C.x}))));
+            int right=min(box.r,int(ceilf(max({A.x,B.x,C.x}))));
+            int top=max(box.t,int(floorf(min({A.y,B.y,C.y}))));
+            int bottom=min(box.b,int(ceilf(max({A.y,B.y,C.y}))));
+            if (right<=left || bottom<=top) continue;
+            emit(u,v,area,Bounds{left,top,right,bottom},crossing);
+        }
+    }
+}
+
+// The feed thread projects the largest run of race geometry while the
+// workers draw the preceding frame. Do not read texture or EFB state here.
+// Each list preserves command and triangle order for one worker.
+struct Prepared {
+    size_t begin=0,end=0;
+    struct List {
+        struct Run { unsigned cmd, first, count; };
+        std::vector<Run> runs;
+        std::vector<unsigned> indices;
+    };
+    List list[max_lanes];
+    std::vector<Triangle> triangles;
+    std::deque<GpuVertex> clipped;
+
+    void build(const Batch &batch,size_t first,size_t last,unsigned lanes) {
+        begin=first;
+        end=last;
+        for (unsigned i=0;i<lanes;++i) {
+            list[i].runs.clear();
+            list[i].indices.clear();
+        }
+        triangles.clear();
+        size_t used=0;
+        for (unsigned i=first;i<last;++i) {
+            auto &cmd=batch.cmds[i];
+            if (cmd.prim || cmd.state>=batch.states.size()) continue;
+            auto &st=batch.states[cmd.state];
+            if (st.proj[6]) {
+                for (unsigned k=0;k<lanes;++k) list[k].runs.push_back({i,0,0});
+                continue;
+            }
+            Bounds box=scissor(st.bp);
+            if (box.r<=box.l || box.b<=box.t) continue;
+            project(batch,cmd,box,[&](Point *u,const GpuVertex **v,float area,Bounds rect,GpuVertex *temp) {
+                unsigned id=triangles.size();
+                // Original vertices live in the batch. Intersections are
+                // local to project(), so retain them at stable addresses.
+                for (int j=0;j<3;++j) {
+                    if (v[j]!=temp && v[j]!=temp+1) continue;
+                    if (used==clipped.size()) clipped.emplace_back();
+                    std::memcpy(&clipped[used],v[j],sizeof(GpuVertex));
+                    v[j]=&clipped[used++];
+                }
+                triangles.push_back({{u[0],u[1],u[2]},{v[0],v[1],v[2]},area,rect});
+                // A tall triangle goes to each worker at most once.
+                unsigned start=rect.t/strip_height;
+                unsigned limit=min(unsigned((rect.b+strip_height-1)/strip_height),start+lanes);
+                for (unsigned row=start;row<limit;++row) {
+                    auto &l=list[row%lanes];
+                    if (l.runs.empty() || l.runs.back().cmd!=i)
+                        l.runs.push_back({i,unsigned(l.indices.size()),0});
+                    l.indices.push_back(id);
+                    ++l.runs.back().count;
+                }
+            });
+        }
+    }
+};
+
+static void draw(const Batch& batch, const Cmd& cmd, RowBands bands,
+                 const Prepared *plan=nullptr, const unsigned *ids=nullptr, unsigned count=0) {
+    if (cmd.prim || cmd.state >= batch.states.size()) return;
+    const auto &st=batch.states[cmd.state];
+    const auto *bp=st.bp;
+    bool persp=st.proj[6]==0;
+    Bounds box=scissor(bp);
+    box.t=max(box.t,bands.first);
     int begin=bands.start(box.t);
     if (box.r<=box.l || box.b<=box.t || begin>=box.b) return;
-    unsigned zm=bp[0x40], bm=bp[0x41], cull=(bp[0]>>14)&3;
+    unsigned zm=bp[0x40], bm=bp[0x41];
     const int n=1+((bp[0]>>10)&15);
     Tev tev(st);
     unsigned raster_mask=tev.rasters(), tex_mask=tev.textures();
@@ -459,41 +582,9 @@ static void draw(const Batch& batch, const Cmd& cmd, RowBands bands) {
     bool wide_ok=!(w&7) && !ztex && tev.has_wide() && !(raster_mask&~1u) &&
                  !(tex_mask&~7u) && wide::supports_blend(bm);
 #endif
-    float plane=-.01f;
-    if (persp && !st.clip_disable && p[4]<1.f) plane=min(plane,p[5]/(1.f-p[4]));
-    for (unsigned i=0; i+2<cmd.count; i+=3) {
-        const GpuVertex *poly[4];
-        for (unsigned j=0;j<3;++j) poly[j]=&batch.verts[batch.indices[cmd.first+i+j]];
-        GpuVertex crossing[2];
-        int count=3;
-        if (persp && (poly[0]->pos[2]>plane || poly[1]->pos[2]>plane || poly[2]->pos[2]>plane))
-            count=clip_near(poly,crossing,plane);
-        for (int tri=2;tri<count;++tri) {
-        Point u[3];
-        const GpuVertex *v[3]={poly[0],poly[tri-1],poly[tri]};
-        bool clipped=false;
-        for (int j=0;j<3;++j) {
-            const float *a=v[j]->pos;
-            float z=persp ? a[2] : 1.f;
-            if (persp && z>=-0.0001f) { clipped=true; break; }
-            float iw=persp ? -1.f/z : 1.f;
-            float x=(vp[3]-ox+vp[0]*(p[0]*a[0]+p[1]*z)*iw)*w/W;
-            float y=(vp[4]-oy+vp[1]*(p[2]*a[1]+p[3]*z)*iw)*h/H;
-            if (!(fabsf(x)<1e7f && fabsf(y)<1e7f)) {clipped=true; break;}
-            u[j]={x,y,min(vp[5],16777215.f)+vp[2]*(p[4]*a[2]+p[5])*iw,iw};
-        }
-        if (clipped) continue;
-        float area=edge(u[0],u[1],u[2].x,u[2].y);
-        // EFB rows run downward. The OpenGL backend flips Y at presentation,
-        // while this backend writes top-down rows directly.
-        if (fabsf(area)<0.0001f || (cull & (area<0 ? 1u : 2u))) continue;
-        if (area<0) { std::swap(u[1],u[2]); std::swap(v[1],v[2]); area=-area; }
-        const auto [A,B,C]=u;
-        int left=max(box.l,int(floorf(min({A.x,B.x,C.x}))));
-        int right=min(box.r,int(ceilf(max({A.x,B.x,C.x}))));
-        int top=max(box.t,int(floorf(min({A.y,B.y,C.y}))));
-        int bottom=min(box.b,int(ceilf(max({A.y,B.y,C.y}))));
-        if (right<=left || bottom<=top) continue;
+    auto shade=[&](const Point *u,const GpuVertex *const *v,float area,Bounds rect) {
+        auto [left,top,right,bottom]=rect;
+        const Point &A=u[0],&B=u[1],&C=u[2];
         for (int row=bands.start(top);row<bottom;row+=bands.period) {
             int x0=left,x1=right,y0=max(row,top),y1=min(row+bands.height,bottom);
             map_bounds(x0,x1,y0,y1);
@@ -536,7 +627,16 @@ static void draw(const Batch& batch, const Cmd& cmd, RowBands bands) {
                     color[at]=(color[at]&0xffffff)|(bp[0x42]<<24);
             }
         }
+    };
+    if (plan) {
+        for (unsigned j=0;j<count;++j) {
+            auto &t=plan->triangles[ids[j]];
+            shade(t.u,t.v,t.area,t.box);
         }
+    } else {
+        project(batch,cmd,box,[&](Point *u,const GpuVertex **v,float area,Bounds rect,GpuVertex *) {
+            shade(u,v,area,rect);
+        });
     }
 }
 
@@ -546,13 +646,14 @@ static struct Work {
     std::mutex mutex;
     std::condition_variable wake, done;
     const Batch *batch;
+    const Prepared *plan;
     size_t first,last;
     uint32_t *output;
     int stride;
     unsigned generation, pending, lanes=1;
     bool stop;
     // Include the caller. Limit parallelism at smaller render sizes.
-    pthread_t thread[9];
+    pthread_t thread[max_lanes-1];
     void render(unsigned lane) const {
         if (output) {
             present_rows(output,stride,output_h*lane/lanes,output_h*(lane+1)/lanes);
@@ -573,7 +674,13 @@ static struct Work {
                 }
             }
         }
-        for (size_t i=first;i<last;++i)
+        if (plan && first==plan->begin && last==plan->end) {
+            const auto &l=plan->list[lane];
+            for (auto r:l.runs) {
+                if (r.count) draw(*batch,batch->cmds[r.cmd],bands,plan,l.indices.data()+r.first,r.count);
+                else draw(*batch,batch->cmds[r.cmd],bands);
+            }
+        } else for (size_t i=first;i<last;++i)
             draw(*batch,batch->cmds[i],bands);
     }
 } work;
@@ -591,7 +698,7 @@ static void *worker(void *arg) {
     }
 }
 static void start_workers() {
-    const unsigned limit=h<1080 ? 5 : h<=1080 ? 7 : 10;
+    const unsigned limit=h<1080 ? 5 : h==1080 ? 7 : max_lanes;
     for (auto &tid:work.thread) {
         if (work.lanes>=limit) break;
         if (pthread_create(&tid,nullptr,worker,(void*)(uintptr_t)work.lanes)) break;
@@ -606,10 +713,32 @@ void shutdown() {
     }
     for (unsigned i=1;i<work.lanes;++i) pthread_join(work.thread[i-1],nullptr);
 }
-static void dispatch(const Batch *batch,size_t first,size_t last,uint32_t *output,int stride) {
+void prepare(const Batch &batch, std::shared_ptr<Prepared> &slot) {
+    // The renderer configuration stays fixed until the feed thread exits.
+    // Smaller workloads use immediate projection. Keep scratch memory
+    // bounded even for an exceptionally large command stream.
+    size_t begin=0,count=0;
+    if (h>=1080 && batch.cmds.size()>=min_draws && batch.indices.size()<=3*160000) {
+        for (size_t i=0;i<batch.cmds.size();) {
+            size_t first=i;
+            while (i<batch.cmds.size() && batch.cmds[i].type==CmdType::Draw) ++i;
+            if (i-first>count) { begin=first; count=i-first; }
+            ++i;
+        }
+    }
+    if (count<min_draws) {
+        if (slot) slot->begin=slot->end=0;
+        return;
+    }
+    if (!slot) slot=std::make_shared<Prepared>();
+    slot->build(batch,begin,begin+count,work.lanes);
+}
+
+static void dispatch(const Batch *batch,size_t first,size_t last,uint32_t *output,int stride,
+                     const Prepared *plan=nullptr) {
     std::unique_lock lk(work.mutex);
     work.batch=batch; work.first=first; work.last=last;
-    work.output=output; work.stride=stride;
+    work.output=output; work.stride=stride; work.plan=plan;
     work.pending=work.lanes-1;
     ++work.generation;
     work.wake.notify_all();
@@ -617,9 +746,6 @@ static void dispatch(const Batch *batch,size_t first,size_t last,uint32_t *outpu
     work.render(0);
     lk.lock();
     work.done.wait(lk,[]{return !work.pending;});
-}
-static void draws(const Batch& b,size_t first,size_t last) {
-    dispatch(&b,first,last,nullptr,0);
 }
 void present(uint32_t *out,int stride) {
     // The compiler already vectorizes a contiguous row. Avoid the worker
@@ -699,7 +825,7 @@ static void plan_samples(const Batch &b) {
     columns.finish();
     rows.finish();
 }
-bool submit(const Batch& b, bool render) {
+bool submit(const Batch& b, bool render, const Prepared *plan) {
     for (auto &texture:b.new_textures) textures[texture->id]=texture;
     bool shown=false;
     visible_only=render && compact_frame(b);
@@ -719,7 +845,7 @@ bool submit(const Batch& b, bool render) {
             case CmdType::Draw: {
                 size_t first=i-1;
                 while (i<b.cmds.size() && b.cmds[i].type==CmdType::Draw) ++i;
-                draws(b,first,i);
+                dispatch(&b,first,i,nullptr,0,plan);
                 break;
             }
             case CmdType::Present:
