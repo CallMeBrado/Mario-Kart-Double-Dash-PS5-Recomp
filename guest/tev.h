@@ -160,7 +160,7 @@ private:
         Road, Sky, Background, Tint, TintRasterAlpha, TintModulate,
         TintOverlay, Fade, Palette, PaletteMask, InverseTint, RasterMix,
         LayeredBias, LayeredBiasReverse, BiasTextureAlpha, BiasRasterAlpha,
-        Highlight, Shadow, DepthBand, DepthAbove
+        TextureAlpha, PaletteAlpha, Highlight, Shadow, DepthBand, DepthAbove
     };
     Program program = Program::General;
     __m128i material0{}, material1{};
@@ -245,6 +245,10 @@ private:
         switch (program) {
         case Program::Palette:
             return with_alpha(mix(a, b, t0), mul(t0, raster));
+        case Program::TextureAlpha:
+            return mul(t0,a);
+        case Program::PaletteAlpha:
+            return with_alpha(mix(a,b,t0),mul(t0,b));
         case Program::PaletteMask: {
             auto mask = mul(a, t0);
             return with_alpha(mul(b, t0), mul(t1, mask));
@@ -304,6 +308,18 @@ private:
             return;
         }
         if (s.textured && s.tex_swap == 0xe4 && s.ras_swap == 0xe4) {
+            // Race effects take alpha from the texture scaled by A0.
+            if (count==1 && s.alpha==0x08f0f0 && (s.color==0x08f8cf || s.color==0x08428f)) {
+                if (s.color==0x08f8cf) {
+                    material0=lanes(pack(initial[1]) | 0xffffffu);
+                    program=Program::TextureAlpha;
+                } else {
+                    material0=lanes(pack(initial[2]));
+                    material1=lanes(pack(initial[1]));
+                    program=Program::PaletteAlpha;
+                }
+                return;
+            }
             auto bias = [&](int a = 0) {
                 return _mm_set_epi16(0, 0, 0, 0, a, initial[1][2], initial[1][1], initial[1][0]);
             };
@@ -518,6 +534,8 @@ public:
         switch (program) {
         case Program::Raster:
             return raster0;
+        case Program::TextureAlpha:
+        case Program::PaletteAlpha:
         case Program::Palette:
         case Program::PaletteMask:
         case Program::InverseTint:
@@ -620,6 +638,8 @@ public:
         case Program::Raster:
             result = col0;
             break;
+        case Program::TextureAlpha:
+        case Program::PaletteAlpha:
         case Program::Palette:
         case Program::PaletteMask:
         case Program::InverseTint:
