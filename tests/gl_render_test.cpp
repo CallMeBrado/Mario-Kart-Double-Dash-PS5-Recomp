@@ -113,6 +113,15 @@ int main(int argc,char **argv) {
     assert(argc==3);
     {
         auto batch=frame(true,true);
+        assert(gl_render::replayable(batch));
+        assert(!gl_render::replayable(frame(false,true)));
+        assert(!gl_render::replayable(frame(true,false)));
+        batch.cmds[2].copy.writeback=true;
+        assert(!gl_render::replayable(batch));
+        batch.cmds[2].copy.writeback=false;
+        batch.cmds.back().copy.clear_z=false;
+        assert(!gl_render::replayable(batch));
+        batch.cmds.back().copy.clear_z=true;
         size_t i=0;
         batch.cmds[1].mtx=9;
         assert(gl_render::triangles(batch,i).count==6 && i==1);
@@ -157,6 +166,33 @@ int main(int argc,char **argv) {
         gl_display_game(tex,1,2,1);
         assert(glGetError()==GL_NO_ERROR);
     }
+    // Move a vertical edge in three steps. The endpoint must be identical
+    // to a normal draw of the second batch after the extra geometry pass.
+    auto b=frame(true,true);
+    auto edge=[&](float x) {
+        for (auto i : {1,3}) {
+            b.verts[i].pos[0]=x;
+            memcpy(b.packed.data()+i*gx::packed_stride(0),&x,sizeof x);
+        }
+    };
+    auto read=[&] {
+        glBindTexture(GL_TEXTURE_2D,gl_render::texture());
+        glGetTexImage(GL_TEXTURE_2D,0,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
+        assert(glGetError()==GL_NO_ERROR);
+        return pixels[w*h/2+w*7/16]&255;
+    };
+    edge(-.5f);
+    assert(gl_render::submit(b) && read()==0);
+    edge(0);
+    auto halfway=b.packed;
+    edge(.5f);
+    const auto original=b.packed;
+    assert(gl_render::submit(b,halfway.data()) && read()==255);
+    assert((pixels[w*h/2+w*9/16]&255)==0);
+    assert(gl_render::submit(b,nullptr,true) && read()==255);
+    assert((pixels[w*h/2+w*9/16]&255)==255 && b.packed==original);
+    auto expected=pixels;
+    assert(gl_render::submit(b) && read()==255 && pixels==expected);
     gl_render::shutdown();
     gl_display_shutdown();
     puts("GX OpenGL tests passed");

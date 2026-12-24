@@ -4,7 +4,7 @@
 
 [Browser setup](docs/setup.md) / [Controls](docs/controls.md) / [Anonymous reports](docs/reports.md)
 
-**PS5 graphics** — The OpenGL build renders widescreen races at 2560×1440 or 3840×2160 on the console GPU. Hold the touchpad for a second, choose **Graphics → Render resolution**, then restart the title. See [PS5 renderer tests](docs/ps5-rendering.md) for measured frame rates and test limits.
+**PS5 graphics** — The OpenGL build renders widescreen races at 2560×1440 or 3840×2160 on the console GPU. Hold the touchpad for a second, choose **Graphics → Render resolution**, then restart the title. For race interpolation, select the **120 fps** cap before restarting and check for a 120 Hz display. See [PS5 renderer tests](docs/ps5-rendering.md) for measured frame rates and test limits.
 
 This repository builds a native PS5 test title from a North American disc. Supply a supported ISO locally to build. The source repository excludes disc images, generated game code, binaries, captures, logs and saves.
 
@@ -80,7 +80,7 @@ For a 45-second grid start, put a lowercase `g` at the start of `race-test.once`
 
 For a longer passive test, `/data/mkdd/timing-test.once` starts a 150-second trace in `/data/mkdd/timing.log`. Each five-second interval gives elapsed milliseconds, display submissions, retraces, guest frames submitted and drawn, frames on player selection, the last highlighted row and average microseconds spent on input, the app, flip submission and display waiting. The last three fields show the longest interval, the number over 21 ms and the number that took more than 16.683 ms from input through flip submission. Physical input stays active. These measurements stay on the PS5 and this marker saves no images.
 
-For a manual race, start the marker with the digit `1` to sample every second for five minutes. The game consumes the marker at startup and leaves all inputs to the players. Each row adds the number of output frames using the expanded camera, the mean GX command and triangle counts of the displayed batches, and the batch counts at the longest app update. An update includes waiting for a batch, rendering, filters and UI. Repeated frames retain the previous batch counts. The widescreen flag includes grid and course previews. The trace records no course name or kart position. Use the latest time reset in the log to isolate a run and divide total `gx` by elapsed seconds for drawn fps.
+For a manual race, start the marker with the digit `1` to sample every second for five minutes. The game consumes the marker at startup and leaves all inputs to the players. Each row adds the number of output frames using the expanded camera, the mean GX command and triangle counts of the displayed batches, and the batch counts at the longest app update. An update includes waiting for a batch, rendering, filters and UI. Repeated frames contribute zero triangles and commands. The widescreen flag includes grid and course previews. The trace records no course name or kart position. Use the latest time reset in the log to isolate a run and divide total `rendered` by elapsed seconds for displayed scene FPS. The `gx` and `mid` counts separate original and interpolated frames.
 
 The detailed trace also averages the time in microseconds spent acquiring a game frame (`queue_us`), drawing it (`render_us`) and preparing the display image including filters (`present_us`). The display flip is timed separately. `results` counts frames showing the widescreen standings table. `compact` counts frames using the optimized sample layout for high resolutions. These fields stay in the local timing log. Normal play skips the extra clock reads.
 
@@ -90,7 +90,7 @@ The detailed trace also averages the time in microseconds spent acquiring a game
 2. For a new installation, copy the entire `build/setup/PPSA94042` folder into `/data/homebrew/`. This version excludes the ISO. The alternative private build in `build/title/PPSA94042` contains your game image. Both use the same title ID. Install only one.
 3. Run ShadowMountPlus and launch the title. A valid `game/game.iso` or `/data/mkdd/game.iso` starts the game immediately. Otherwise use the [first-launch browser uploader](docs/setup.md) on your phone or computer. After verification the server closes and the game starts automatically. **Options** maps to Start.
 4. Keep **Native 448p** and **60 fps** for the first race. Hold P1's touchpad for one second to open **Port settings**. Tap R1 for **System** and enable **Debug info**. Close with Circle. Resolution changes take effect at the next launch.
-5. Confirm the title screen, music, steering and a race start. For split screen, sign additional controllers into separate users and verify P1–P4. For a 120 Hz test, confirm **DISPLAY 120 HZ** before changing the cap. **VI** should stay near 60. **GAME** counts newly drawn game frames.
+5. Confirm the title screen, music, steering and a race start. For split screen, sign additional controllers into separate users and verify P1–P4. For a 120 Hz OpenGL test, set the cap to 120, restart, and confirm **DISPLAY 120 HZ**. **VI** should stay near 60. In a race, check **GAME** for original views and **INTERP** for generated views.
 
 If the game fails to start, check the following files under `/data/mkdd/`. The local logs work independently of report uploads.
 
@@ -117,7 +117,7 @@ The GameCube clock runs at normal speed. A separate worker receives graphics com
 
 With a 120 Hz presentation target on the PC, player selection at 1440p averaged 59.95 drawn fps and 59.89 game clock ticks per second. All 26 simulated movements registered. Race physics still need a separate comparison.
 
-* **120 fps** requires another rendering pass between game updates. First verify repeatable race timing, kart trajectories, drift, collisions and items with identical inputs at both display rates. Then interpolate visual transforms while keeping the simulation and audio at normal speed. A stable VI rate alone cannot prove physics accuracy.
+* **120 fps validation** needs more full laps and split-screen tests. Compare kart trajectories, drift, collisions and items with repeatable inputs at both display rates. A stable VI rate alone cannot prove physics accuracy.
 * **Online multiplayer** is future work. The four local input ports give us a place to record inputs per game tick and check that two runs stay in sync before adding a network transport. The reporting server has no gameplay role.
 
 ## Rebuild and verify

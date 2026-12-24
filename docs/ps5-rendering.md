@@ -44,10 +44,62 @@ hardware testing. No interpolated images count toward the frame totals.
 
 ## 120 Hz tests
 
+### Interpolated racing
+
+With a 120 FPS cap and a 120 Hz OpenGL display, the
+[receiver](../guest/bridge.cpp) prepares an extra view between successive
+race batches. It reads transformed vertices without modifying the game.
+The [matcher](../guest/interpolate.cpp) checks materials, viewport, source
+indices, triangle topology and motion. A rigid course transform helps
+distinguish repeated objects. Rapidly spinning wheels move with the kart
+but retain their shape and orientation from the newer frame. HUD elements
+and unmatched geometry also use the newer frame.
+
+The first pass draws the midpoint. The next refresh draws the original
+batch, adding about one display interval (8.3 ms) before that view appears.
+Texture uploads, eviction and game presentation counters advance once per
+original batch. The renderer skips interpolation across dropped batches,
+long gaps, insufficient matches, partial clears and guest memory writebacks.
+It prioritizes the original view when the batch is already 14 ms old.
+The simulation, input polling and audio clocks retain their normal rates.
+
+At 2560 × 1440, a headless Mesa replay of 16 consecutive pairs from Luigi
+Circuit produced a different intermediate image for every pair. Each
+original image after interpolation was pixel-identical to the corresponding
+ordinary draw. In eight three-frame tests, we withheld the middle frame,
+interpolated its neighbors, and compared each image to the withheld frame.
+Mean absolute RGB error on a 0–255 scale was 3.81 for interpolation, 9.56
+for the earlier frame and 8.91 for the later frame. These are image tests.
+
+### PS5 measurements at 1440p
+
+One PS5 ran Luigi Circuit with widescreen, High anti-aliasing, sharpness
+off and the two port counters visible. The first acceleration run used
+60 Hz output with interpolation disabled. The 120 Hz runs used the
+revised matcher and gave original frames priority when late.
+
+| Run | Elapsed | VI ticks | Original | Extra | Rendered FPS | Gaps over 12.5 ms | Longest gap | Speedometer active |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 60 Hz acceleration | 10.010 s | 600 | 600 | 0 | 59.94 | — | 18.81 ms | 8.71 s |
+| 120 Hz acceleration | 10.009 s | 600 | 600 | 599 | 119.79 | 3 | 16.93 ms | 9.21 s |
+| 120 Hz grid and steering | 45.010 s | 2,698 | 2,698 | 2,680 | 119.48 | 26 | 18.80 ms | 17.15 s |
+
+The display code reuses unchanged FPS and debug panel pixels. Before this
+change, the acceleration and grid tests averaged 119.38 and 119.22 FPS,
+with 7 and 35 gaps above 12.5 ms. Traffic, steering and stops varied.
+The tests cannot isolate the cache's contribution. The timing comes from
+the app and counts new draws. HDMI delivery was not measured separately.
+
+The straight runs kept the same 600 retraces in about ten seconds. The
+grid test included a countdown and stops against barriers. These tests
+support normal game speed. Full laps, identical kart trajectories, drift,
+collisions, items and multiplayer still need separate comparisons.
+
+### Earlier runs without interpolation
+
 On the same PS5, the OpenGL driver accepted 120 Hz at both resolutions.
-With the 120 FPS cap, the display loop can reuse the last game texture
-when there is no new GX batch. The guest runs at the original NTSC rate
-with normal physics. No intermediate motion is generated.
+In the original build, the display loop reused the last game texture
+when there was no new GX batch. The guest ran at its original NTSC rate.
 
 | 120 Hz run | Output updates/s | New game FPS | Gaps over 21 ms | Longest gap |
 | --- | ---: | ---: | ---: | ---: |
@@ -62,7 +114,6 @@ buffers and repeated drawing, framebuffer effects and filtering without
 advancing the game or changing texture lifetimes. Counters confirmed
 119.47 complete scene passes per second at 1440p and
 117.10 at 2160p. Those extra passes reused the same positions.
-Computing intermediate views would require additional work.
 
 The output column uses complete one-second samples inside the 35–80 second
 window. It counts app updates, with no external HDMI measurement. The
@@ -78,7 +129,7 @@ Complete one-second samples within that interval averaged 119.85 display
 updates per second. Captures outside the measured interval showed the kart
 on the grid and then farther along the track at 25 mph against a barrier.
 
-For regular play use the 60 FPS cap. In these tests the standard build
+In these tests the standard build
 produced about the same number of new frames at both caps and many fewer
 long gaps at 60. At 120 Hz, one additional refresh before a new image can
 stretch a nominal 16.7 ms interval to roughly 25 ms.
@@ -86,7 +137,8 @@ stretch a nominal 16.7 ms interval to roughly 25 ms.
 ## Reproducing the console test
 
 Build with `python -B build.py --opengl` after [SDK setup](../README.md#rebuild-and-verify).
-Use the 60 FPS cap, widescreen, High anti-aliasing and sharpness off.
+Use the 120 FPS cap for interpolation or 60 FPS for a baseline. Restart
+after setting the cap. Use widescreen, High anti-aliasing and sharpness off.
 For each launch, these optional files under `/data/mkdd/` are consumed once.
 
 | File | Contents | Effect |
@@ -94,6 +146,7 @@ For each launch, these optional files under `/data/mkdd/` are consumed once.
 | `resolution-test.once` | `1440` or `2160` | Override this launch's render height and EGL output size. Saved settings stay unchanged. |
 | `timing-test.once` | `1` | Sample frame counts and stage durations for up to five minutes. |
 | `race-test.once` | `g` | Enter a race, accelerate and steer using the image. Physical controls cancel the test. |
+| `race-test.once` | `r` | Accelerate straight for ten seconds after the race HUD appears. |
 | `software.once` | Any | Skip EGL for one launch and use direct VideoOut. |
 
 Check `platform.log` for the selected renderer, surface dimensions and
@@ -104,9 +157,14 @@ its 1080p image through EGL. A separate `--software` build omits the driver.
 
 In `boot.log`, divide GX frames by elapsed seconds in the grid summary.
 The interval starts after the HUD appears and includes stops and collisions.
-The speedometer estimate counts time with the first segment green. The
+The speedometer estimate counts time with the second segment green. The
 `over21ms` count measures gaps between newly drawn game frames. Use `gx`
-in `timing.log` to check unique game frames and `out` for the display loop.
+in `timing.log` for original frames and `out` for the display loop. Each
+row counts `mid` additional draws and `rendered` total draws, excluding
+`repeats`. The detailed trace includes matched, moved and eligible vertex
+counts. In the race summary `over12500us` counts intervals over 12.5 ms
+between new images, including generated views. The trace field `over12500`
+measures intervals between app updates even if the image repeated.
 The OpenGL driver can wait for refresh during a drawing call. Those CPU
 durations include waiting and cannot measure GPU execution time in isolation.
 

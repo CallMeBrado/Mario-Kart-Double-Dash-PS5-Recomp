@@ -153,8 +153,18 @@ int main(int argc, char **argv) {
         if (race) {
             char line[256];
             ok=0;
-            while (fgets(line,sizeof line,log))
-                if (strstr(line,grid ? "Grid start " : "Single-player race ")) { fputs(line,stdout); ok=1; }
+            while (fgets(line,sizeof line,log)) {
+                if (strstr(line,"speedometer active ")) fputs(line,stdout);
+                if (!strstr(line,grid ? "Grid start " : "Single-player race ")) continue;
+                fputs(line,stdout);
+                const char *counts=strstr(line," GX=");
+                unsigned gx,interp,rendered,slow,longest;
+                assert(counts && sscanf(counts," GX=%u over21ms=%*u longest_us=%*u"
+                    " interp=%u rendered=%u over12500us=%u image_max_us=%u",
+                    &gx,&interp,&rendered,&slow,&longest)==5);
+                assert(gx && rendered==gx+interp && slow<=rendered && longest);
+                ok=1;
+            }
             fclose(log);
         }
         app_shutdown();
@@ -173,7 +183,7 @@ int main(int argc, char **argv) {
     }
     uint64_t start=micros();
     // Do not send Cross during startup. A valid image must boot by itself.
-    unsigned prev=0,vi=0,gx=0,frames=0,visible=0,players_at=0;
+    unsigned prev=0,vi=0,gx=0,interp=0,frames=0,visible=0,players_at=0;
     uint64_t last=start;
     while (micros()-start < (uint64_t)seconds*1000000) {
         uint64_t now=micros();
@@ -210,10 +220,11 @@ int main(int argc, char **argv) {
         frames++;
         if (now-last>=1000000u) {
             if (!prev) assert(guest_retraces()>0);
-            unsigned retraces=guest_retraces(), shown=guest_presented();
-            printf("%5ums   UI %3u   VI %3u   GX %3u   total %u\n",ms,frames-prev,retraces-vi,shown-gx,shown);
+            unsigned retraces=guest_retraces(), shown=guest_presented(), generated=guest_interpolated();
+            printf("%5ums   UI %3u   VI %3u   GX %3u   total %u   interp %3u   rendered %3u\n",
+                   ms,frames-prev,retraces-vi,shown-gx,shown,generated-interp,shown-gx+generated-interp);
             fflush(stdout);
-            prev=frames; vi=retraces; gx=shown; last=now;
+            prev=frames; vi=retraces; gx=shown; interp=generated; last=now;
             char tag[32]; snprintf(tag,sizeof tag,"game-%02u",ms/1000);
             capture(tag);
             for (int y=128;y<1000;y+=5) for (int x=260;x<1640;x+=5)
@@ -225,8 +236,9 @@ int main(int argc, char **argv) {
     capture("last");
     double elapsed=(last-start)/1000000.0;
     double rate=elapsed>0 ? vi/elapsed : 0;
-    printf("Mean VI %.2f Hz, mean GX %.2f fps at %u Hz output target\n",
-           rate,elapsed>0 ? gx/elapsed : 0,hz);
+    printf("Mean VI %.2f Hz, mean GX %.2f fps at %u Hz output target, "
+           "mean interpolated %.2f fps, mean rendered %.2f fps\n",
+           rate,elapsed>0 ? gx/elapsed : 0,hz,elapsed>0 ? interp/elapsed : 0,elapsed>0 ? (gx+interp)/elapsed : 0);
     int ok=gx>5 && vi>5 && visible>500 && rate>56 && rate<63 &&
            (screen[24*1920+24]==0xff585858 || screen[24*1920+340]==0xff585858 ||
             screen[24*1920+12]==0xff585858);

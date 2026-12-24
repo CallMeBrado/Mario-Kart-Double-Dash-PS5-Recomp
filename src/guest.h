@@ -9,10 +9,12 @@ int guest_boot(const char *image, const char *data_dir, int height, int widescre
 unsigned guest_retraces(void);
 unsigned guest_submitted(void);
 unsigned guest_presented(void);
+unsigned guest_interpolated(void);
 /* Last drawn batch on the display thread, for local timing traces. */
 typedef struct {
     unsigned commands, triangles, wide, results, compact;
     unsigned queue_us, render_us, present_us;
+    unsigned matched, moved, eligible;
 } GuestWork;
 /* Supply a monotonic clock during a local trace. NULL disables measurements. */
 void guest_measure_frames(uint64_t (*clock_us)(void));

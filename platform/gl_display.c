@@ -14,10 +14,10 @@ static struct {
     EGLDisplay display;
     EGLSurface surface;
     EGLContext context;
-    int width,height,ready,game,wide,aa,sharp;
+    int width,height,hz,ready,game,wide,aa,sharp;
     GLuint program,vao,ui,scene,linear,read_fbo,read_tex;
     GLint mode,filter;
-    uint32_t *scratch;
+    uint32_t *scratch,*ui_copy;
     void (*record)(const char *,int);
 } g;
 
@@ -84,7 +84,8 @@ static int program(void)
     glSamplerParameteri(g.linear,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
     glGenTextures(1,&g.ui);
     glBindTexture(GL_TEXTURE_2D,g.ui);
-    glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,UI_W,UI_H,0,GL_RGBA,GL_UNSIGNED_BYTE,NULL);
+    g.ui_copy=calloc(UI_W*UI_H,sizeof *g.ui_copy);
+    glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,UI_W,UI_H,0,GL_RGBA,GL_UNSIGNED_BYTE,g.ui_copy);
     return glGetError()==GL_NO_ERROR;
 }
 
@@ -97,6 +98,7 @@ void gl_display_shutdown(void)
         eglTerminate(g.display);
     }
     free(g.scratch);
+    free(g.ui_copy);
     memset(&g,0,sizeof g);
 }
 
@@ -152,6 +154,7 @@ int gl_display_init(int height,int cap,void (*log)(const char *,int))
     log("OpenGL scanout width",w);
     log("OpenGL scanout height",h);
     log("OpenGL refresh",hz);
+    g.hz=hz;
     g.ready=1;
     return hz;
 error:
@@ -161,6 +164,7 @@ error:
 }
 
 int gl_display_active(void) { return g.ready; }
+int gl_display_refresh(void) { return g.ready ? g.hz : 0; }
 
 static void begin(GLuint texture, int mode)
 {
@@ -210,9 +214,20 @@ void gl_display_overlay(const uint32_t *pixels,int x,int y,int w,int h)
     if (!g.ready || !g.game) return;
     glBindFramebuffer(GL_FRAMEBUFFER,0);
     begin(g.ui,1);
-    glBindBuffer(GL_PIXEL_UNPACK_BUFFER,0);
-    glPixelStorei(GL_UNPACK_ROW_LENGTH,UI_W);
-    glTexSubImage2D(GL_TEXTURE_2D,0,x,y,w,h,GL_RGBA,GL_UNSIGNED_BYTE,pixels+y*UI_W+x);
+    // Updating the texture after sampling it can serialize the driver.
+    // Counters are redrawn every refresh, but usually change only twice
+    // per second. Keep a CPU mirror so overlapping panels also stay valid.
+    int first=y,last=y+h;
+    if (g.ui_copy) {
+        while (first<last && !memcmp(g.ui_copy+first*UI_W+x,pixels+first*UI_W+x,w*4)) ++first;
+        while (first<last && !memcmp(g.ui_copy+(last-1)*UI_W+x,pixels+(last-1)*UI_W+x,w*4)) --last;
+        for (int i=first;i<last;++i) memcpy(g.ui_copy+i*UI_W+x,pixels+i*UI_W+x,w*4);
+    }
+    if (first<last) {
+        glBindBuffer(GL_PIXEL_UNPACK_BUFFER,0);
+        glPixelStorei(GL_UNPACK_ROW_LENGTH,UI_W);
+        glTexSubImage2D(GL_TEXTURE_2D,0,x,first,w,last-first,GL_RGBA,GL_UNSIGNED_BYTE,pixels+first*UI_W+x);
+    }
     glPixelStorei(GL_UNPACK_ROW_LENGTH,0);
     glViewport(0,0,g.width,g.height);
     glEnable(GL_SCISSOR_TEST);

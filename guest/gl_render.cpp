@@ -16,6 +16,8 @@ using namespace gx;
 using std::min;
 using std::max;
 int w, h;
+const uint8_t *mid_vertices;
+bool replay;
 static int original_w;
 #include "layout.h"
 
@@ -201,7 +203,30 @@ bool configure(int height, bool widescreen, const char *cache_path) {
     return true;
 }
 
-bool submit(Batch &batch) {
+// Pure inspection on the receiver thread. A complete display copy with a
+// full clear leaves the EFB in the same state for the second pass. Exclude
+// batches with any guest side effects, extra presents or trailing draws.
+bool replayable(const Batch &batch) {
+    const size_t n=batch.cmds.size();
+    if (n<3 || batch.cmds[n-2].type!=CmdType::Present ||
+        batch.cmds.back().type!=CmdType::EfbCopy) return false;
+    for (size_t i=n-2;i<n;++i) {
+        const auto &c=batch.cmds[i].copy;
+        if (!c.to_xfb || !c.clear || !c.clear_color || !c.clear_alpha || !c.clear_z ||
+            c.writeback || c.src_x || c.src_y || c.src_w!=W || c.src_h!=H) return false;
+    }
+    bool race=false;
+    for (size_t i=0;i<n-2;++i) {
+        const auto &cmd=batch.cmds[i];
+        if (cmd.type==CmdType::Draw) continue;
+        const auto &c=cmd.copy;
+        if (cmd.type!=CmdType::EfbCopy || c.to_xfb || c.writeback) return false;
+        if (c.depth && ((c.src_w==2 && c.src_h==2) || (c.src_w==W && c.src_h==H))) race=true;
+    }
+    return race;
+}
+
+bool submit(Batch &batch, const uint8_t *vertices, bool endpoint) {
     scene_wide=wide_scene(batch);
     panel_start=scene_wide ? results_start(batch) : batch.cmds.size();
     sampled.reset();
@@ -213,7 +238,11 @@ bool submit(Batch &batch) {
     glActiveTexture(GL_TEXTURE0);
     glPixelStorei(GL_UNPACK_ALIGNMENT,4);
     glPixelStorei(GL_UNPACK_ROW_LENGTH,0);
+    mid_vertices=vertices;
+    replay=endpoint;
     const bool presented=render_execute(batch);
+    mid_vertices=nullptr;
+    replay=false;
     end_gx();
     if (check_first_frame) {
         check_first_frame=false;

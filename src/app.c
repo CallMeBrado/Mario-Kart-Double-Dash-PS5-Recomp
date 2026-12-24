@@ -29,10 +29,10 @@ static struct {
         bool active, second, race, grid, filters;
         int steer;
         uint64_t moving, slow_since, turn_until, reverse_until;
-        uint64_t start, found, measure, last, longest;
-        unsigned vi, gx, seen, slow;
+        uint64_t start, found, measure, last, longest, last_image, longest_image;
+        unsigned vi, gx, interp, seen, seen_interp, slow, slow_images;
     } menu;
-    unsigned previous, samples, last_vi, last_gx, audio_peak;
+    unsigned previous, samples, last_vi, last_gx, last_interp, audio_peak;
     uint64_t mark;
 } app;
 
@@ -152,8 +152,7 @@ static bool menu_intro(AppPad pads[4], uint64_t now, bool consumed) {
         return true;
     }
     // Cross through the default choices, then accelerate only after the HUD appears.
-    bool cross=(ms>8500 && ms%1400<240) ||
-               (race && app.menu.found && ms>=(app.menu.grid ? 35000 : 42000));
+    bool cross=(ms>8500 && ms%1400<240) || (race && app.menu.found && ms>=42000);
     pads[0]=(AppPad){cross ? 0x4000u : 0,(uint8_t)(128+app.menu.steer),128,128,128,0,0,1};
     if (app.menu.grid && now<app.menu.reverse_until) {
         pads[0].buttons=0x2000;
@@ -182,19 +181,23 @@ static int grid_steer(const uint32_t *pixels,int stride,int previous) {
     return (3*previous+aim)/4;
 }
 
-static void grid_drive(const uint32_t *pixels,int stride,uint64_t now) {
-    // The first speedometer segment changes from grey to green at speed.
-    // Track that time separately so idling at a wall is visible in results.
+static bool speedometer_active(const uint32_t *pixels,int stride) {
+    // The second speedometer segment changes from grey to green at speed.
     int edge=app.stats.active_widescreen ? 240 : 0;
     uint32_t bar=pixels[950*stride+1415+edge];
     unsigned green=(bar>>8)&255;
-    if (green>150 && green>((bar>>16)&255)+60) {
-        if (app.menu.measure) app.menu.moving+=now-app.menu.last;
-        app.menu.slow_since=0;
-    } else if (!app.menu.slow_since) app.menu.slow_since=now;
+    return green>150 && green>((bar>>16)&255)+60;
+}
+
+static void grid_drive(const uint32_t *pixels,int stride,uint64_t now,bool moving) {
+    // Let the kart pull away straight. The countdown used to count as a
+    // stall and trigger a full-lock reverse before the kart reached speed.
+    uint64_t age=now-app.menu.start;
+    if (age<44000000) return;
+    if (moving) app.menu.slow_since=0;
+    else if (!app.menu.slow_since) app.menu.slow_since=now;
     if (now<app.menu.turn_until) return;
-    if (app.menu.slow_since && now-app.menu.slow_since>550000 &&
-        now-app.menu.start>40000000) {
+    if (app.menu.slow_since && now-app.menu.slow_since>550000 && age>=46000000) {
         app.menu.steer=app.menu.steer<0 ? -127 : 127;
         // Back off a barrier before accelerating into the recovery turn.
         app.menu.reverse_until=now+630000;
@@ -218,15 +221,23 @@ static bool race_hud(const uint32_t *pixels,int stride) {
     return green>=100;
 }
 
-static void menu_progress(const uint32_t *pixels,int stride,uint64_t now,unsigned vi,unsigned gx) {
+static void menu_progress(const uint32_t *pixels,int stride,uint64_t now,
+                          unsigned vi,unsigned gx,unsigned interp) {
+    // A repeat refresh counts toward neither image cadence nor game cadence.
+    if (gx==app.menu.seen && interp==app.menu.seen_interp) return;
+    app.menu.seen_interp=interp;
+    if (app.menu.measure) {
+        uint64_t gap=now-app.menu.last_image;
+        app.menu.last_image=now;
+        if (gap>app.menu.longest_image) app.menu.longest_image=gap;
+        if (gap>12500) ++app.menu.slow_images;
+    }
     if (gx==app.menu.seen) return;
     app.menu.seen=gx;
     bool race=app.menu.race;
     if (now-app.menu.start<(race ? 28000000u : 10000000u)) return;
     uint64_t settle=app.menu.second ? 1800000 : 1000000;
     if (race) {
-        if (app.menu.grid && now-app.menu.start>=35000000 && app.menu.found)
-            grid_drive(pixels,stride,now);
         // Verify both ends of the interval, but count every GX frame in between.
         if (!app.menu.measure && !race_hud(pixels,stride)) return;
     } else {
@@ -245,12 +256,18 @@ static void menu_progress(const uint32_t *pixels,int stride,uint64_t now,unsigne
     unsigned start=app.menu.grid ? 35000000 : 42000000;
     if (now-app.menu.found<settle || (race && now-app.menu.start<start)) return;
     if (!app.menu.measure) {
-        app.menu.measure=app.menu.last=now;
+        app.menu.measure=app.menu.last=app.menu.last_image=now;
         app.menu.vi=vi;
         app.menu.gx=gx;
+        app.menu.interp=interp;
         return;
     }
     uint64_t gap=now-app.menu.last, elapsed=now-app.menu.measure;
+    if (race) {
+        bool moving=speedometer_active(pixels,stride);
+        if (moving) app.menu.moving+=gap;
+        if (app.menu.grid) grid_drive(pixels,stride,now,moving);
+    }
     app.menu.last=now;
     if (gap>app.menu.longest) app.menu.longest=gap;
     if (gap>21000) ++app.menu.slow;
@@ -260,15 +277,19 @@ static void menu_progress(const uint32_t *pixels,int stride,uint64_t now,unsigne
         record("Race test lost HUD");
         return;
     }
-    char line[192];
-    snprintf(line,sizeof line,"%s %up %u ms VI=%u GX=%u over21ms=%u longest_us=%u",
+    char line[256];
+    unsigned generated=interp-app.menu.interp;
+    snprintf(line,sizeof line,"%s %up %u ms VI=%u GX=%u over21ms=%u longest_us=%u"
+             " interp=%u rendered=%u over12500us=%u image_max_us=%u",
              app.menu.grid ? "Grid start" : race ? "Single-player race" : "Player menu",
              app.stats.active_height,
              (unsigned)(elapsed/1000),vi-app.menu.vi,gx-app.menu.gx,
-             app.menu.slow,(unsigned)app.menu.longest);
+             app.menu.slow,(unsigned)app.menu.longest,generated,gx-app.menu.gx+generated,
+             app.menu.slow_images,(unsigned)app.menu.longest_image);
     record(line);
-    if (app.menu.grid) {
-        snprintf(line,sizeof line,"Grid speedometer active %u ms",(unsigned)(app.menu.moving/1000));
+    if (race) {
+        snprintf(line,sizeof line,"%s speedometer active %u ms",app.menu.grid ? "Grid" : "Race",
+                 (unsigned)(app.menu.moving/1000));
         record(line);
     }
 }
@@ -347,7 +368,7 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
     app.stats.pad_mask = 0;
     for (unsigned i=0;i<4;++i)
         if (pads[i].connected) app.stats.pad_mask |= 1u<<i;
-    unsigned vi=0, gx=0;
+    unsigned vi=0, gx=0, interp=0;
 #ifdef MKDD_GUEST
     if (app.stage==LOADING && !app.booted) {
         if (app.test_start) app.test_time=now;
@@ -381,15 +402,16 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
         static uint64_t next_probe;
         if (app.menu.active && now>=next_probe &&
             now-app.menu.start>=(app.menu.race ? 28000000u : 10000000u)) {
-            if (gl_display_capture(dst,stride,app.menu.race ? 2 : 1))
-                next_probe=now+(app.menu.grid ? 45000 : 100000);
+            gl_display_capture(dst,stride,app.menu.race ? 2 : 1);
+            next_probe=now+100000;
         }
 #endif
         app.stats.layout=guest_update(frame_input,dst,stride,
             filters ? 2 : app.ui.anti_aliasing,filters ? 2 : app.ui.sharpness);
         vi = guest_retraces();
         gx = guest_presented();
-        if (app.menu.active) menu_progress(dst,stride,now,vi,gx);
+        interp = guest_interpolated();
+        if (app.menu.active) menu_progress(dst,stride,now,vi,gx,interp);
         unsigned peak=guest_peak();
         if (peak>app.audio_peak) app.audio_peak=peak;
         if (gx && !app.first_frame) {
@@ -402,16 +424,19 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
     (void)consume;
 
 #endif
-    if (!app.mark || now<app.mark) {app.mark=now; app.samples=0;}
-    else ++app.samples;
+    if (!app.mark || now<app.mark) {
+        app.mark=now; app.samples=0;
+        app.last_vi=vi; app.last_gx=gx; app.last_interp=interp;
+    } else ++app.samples;
     if (now-app.mark>=500000) {
         float scale=1000000.f/(float)(now-app.mark);
         app.stats.fps=app.samples*scale;
         app.stats.sim_hz=(vi-app.last_vi)*scale;
         app.stats.gx_fps=(gx-app.last_gx)*scale;
+        app.stats.interpolated_fps=(interp-app.last_interp)*scale;
         app.stats.audio_peak=app.audio_peak;
         app.audio_peak=0;
-        app.mark=now; app.samples=0; app.last_vi=vi; app.last_gx=gx;
+        app.mark=now; app.samples=0; app.last_vi=vi; app.last_gx=gx; app.last_interp=interp;
     }
     app.stats.stage = app.stage==FAILED ? "BOOT FAILED" : app.stage==LOADING ? "BOOTING" : "RUNNING";
     reports_tick(app.ui.anonymous_logs,now,(unsigned)(app.stats.gx_fps+.5f),
@@ -427,7 +452,7 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
 #ifdef MKDD_OPENGL
     /* Only the opaque panels are transferred. Leave the 3D image on the GPU. */
     if (app.ui.open) gl_display_overlay(dst,480,200,960,680);
-    if (app.ui.show_fps && app.stats.gx_fps>0.f)
+    if (app.ui.show_fps && ui_rendered_fps(&app.stats)>0.f)
         gl_display_overlay(dst,app.stats.layout==FRAME_WIDE ? 1624 : 1768,24,128,30);
     if (app.ui.show_debug) {
         if (app.stats.layout==FRAME_WIDE_RESULTS) gl_display_overlay(dst,12,24,216,80);

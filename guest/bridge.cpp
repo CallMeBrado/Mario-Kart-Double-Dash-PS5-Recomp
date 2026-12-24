@@ -6,6 +6,7 @@
 #ifdef MKDD_OPENGL
 #include "gl_display.h"
 #include "gl_render.h"
+#include "interpolate.h"
 #include <cstdio>
 #endif
 #include "sound.h"
@@ -17,7 +18,7 @@
 
 uint32_t boot_load(const char *);
 extern std::atomic<uint32_t> g_vi_retrace_count;
-static std::atomic<unsigned> frames;
+static std::atomic<unsigned> frames,interpolated;
 static GuestWork last_work;
 static uint64_t (*trace_clock)();
 void guest_measure_frames(uint64_t (*clock_us)()) { trace_clock=clock_us; }
@@ -49,7 +50,16 @@ uint32_t present_count() { return frames.load(); }
 static struct {
     std::mutex mutex;
     std::condition_variable ready,consumed;
-    std::unique_ptr<gx::Batch> pending;
+    std::shared_ptr<gx::Batch> pending;
+#ifdef MKDD_OPENGL
+    std::atomic<bool> smooth{false};
+    // Only the display thread holds an endpoint. The receiver reads the
+    // last batch's immutable geometry while assembling the next midpoint.
+    std::shared_ptr<gx::Batch> endpoint;
+    interp::Midpoint pending_mid,draw_mid;
+    std::chrono::steady_clock::time_point received;
+    bool has_mid=false;
+#endif
     // Rotate private scratch, pending and rendered lists with their batches.
     // The receiver never touches a list still in use by the render workers.
     std::shared_ptr<raster::Prepared> pending_plan,render_plan;
@@ -61,10 +71,23 @@ static struct {
 
 static void *receive(void *) {
     std::shared_ptr<raster::Prepared> scratch;
+#ifdef MKDD_OPENGL
+    std::shared_ptr<gx::Batch> previous;
+    std::chrono::steady_clock::time_point last;
+    interp::Midpoint mid;
+#endif
     while (!feed.stopping.load()) {
-        auto b=gx::take_batch(5);
+        std::shared_ptr<gx::Batch> b=gx::take_batch(5);
         if (!b) continue;
         if (!gpu) raster::prepare(*b,scratch);
+#ifdef MKDD_OPENGL
+        const auto arrival=std::chrono::steady_clock::now();
+        const bool eligible=feed.smooth.load() && gl_render::replayable(*b);
+        const bool blended=eligible && previous && arrival-last<std::chrono::milliseconds(30) &&
+                           interp::prepare(*previous,*b,mid);
+        previous=eligible ? b : nullptr;
+        last=arrival;
+#endif
         std::unique_lock lock(feed.mutex);
         // On the GPU a small difference in arrival times can put two
         // frames on the same side of a vblank. Give the display thread
@@ -77,6 +100,15 @@ static void *receive(void *) {
             for (auto &t:feed.pending->new_textures) feed.changes[t->id]=t;
             for (auto id:feed.pending->dead_textures) feed.changes[id].reset();
         }
+#ifdef MKDD_OPENGL
+        // Never blend out of a dropped batch. The next original frame
+        // still includes all coalesced texture changes.
+        feed.has_mid=blended && !feed.pending;
+        if (feed.has_mid) {
+            feed.received=arrival;
+            std::swap(mid,feed.pending_mid);
+        }
+#endif
         feed.pending=std::move(b);
         feed.pending_plan.swap(scratch);
         feed.ready.notify_one();
@@ -84,14 +116,18 @@ static void *receive(void *) {
     return nullptr;
 }
 
-static std::unique_ptr<gx::Batch> latest() {
+static std::shared_ptr<gx::Batch> latest(bool &midpoint) {
     if (!feed.started) return gx::take_batch(0);
     std::unique_lock lock(feed.mutex);
     // The display and guest have independent clocks. If this tick starts
     // just before GX publishes a frame, wait briefly for it. The GPU
     // leaves room for a half-tick wait, the CPU needs more time to draw.
-    if (!feed.pending && frames.load() && app_target_fps()==60)
-        feed.ready.wait_for(lock,std::chrono::microseconds(gpu ? 8200 : 4100),[]{
+    int budget=app_target_fps()==60 ? (gpu ? 8200 : 4100) : 0;
+#ifdef MKDD_OPENGL
+    if (feed.smooth.load()) budget=3000;
+#endif
+    if (!feed.pending && frames.load() && budget)
+        feed.ready.wait_for(lock,std::chrono::microseconds(budget),[]{
             return feed.pending!=nullptr;
         });
     if (feed.pending) {
@@ -103,6 +139,14 @@ static std::unique_ptr<gx::Batch> latest() {
         }
         feed.changes.clear();
         feed.render_plan.swap(feed.pending_plan);
+#ifdef MKDD_OPENGL
+        // After a late swap, prioritize the real view before the next
+        // arrives. Replaying a stale pair adds input latency and can
+        // eventually force the receiver to drop a real GX batch.
+        midpoint=feed.has_mid && feed.smooth.load() &&
+                 std::chrono::steady_clock::now()-feed.received<std::chrono::milliseconds(14);
+        if (midpoint) std::swap(feed.draw_mid,feed.pending_mid);
+#endif
     }
     auto batch=std::move(feed.pending);
     if (gpu && batch) feed.consumed.notify_one();
@@ -146,6 +190,7 @@ int guest_boot(const char *image, const char *data_dir, int height, int widescre
 unsigned guest_retraces() { return g_vi_retrace_count.load(); }
 unsigned guest_submitted() { return gx::g_frames_submitted.load(); }
 unsigned guest_presented() { return frames.load(); }
+unsigned guest_interpolated() { return interpolated.load(); }
 unsigned guest_peak() { return audio_peak(); }
 
 void guest_set_pads(const AppPad pads[4]) {
@@ -156,19 +201,35 @@ FrameLayout guest_update(const AppPad pads[4], uint32_t *pixels, int stride, int
     if (pads) guest_set_pads(pads);
     const auto now=trace_clock;
     const auto start=now ? now() : 0;
-    auto batch=latest();
+    bool midpoint=false;
+#ifdef MKDD_OPENGL
+    feed.smooth.store(gpu && gl_display_refresh()>=120 && app_target_fps()==120);
+    // Finish a pair even if the player just changed the cap. At most
+    // one extra refresh is buffered and no guest update is generated.
+    const bool endpoint=bool(feed.endpoint);
+    auto batch=endpoint ? std::move(feed.endpoint) : latest(midpoint);
+#else
+    auto batch=latest(midpoint);
+#endif
     const auto ready=now ? now() : 0;
     bool submitted=false;
 #ifdef MKDD_OPENGL
-    if (gpu) submitted=batch && gl_render::submit(*batch);
+    if (gpu) {
+        submitted=batch && gl_render::submit(*batch,midpoint ? feed.draw_mid.packed.data() : nullptr,endpoint);
+        if (midpoint) feed.endpoint=batch;
+        last_work.matched=midpoint ? feed.draw_mid.matched : 0;
+        last_work.moved=midpoint ? feed.draw_mid.moved : 0;
+        last_work.eligible=midpoint ? feed.draw_mid.total : 0;
+    }
     else
 #endif
     if (batch) submitted=raster::submit(*batch,true,feed.render_plan.get());
     if (submitted) {
-        ++frames;
+        if (midpoint) ++interpolated;
+        else ++frames;
         last_work.commands=unsigned(batch->cmds.size());
         last_work.triangles=unsigned(batch->indices.size()/3);
-    }
+    } else last_work.commands=last_work.triangles=0;
     const auto drawn=now ? now() : 0;
 #ifdef MKDD_OPENGL
     if (gpu) {
@@ -195,7 +256,9 @@ void guest_shutdown() {
     feed.stopping.store(true);
     feed.consumed.notify_one();
     if (feed.started) pthread_join(feed.thread,nullptr);
+    feed.pending.reset();
 #ifdef MKDD_OPENGL
+    feed.endpoint.reset();
     if (gpu) gl_render::shutdown();
 #endif
     if (!gpu) raster::shutdown();

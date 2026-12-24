@@ -19,6 +19,8 @@ for name in pads tev; do
     $cxx tests/"$name"_test.cpp -o "$out/$name"
     "$out/$name"
 done
+$cxx -Iguest tests/interpolate_test.cpp guest/interpolate.cpp -o "$out/interpolate"
+"$out/interpolate"
 if grep -qw avx2 /proc/cpuinfo; then
     $cxx -mavx2 tests/tev_test.cpp -o "$out/tev_avx2"
     "$out/tev_avx2"

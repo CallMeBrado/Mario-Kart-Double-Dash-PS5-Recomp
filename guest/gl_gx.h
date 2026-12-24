@@ -5,6 +5,8 @@
 
 namespace gl_render {
 extern int w, h;
+extern const uint8_t *mid_vertices;
+extern bool replay;
 bool select_view(const gx::Batch &, const gx::Cmd &, unsigned tex_w, unsigned tex_h);
 float horizontal_center(float x);
 float horizontal_scale(float x);

@@ -15,6 +15,7 @@ int guest_boot(const char *image, const char *dir, int height, int widescreen) {
 void guest_shutdown(void) {}
 unsigned guest_retraces(void) { return 1; }
 unsigned guest_presented(void) { return 1; }
+unsigned guest_interpolated(void) { return 0; }
 unsigned guest_peak(void) { return 0; }
 FrameLayout guest_update(const AppPad pads[4], uint32_t *pixels, int stride, int aa, int sharpness) {
     (void)pads; (void)stride;

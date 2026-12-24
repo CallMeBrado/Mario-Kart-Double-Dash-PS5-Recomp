@@ -84,8 +84,19 @@ def generate(source, header):
           '''    gl_render::share_depth(g_efb_depth);
     glBindFramebuffer(GL_FRAMEBUFFER, g_efb_fbo);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_efb_color, 0);''')
+    # The midpoint uses the current frame's resources, then the original
+    # endpoint uploads its own vertices. Advance each GX lifetime only once.
+    patch('        g_render_frame++;', '        if (!gl_render::replay) g_render_frame++;')
+    patch('        evict_textures(b);', '        if (!gl_render::replay) evict_textures(b);')
+    patch('        upload_textures(b);', '        if (!gl_render::replay) upload_textures(b);')
+    patch('glBufferData(GL_ARRAY_BUFFER, b.packed.size(), b.packed.data(), GL_STREAM_DRAW);',
+          '''glBufferData(GL_ARRAY_BUFFER, b.packed.size(),
+                     gl_render::mid_vertices ? gl_render::mid_vertices : b.packed.data(), GL_STREAM_DRAW);''')
     patch('if (do_present) present(c.copy);',
-          'if (do_present) { ++g_present_count; gl_render::capture(g_efb_fbo, g_efb_color, c.copy); }')
+          '''if (do_present) {
+                if (!gl_render::mid_vertices) ++g_present_count;
+                gl_render::capture(g_efb_fbo, g_efb_color, c.copy);
+            }''')
     patch('#include "gl_gx.h"', '#include "gl_gx.h"\n#include "gl_batch.h"')
     # Keep every original depth plane when z-freeze is used and retain
     # per-command behavior for upstream draw filters and diagnostics.

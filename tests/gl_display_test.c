@@ -15,7 +15,9 @@ int main(void)
     uint32_t *pixels=calloc(1920*1080,4);
     assert(pixels);
     for (int h=1440;h<=2160;h+=720) {
-        assert(gl_display_init(h,60,note)==60 && surface==h);
+        int hz=h==1440 ? 120 : 60;
+        assert(gl_display_init(h,hz,note)==hz && surface==h);
+        assert(gl_display_refresh()==hz);
         GLuint tex=0;
         glGenTextures(1,&tex);
         glBindTexture(GL_TEXTURE_2D,tex);
@@ -29,13 +31,25 @@ int main(void)
         uint32_t pixel=0;
         glReadPixels(60,h-6,1,1,GL_RGBA,GL_UNSIGNED_BYTE,&pixel);
         assert(pixel==0xff00ff00);
+        // An unchanged panel must still be drawn over a new scene.
+        gl_display_game(tex,1,0,0);
+        gl_display_overlay(pixels,24,0,100,24);
+        glReadPixels(60,h-6,1,1,GL_RGBA,GL_UNSIGNED_BYTE,&pixel);
+        assert(pixel==0xff00ff00);
+        // Update just the middle rows and check the two unchanged bands.
+        for (int i=1920*8;i<1920*16;i++) pixels[i]=0xffffffff;
+        gl_display_overlay(pixels,24,0,100,24);
+        for (int y=4;y<24;y+=8) {
+            glReadPixels(60,h-1-y*h/1080,1,1,GL_RGBA,GL_UNSIGNED_BYTE,&pixel);
+            assert(pixel==(y==12 ? 0xffffffff : 0xff00ff00));
+        }
         assert(gl_display_swap(pixels)==0);
         gl_display_game(tex,0,2,2);
         assert(gl_display_capture(pixels,1920,1));
         assert(pixels[0]==0xff000000 && pixels[960]==0xff0000ff);
         assert(glGetError()==GL_NO_ERROR);
         gl_display_shutdown();
-        assert(!gl_display_active());
+        assert(!gl_display_active() && !gl_display_refresh());
     }
     free(pixels);
     puts("OpenGL display tests passed");

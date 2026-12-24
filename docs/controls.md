@@ -2,7 +2,7 @@
 
 Hold the first controller's touchpad for one second to open **Port settings**. Use L1 and R1 to switch tabs, Up and Down to select a row, and Left, Right or Cross to change it. Circle or a touchpad press closes the menu. Changes save immediately. Restart the title to apply changes to render resolution or widescreen.
 
-**Graphics** offers a 30, 60 or 120 fps cap and native 448p, 720p, 900p, 1080p, 1296p, 1440p or 2160p rendering. New settings start at native 448p and 60 fps. A 120 fps cap allows faster presentation if the display supports it. The renderer does not generate intermediate game frames.
+**Graphics** offers a 30, 60 or 120 fps cap and native 448p, 720p, 900p, 1080p, 1296p, 1440p or 2160p rendering. New settings start at native 448p and 60 fps.
 
 **Widescreen** defaults to On (16:9), including on upgrades that have no saved widescreen preference. Each race camera shows more scenery on the left and right at the original vertical field of view. The kart and HUD retain their proportions. Menus and movies remain centered in 4:3. Choose Off (4:3) and restart to restore the original framing for races.
 
@@ -15,12 +15,9 @@ For a 4K race, open **Graphics**, select **Render resolution**, choose **2160p (
 
 The resolution setting controls how many pixels the renderer draws. OpenGL requests a 1080p output surface for settings through 1296p, a 1440p surface at 1440p and a 2160p surface at 2160p. The software renderer scales to a 1080p image. The final signal depends on your PS5 video settings and display.
 
-OpenGL requests 60 Hz at launch unless you saved a 120 fps cap. Restart after switching to 120 fps to request 120 Hz on a compatible display. Check **Display** after launch. The game clock remains near 60 Hz.
+For interpolated racing, select **1440p**, set **Frame rate cap** to **120 fps** and restart. Check for **Display 120 Hz**. The OpenGL renderer draws a halfway view between compatible race frames. The game clock, controls and physics keep their normal timing. Menus, camera cuts, missed deadlines and the software renderer can show fewer new frames. [See measured rates on Luigi Circuit](ps5-rendering.md#120-hz-tests).
 
-For racing, use **60 fps** for the most consistent frame timing in the
-[Luigi Circuit tests](ps5-rendering.md#120-hz-tests). At 120 Hz, **OUT**
-can approach 120 while **GAME** stays near 60. The same view can remain on
-screen for more than one refresh.
+Interpolation holds the original view for the next refresh, about 8.3 ms at 120 Hz. Switch to 60 fps to disable it. Restart to return the display to 60 Hz.
 
 On the widescreen results screen, the standings and lap times stay centered over a full-width background. The optional debug panel uses smaller text in the left margin to keep the standings visible.
 
@@ -33,7 +30,9 @@ For softer edges at 1440p, try Low anti-aliasing first. If the image looks too s
 | Debug field | Reading |
 | --- | --- |
 | MKDD / PPC ENTRY | Startup stage and the verified executable's entry address |
-| GAME | Newly drawn game frames per second, also shown by the FPS counter |
+| FPS | Original plus interpolated frames per second, excluding repeats. Also shown at top right |
+| GAME | Original game frames drawn per second |
+| INTERP | Intermediate views drawn per second |
 | OUT | Number of display updates per second, including repeated frames |
 | VI | GameCube video interrupts per second. Expect about 60 at either display rate |
 | AUDIO | Peak sample level seen in the last measurement interval |

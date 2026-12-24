@@ -52,7 +52,8 @@ static void record(const char *stage, int rc)
 // Only observe frame timing. Physical input remains active throughout.
 typedef struct {
     uint64_t start, mark, input, draw, submit, wait, longest;
-    unsigned frames, menu, slow, vi, gx, sent, over_budget;
+    unsigned frames, menu, slow, vi, gx, mid, sent, over_budget, over12;
+    uint64_t matched, moved, eligible;
     unsigned detail, wide, results, compact, peak_us, peak_tri, peak_cmds;
     uint64_t triangles, commands, queue_us, render_us, present_us;
 } FrameTiming;
@@ -68,6 +69,7 @@ static int timing_sample(FrameTiming *t, const uint32_t *pixels, uint64_t start,
     if (submit-start>16683) ++t->over_budget;
     if (end-start>t->longest) t->longest=end-start;
     if (end-start>21000) ++t->slow;
+    if (end-start>12500) ++t->over12;
     if (t->detail) {
         GuestWork w=guest_work();
         t->wide+=w.wide;
@@ -78,6 +80,9 @@ static int timing_sample(FrameTiming *t, const uint32_t *pixels, uint64_t start,
         t->present_us+=w.present_us;
         t->triangles+=w.triangles;
         t->commands+=w.commands;
+        t->matched+=w.matched;
+        t->moved+=w.moved;
+        t->eligible+=w.eligible;
         if (draw-input>t->peak_us) {
             t->peak_us=(unsigned)(draw-input);
             t->peak_tri=w.triangles;
@@ -91,6 +96,7 @@ static int timing_sample(FrameTiming *t, const uint32_t *pixels, uint64_t start,
     if (interval<(t->detail ? 1000000 : 5000000)) return 1;
     unsigned n=t->frames, vi=guest_retraces(), gx=guest_presented();
     unsigned sent=guest_submitted();
+    unsigned mid=guest_interpolated(), rendered=(gx-t->gx)+(mid-t->mid);
     unsigned elapsed=(unsigned)((end-t->start)/1000);
     FILE *f=fopen(DATA_DIR "/timing.log","a");
     if (f) {
@@ -99,16 +105,21 @@ static int timing_sample(FrameTiming *t, const uint32_t *pixels, uint64_t start,
                 elapsed,(unsigned)(interval/1000),n,vi-t->vi,sent-t->sent,gx-t->gx,t->menu,row,
                 (unsigned)(t->input/n),(unsigned)(t->draw/n),(unsigned)(t->submit/n),
                 (unsigned)(t->wait/n),(unsigned)t->longest,t->slow,t->over_budget);
-        if (t->detail)
+        fprintf(f," mid=%u rendered=%u repeats=%u over12500=%u",
+                mid-t->mid,rendered,n>rendered ? n-rendered : 0,t->over12);
+        if (t->detail) {
+            fprintf(f," matched=%u moved=%u eligible=%u",
+                    (unsigned)t->matched,(unsigned)t->moved,(unsigned)t->eligible);
             fprintf(f," wide=%u cmds=%u tris=%u peak_app_us=%u peak_cmds=%u peak_tris=%u"
                       " results=%u compact=%u queue_us=%u render_us=%u present_us=%u",
                     t->wide,(unsigned)(t->commands/n),(unsigned)(t->triangles/n),
                     t->peak_us,t->peak_cmds,t->peak_tri,t->results,t->compact,
                     (unsigned)(t->queue_us/n),(unsigned)(t->render_us/n),(unsigned)(t->present_us/n));
+        }
         fputc('\n',f);
         fclose(f);
     }
-    *t=(FrameTiming){.start=t->start,.mark=end,.vi=vi,.gx=gx,.sent=sent,.detail=t->detail};
+    *t=(FrameTiming){.start=t->start,.mark=end,.vi=vi,.gx=gx,.mid=mid,.sent=sent,.detail=t->detail};
     return elapsed<(t->detail ? 300000u : 150000u);
 }
 #endif

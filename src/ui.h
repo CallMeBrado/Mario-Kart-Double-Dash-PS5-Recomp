@@ -15,17 +15,22 @@ typedef struct {
 } Ui;
 
 typedef struct {
-    float fps, sim_hz;
+    float fps, sim_hz; /* Output updates (including repeats) and guest retraces. */
     unsigned pad_mask, display_hz;
     const char *stage;
     uint32_t pc;
     int active_height;
     const char *log_status;
-    float gx_fps;
+    float gx_fps, interpolated_fps;
     unsigned audio_peak;
     int active_widescreen;
     FrameLayout layout;
 } UiStats;
+
+static inline float ui_rendered_fps(const UiStats *stats)
+{
+    return stats->gx_fps + stats->interpolated_fps;
+}
 
 /* The caller owns ini_path for the lifetime of ui. NULL keeps changes in memory. */
 void ui_init(Ui *ui, const char *ini_path);

@@ -139,23 +139,41 @@ static int restart_warning(const uint32_t *p)
     return 0;
 }
 
+static void check_hud(const uint32_t *p, int x, int y, const char *expected)
+{
+    uint32_t text[14 * STRIDE] = {0};
+    ui_text(text, STRIDE, 0, 0, 2, 1, expected);
+    for (int j = 0; j < 14; ++j)
+        for (int i = 0; i < (int)strlen(expected) * 12; ++i)
+            assert((p[(y + j) * STRIDE + x + i] == 0xffe0e0e0) == text[j * STRIDE + i]);
+}
+
 static void test_draw(void)
 {
     static uint32_t fb[H + 2][STRIDE];
     uint32_t *p = fb[1];
     Ui ui;
     ui_init(&ui, NULL);
-    UiStats stats = {119.9f, 60.f, 5, 120, "Test boot", 0x80003154, 1080, "Off", 59.9f, 32000, 1, 0};
+    UiStats stats = {120.f, 60.f, 5, 120, "Test boot", 0x80003154, 1080, "Off", 60.f, 0.f, 32000, 1, 0};
     ui.render_height = stats.active_height;
     ui_draw(&ui, p, STRIDE, &stats);
     assert(p[24 * STRIDE + 24] == 0);
     assert(p[24 * STRIDE + 1920 - 24 - 128] == 0xff585858);
+    // Repeated output updates must not inflate the FPS counter.
+    check_hud(p, 1776, 32, "FPS 60.0");
+    stats.interpolated_fps = 60.f;
+    ui_draw(&ui, p, STRIDE, &stats);
+    check_hud(p, 1776, 32, "FPS 120.0");
+    stats.interpolated_fps = 45.f;
     open_menu(&ui);
     ui.show_debug = 1;
     stats.layout = FRAME_WIDE;
     ui_draw(&ui, p, STRIDE, &stats);
     assert(p[24 * STRIDE + 340] == 0xff585858 && p[24 * STRIDE + 24] == 0);
     assert(p[24 * STRIDE + 1920 - 24 - 128 - 144] == 0xff585858);
+    check_hud(p, 1632, 32, "FPS 105.0");
+    check_hud(p, 348, 72, "FPS 105.0 GAME 60.0 INTERP 45.0");
+    check_hud(p, 348, 92, "OUT 120.0 FPS   VI 60.0 HZ");
     stats.layout = FRAME_WIDE_RESULTS;
     memset(p, 0, 180 * STRIDE * sizeof *p);
     ui_draw(&ui, p, STRIDE, &stats);
@@ -177,6 +195,8 @@ static void test_draw(void)
     assert(ui_label_width(23, "High") < 180);
     assert(ui_label_width(23, "Low") < 180);
     assert(ui_label_width(19, "The frame rate cap changes display timing without changing game speed.") < 888);
+    assert(ui_label_width(19, "Restart to request 120 Hz. Interpolation needs a compatible display.") < 888);
+    assert(ui_label_width(19, "OpenGL interpolates race frames at 120 Hz. Game speed stays the same.") < 888);
     assert(ui_label_width(19, "16:9 shows more of the track on both sides. Restart to apply.") < 888);
     assert(ui_label_width(21, "Current render size    2160p  16:9        Display    60 Hz  (limits frame rate)") < 888);
     tap(&ui, DOWN);

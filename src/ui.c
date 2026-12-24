@@ -382,6 +382,8 @@ static void menu(Canvas c, const Ui *ui, const UiStats *stats)
                          : selected == WIDESCREEN ? "16:9 shows more of the track on both sides. Restart to apply."
                          : selected == RESOLUTION ? "Restart the game to apply a new render resolution."
                          : selected == CLOSE_MENU ? "Return to the game."
+                         : ui->target_fps == 120 && limited ? "Restart to request 120 Hz. Interpolation needs a compatible display."
+                         : ui->target_fps == 120 ? "OpenGL interpolates race frames at 120 Hz. Game speed stays the same."
                          : "The frame rate cap changes display timing without changing game speed.";
         center(c, WIDTH / 2, TOP + 509, 19, ink, help);
     } else {
@@ -418,9 +420,10 @@ void ui_draw(const Ui *ui, uint32_t *pixels, int stride, const UiStats *stats)
 {
     Canvas c = {pixels, stride};
     if (ui->open) menu(c, ui, stats);
-    if (ui->show_fps && stats->gx_fps>0.f) {
+    float rendered = ui_rendered_fps(stats);
+    if (ui->show_fps && rendered>0.f) {
         char fps[11];
-        snprintf(fps, sizeof fps, "FPS %.1f", stats->gx_fps);
+        snprintf(fps, sizeof fps, "FPS %.1f", rendered);
         const char *lines[] = {fps};
         // Leave space for the player badge at the upper-right of the grid.
         hud_panel(c, WIDTH - 24 - 128 - (stats->layout == FRAME_WIDE ? 144 : 0), 128, 2, 1, lines);
@@ -428,9 +431,9 @@ void ui_draw(const Ui *ui, uint32_t *pixels, int stride, const UiStats *stats)
     if (ui->show_debug) {
         char stage[34], pc[34], timing[34], graphics[34], pads[34], logs[34], game[34];
         snprintf(stage, sizeof stage, "MKDD  %.27s", stats->stage ? stats->stage : "BOOT");
-        snprintf(pc, sizeof pc, "PPC ENTRY  %08X", (unsigned)stats->pc);
+        snprintf(pc, sizeof pc, "PPC ENTRY  %08X  AUDIO %u", (unsigned)stats->pc, stats->audio_peak);
         snprintf(timing, sizeof timing, "OUT %.1f FPS   VI %.1f HZ", stats->fps, stats->sim_hz);
-        snprintf(game, sizeof game, "GAME %.1f FPS   AUDIO %u", stats->gx_fps,stats->audio_peak);
+        snprintf(game, sizeof game, "FPS %.1f GAME %.1f INTERP %.1f", rendered, stats->gx_fps, stats->interpolated_fps);
         snprintf(graphics, sizeof graphics, "RENDER %dP   DISPLAY %u HZ", stats->active_height, stats->display_hz);
         snprintf(pads, sizeof pads, "PADS   1 %s   2 %s   3 %s   4 %s",
                  stats->pad_mask & 1 ? "ON" : "--", stats->pad_mask & 2 ? "ON" : "--",
