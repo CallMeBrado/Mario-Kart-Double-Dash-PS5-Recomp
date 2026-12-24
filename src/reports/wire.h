@@ -59,17 +59,22 @@ static inline bool report_endpoint(ReportEndpoint *out, const char *text, size_t
     return true;
 }
 
-/* The log has no arbitrary string input. Only the fixed format below and two
- * locally generated 128-bit random tokens can reach the collector. */
-static inline size_t report_json(char *dst, size_t cap, ReportSample s,
-                                 const uint8_t tokens[32])
+static inline void report_ids(char ids[64], const uint8_t tokens[32])
 {
     static const char hex[] = "0123456789abcdef";
-    char ids[64];
     for (unsigned i = 0; i < 32; ++i) {
         ids[2 * i] = hex[tokens[i] >> 4];
         ids[2 * i + 1] = hex[tokens[i] & 15];
     }
+}
+
+/* The log contains only the fixed fields below and two random tokens
+ * belonging to this installation. No arbitrary strings are accepted. */
+static inline size_t report_json(char *dst, size_t cap, ReportSample s,
+                                 const uint8_t tokens[32])
+{
+    char ids[64];
+    report_ids(ids, tokens);
     unsigned pads = 0;
     for (unsigned i = 0; i < 4; ++i) pads += (s.pad_mask >> i) & 1;
     int n = snprintf(dst, cap,

@@ -6,6 +6,9 @@
  * The game supplies the socket, trust anchors and entropy. */
 #define MBEDTLS_NO_PLATFORM_ENTROPY
 #define MBEDTLS_ENTROPY_HARDWARE_ALT
+/* The HTTPS and WebSocket workers share the process-wide PSA subsystem. */
+#define MBEDTLS_THREADING_C
+#define MBEDTLS_THREADING_PTHREAD
 #ifdef __PROSPERO__
 #define MBEDTLS_PLATFORM_MS_TIME_ALT
 #endif

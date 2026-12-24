@@ -172,6 +172,21 @@ static void test_menu(Ui *ui, const char *path)
     tap(ui, CROSS);
     assert(ui->upload_pack);
     ui->upload_pack = 0;
+    tap(ui, DOWN);
+    assert(ui->row==4 && ui->screenshots && ui->live_view);
+    tap(ui, CROSS);
+    assert(ui->screenshots && !ui->anonymous_logs);
+    tap(ui, UP); tap(ui, UP); tap(ui, CROSS);
+    tap(ui, DOWN); tap(ui, DOWN); tap(ui, CROSS);
+    ui_init(&saved,path);
+    assert(saved.anonymous_logs && !saved.screenshots && saved.live_view);
+    tap(ui, DOWN); tap(ui, LEFT);
+    ui_init(&saved,path);
+    assert(saved.anonymous_logs && !saved.screenshots && !saved.live_view);
+    tap(ui, SQUARE);
+    assert(!ui->live_view);
+    tap(ui, UP); tap(ui, UP); tap(ui, UP); tap(ui, CROSS);
+    assert(!ui->anonymous_logs);
     tap(ui, R1);
     assert(ui->tab==0);
     tap(ui, UP);
@@ -213,6 +228,17 @@ static void test_draw(void)
     ui.render_height = stats.active_height;
     UiPanels panels = ui_draw(&ui, p, STRIDE, &stats);
     assert(panels.count == 1 && panels.rects[0].x == 1780);
+    ui.sharing_notice=1;
+    assert(ui_draw(&ui,p,STRIDE,&stats).count==2);
+    ui.watching=1;
+    panels=ui_draw(&ui,p,STRIDE,&stats);
+    assert(panels.count==2 && panels.rects[1].x+panels.rects[1].w<1780);
+    ui.anonymous_logs=0;
+    assert(ui_draw(&ui,p,STRIDE,&stats).count==1);
+    ui.anonymous_logs=1;
+    ui.sharing_notice=ui.watching=0;
+    memset(p,0,STRIDE*180*sizeof *p);
+    ui_draw(&ui,p,STRIDE,&stats);
     assert(p[3 * STRIDE + 12] == 0);
     assert(p[3 * STRIDE + 1920 - 12 - 128] == 0xff585858);
     // Repeated output updates must not inflate the FPS counter.
@@ -322,6 +348,7 @@ int main(int argc, char **argv)
     }
     Ui ui;
     ui_init(&ui, NULL);
+    assert(ui.screenshots && ui.live_view);
     assert(ui.widescreen && ui.anonymous_logs && !ui.anti_aliasing && !ui.sharpness);
     ui_init(&ui, argv[1]);
     assert(ui.widescreen && ui.anonymous_logs);

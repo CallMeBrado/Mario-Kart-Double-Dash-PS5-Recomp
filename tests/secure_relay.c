@@ -5,13 +5,53 @@
 #endif
 #include "net_client.h"
 #include "netplay.h"
+#include "secure_ws.h"
 #include <assert.h>
 #include <stdio.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
 static OnlineView view;
+static _Atomic bool cancel;
+
+static void *stop_soon(void *unused)
+{
+    (void)unused;
+    usleep(300000);
+    cancel=true;
+    return NULL;
+}
+
+static void check_post(unsigned port,bool valid)
+{
+    static unsigned char payload[32769];
+    for (size_t i=0;i<sizeof payload;i++) payload[i]=(unsigned char)i;
+    char reply[16];
+    const char *type="application/octet-stream";
+    int status=https_post("kart.test",port,"/fixed",type,payload,sizeof payload,
+                          reply,sizeof reply,NULL);
+    if (!valid) { assert(!status && !*reply); return; }
+    assert(status==201 && !strcmp(reply,"hello"));
+    const struct { const char *path; int status; const char *body; } cases[]={
+        {"/chunked",200,"123456789abcdef"}, {"/close",202,"closed"},
+        {"/empty",204,""}, {"/redirect",302,"stay"},
+        {"/oversize",0,""}, {"/badchunk",0,""}, {"/truncated",0,""},
+        {"/conflict",0,""}, {"/bad\r\nHeader: value",0,""}
+    };
+    for (size_t i=0;i<sizeof cases/sizeof *cases;i++) {
+        status=https_post("kart.test",port,cases[i].path,type,NULL,0,reply,sizeof reply,&cancel);
+        assert(status==cases[i].status && !strcmp(reply,cases[i].body));
+    }
+    assert(!https_post("kart.test",port,"/","bad\r\nX: y",NULL,0,reply,sizeof reply,&cancel));
+    pthread_t timer;
+    assert(!pthread_create(&timer,NULL,stop_soon,NULL));
+    assert(!https_post("kart.test",port,"/cancel",type,NULL,0,reply,sizeof reply,&cancel));
+    assert(cancel && !*reply);
+    pthread_join(timer,NULL);
+    assert(!https_post("kart.test",port,"/never",type,NULL,0,reply,sizeof reply,&cancel));
+}
 
 static void wait_for(unsigned phase)
 {
@@ -27,7 +67,7 @@ static void wait_for(unsigned phase)
 
 int main(int argc,char **argv)
 {
-    assert(argc==3);
+    assert(argc==4);
     unsigned id=atoi(argv[2]);
     NetProfile p={.host="kart.test",.port=atoi(argv[1]),.secure=1};
     snprintf(p.name,sizeof p.name,"Kart%u",id);
@@ -36,9 +76,12 @@ int main(int argc,char **argv)
     if (!id) {
         wait_for(NET_ERROR);
         assert(!view.count && !net_ports());
+        check_post(atoi(argv[3]),false);
     } else {
         wait_for(NET_VOTE);
         assert(view.size==8 && !strcmp(view.players[view.seat].name,p.name));
+        // A second TLS context may post while matchmaking is active.
+        if (id==1) check_post(atoi(argv[3]),true);
         unsigned choice=view.choices[2];
         net_vote(3);
         wait_for(NET_LOAD);

@@ -15,6 +15,13 @@ void gl_display_game(unsigned texture, int widescreen, int aa, int sharpness);
 void gl_display_overlay(const uint32_t *pixels, int x, int y, int w, int h);
 int gl_display_swap(const uint32_t *pixels);
 void gl_display_shutdown(void);
+/* One game-only frame in flight, 480x270 or 1280x720. Request after
+ * gl_display_game on the display thread. Take writes width*height*3
+ * top-down RGB bytes, returning 1 on success, 0 while busy or -1 on
+ * failure. Cancel on revocation or a change of capture session. */
+int gl_display_request_game(int width,int height);
+int gl_display_take_game(unsigned char *rgb,int width,int height);
+void gl_display_cancel_game(void);
 /* Only for explicitly requested screenshots and one-shot driving tests. */
 int gl_display_capture(uint32_t *pixels, int stride, int probe);
 #ifdef __cplusplus

@@ -71,25 +71,72 @@ async def proxy(reader, writer, upstream):
     await asyncio.gather(send.wait_closed(), writer.wait_closed(), return_exceptions=True)
 
 
+replies = {
+    "/fixed": b"100 Continue\r\n\r\nHTTP/1.1 201 Created\r\nContent-Length: 5\r\n\r\nhello",
+    "/chunked": (b"200 OK\r\nTransfer-Encoding: Chunked\r\n\r\n"
+                 b"5;x=1\r\n12345\r\na\r\n6789abcdef\r\n0\r\nTest: end\r\n\r\n"),
+    "/close": b"202 Accepted\r\nConnection: close\r\n\r\nclosed",
+    "/empty": b"204 No Content\r\n\r\n",
+    "/redirect": b"302 Found\r\nLocation: /never\r\nContent-Length: 4\r\n\r\nstay",
+    "/oversize": b"200 OK\r\nContent-Length: 16\r\n\r\n0123456789abcdef",
+    "/badchunk": b"200 OK\r\nTransfer-Encoding: chunked\r\n\r\n+3\r\nbad\r\n0\r\n\r\n",
+    "/truncated": b"200 OK\r\nContent-Length: 5\r\n\r\nbad",
+    "/conflict": b"200 OK\r\nContent-Length: 2\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+}
+
+
+async def post(reader, writer):
+    try:
+        head = await reader.readuntil(b"\r\n\r\n")
+        method, path, protocol = head.split(b"\r\n", 1)[0].split()
+        assert method == b"POST" and protocol == b"HTTP/1.1"
+        assert b"\r\nHost: kart.test:" in head and b"\r\nConnection: close\r\n" in head
+        assert b"\r\nContent-Type: application/octet-stream\r\n" in head
+        size = int(head.split(b"\r\nContent-Length: ")[1].split(b"\r\n")[0])
+        path = path.decode("ascii")
+        if path == "/fixed":
+            assert size == 32769
+            assert await reader.readexactly(size) == bytes(range(256))*128 + b"\0"
+        else:
+            assert size == 0
+        if path == "/cancel":
+            assert not await asyncio.wait_for(reader.read(1), 2)
+        else:
+            message = b"HTTP/1.1 " + replies[path]
+            # Split within the status line to exercise TLS record boundaries.
+            writer.write(message[:10])
+            await writer.drain()
+            writer.write(message[10:])
+            await writer.drain()
+        return path
+    finally:
+        writer.close()
+
+
 async def exercise(root, upstream, certificate):
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(root / f"{certificate}.pem", root / "server.key")
-    names, requests = [], []
+    names, requests, posts = [], [], []
     context.sni_callback = lambda _, name, ctx: names.append(name)
 
     def accept(reader, writer):
         requests.append(asyncio.create_task(proxy(reader, writer, upstream)))
 
+    def accept_post(reader, writer):
+        posts.append(asyncio.create_task(post(reader, writer)))
+
     valid = certificate == "valid"
     racers = range(1, 9) if valid else [0]
-    async with await asyncio.start_server(accept, IP, 0, ssl=context,
-                                          ssl_handshake_timeout=5, ssl_shutdown_timeout=1) as server:
+    async with (await asyncio.start_server(accept, IP, 0, ssl=context,
+                                           ssl_handshake_timeout=5, ssl_shutdown_timeout=1) as server,
+                await asyncio.start_server(accept_post, IP, 0, ssl=context) as https):
         port = server.sockets[0].getsockname()[1]
+        post_port = https.sockets[0].getsockname()[1]
         clients = []
         try:
             for racer in racers:
                 clients.append(await asyncio.create_subprocess_exec(
-                    root / "client", str(port), str(racer), cwd=root))
+                    root / "client", str(port), str(racer), str(post_port), cwd=root))
             codes = await asyncio.wait_for(asyncio.gather(*(p.wait() for p in clients)), 20)
             if any(codes):
                 raise RuntimeError(f"{certificate} exit codes {codes}")
@@ -99,7 +146,9 @@ async def exercise(root, upstream, certificate):
                     client.kill()
                     await client.wait()
     await asyncio.wait_for(asyncio.gather(*requests), 5)
-    assert names == ["kart.test"] * len(racers), names
+    paths = await asyncio.wait_for(asyncio.gather(*posts), 5)
+    assert paths == ([*replies, "/cancel"] if valid else []), paths
+    assert names == ["kart.test"] * (len(racers) + (len(paths) if valid else 1)), names
     assert len(requests) == (8 if valid else 0), certificate
 
 

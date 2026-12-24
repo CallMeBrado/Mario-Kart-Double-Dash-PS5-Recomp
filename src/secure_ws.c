@@ -17,11 +17,13 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <poll.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -181,8 +183,16 @@ void ws_free(RaceWS *w) {
     free(w);
 }
 
-RaceWS *ws_open(int fd,const char *host,unsigned port,const _Atomic bool *cancel,const char **error) {
+static pthread_once_t psa_once=PTHREAD_ONCE_INIT;
+static bool psa_ready;
+
+static void init_psa(void) {
+    psa_ready=psa_crypto_init()==PSA_SUCCESS;
+}
+
+static RaceWS *tls_open(int fd,const char *host,const _Atomic bool *cancel,const char **error) {
     *error="Could not initialize secure matchmaking.";
+    if (*cancel || pthread_once(&psa_once,init_psa) || !psa_ready) return NULL;
     RaceWS *w=calloc(1,sizeof *w);
     if (!w) return NULL;
     w->fd=fd;
@@ -192,8 +202,7 @@ RaceWS *ws_open(int fd,const char *host,unsigned port,const _Atomic bool *cancel
     mbedtls_ssl_config_init(&w->config);
     mbedtls_ssl_init(&w->ssl);
     mbedtls_x509_crt_init(&w->roots);
-    if (psa_crypto_init()!=PSA_SUCCESS ||
-        mbedtls_ctr_drbg_seed(&w->random,mbedtls_entropy_func,&w->entropy,NULL,0) ||
+    if (mbedtls_ctr_drbg_seed(&w->random,mbedtls_entropy_func,&w->entropy,NULL,0) ||
         mbedtls_x509_crt_parse(&w->roots,race_roots,sizeof race_roots)<0 ||
         mbedtls_ssl_config_defaults(&w->config,MBEDTLS_SSL_IS_CLIENT,
             MBEDTLS_SSL_TRANSPORT_STREAM,MBEDTLS_SSL_PRESET_DEFAULT)) goto bad;
@@ -208,10 +217,17 @@ RaceWS *ws_open(int fd,const char *host,unsigned port,const _Atomic bool *cancel
     while ((rc=mbedtls_ssl_handshake(&w->ssl))!=0)
         if (!retry(w,rc,end)) goto bad;
     if (mbedtls_ssl_get_verify_result(&w->ssl)!=0) goto bad;
-    *error="The race server did not accept the WebSocket connection.";
-    if (!upgrade(w,host,port,now_ms()+5000)) goto bad;
     return w;
 bad:
+    ws_free(w);
+    return NULL;
+}
+
+RaceWS *ws_open(int fd,const char *host,unsigned port,const _Atomic bool *cancel,const char **error) {
+    RaceWS *w=tls_open(fd,host,cancel,error);
+    if (!w) return NULL;
+    if (upgrade(w,host,port,now_ms()+5000)) return w;
+    *error="The race server did not accept the WebSocket connection.";
     ws_free(w);
     return NULL;
 }
@@ -255,5 +271,161 @@ int ws_read(RaceWS *w,char *data,size_t size) {
     if (op>2 || ((op==0)!=w->fragmented)) return -1;
     w->fragmented=!final;
     return (int)n;
+}
+
+static int http_connect(const char *host,unsigned port,const _Atomic bool *cancel) {
+    struct sockaddr_in addr={.sin_family=AF_INET,.sin_port=htons(port)};
+    if (!race_resolve(host,&addr.sin_addr,cancel) || *cancel) return -1;
+    int fd=-1;
+#ifdef SOCK_NONBLOCK
+    fd=socket(AF_INET,SOCK_STREAM|SOCK_NONBLOCK,0);
+#endif
+    if (fd<0) {
+        fd=socket(AF_INET,SOCK_STREAM,0);
+        if (fd<0) return -1;
+        struct timeval timeout={.tv_sec=3};
+        if (setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&timeout,sizeof timeout)) goto bad;
+    }
+    if (connect(fd,(struct sockaddr *)&addr,sizeof addr)) {
+        int err=0;
+        socklen_t len=sizeof err;
+        if (errno!=EINPROGRESS || !wait_io(fd,POLLOUT,now_ms()+3500,cancel) ||
+            getsockopt(fd,SOL_SOCKET,SO_ERROR,&err,&len) || err) goto bad;
+    }
+    return fd;
+bad:
+    close(fd);
+    return -1;
+}
+
+// Bound both individual lines and the aggregate header/chunk overhead.
+// Read exactly to CRLF so a header and its body may share a TLS record.
+static bool http_line(RaceWS *w,char *line,size_t cap,size_t *budget,uint64_t end) {
+    size_t n=0;
+    while (n<cap && *budget) {
+        unsigned char c;
+        if (!transfer(w,false,&c,1,end)) return false;
+        --*budget;
+        if (c=='\r') {
+            if (!*budget || !transfer(w,false,&c,1,end) || c!='\n') return false;
+            --*budget;
+            while (n && (line[n-1]==' ' || line[n-1]=='\t')) n--;
+            line[n]=0;
+            return true;
+        }
+        if ((c<32 && c!='\t') || c==127) return false;
+        line[n++]=(char)c;
+    }
+    return false;
+}
+
+static bool http_size(const char *p,unsigned base,size_t *out) {
+    if (!*p || *p==';') return false;
+    size_t n=0;
+    for (;*p;p++) {
+        if (base==16 && *p==';') break; // Optional chunk extension.
+        unsigned d;
+        if (*p>='0' && *p<='9') d=*p-'0';
+        else if (*p>='a' && *p<='f') d=*p-'a'+10;
+        else if (*p>='A' && *p<='F') d=*p-'A'+10;
+        else return false;
+        if (d>=base || n>(SIZE_MAX-d)/base) return false;
+        n=n*base+d;
+    }
+    *out=n;
+    return true;
+}
+
+static int http_reply(RaceWS *w,char *reply,size_t cap,uint64_t end) {
+    char line[2048];
+    size_t budget=16384,used=0,length=0;
+    int status;
+    bool chunked=false,known=false;
+    for (;;) {
+        if (!http_line(w,line,sizeof line,&budget,end) ||
+            (strncmp(line,"HTTP/1.1 ",9) && strncmp(line,"HTTP/1.0 ",9)) ||
+            strspn(line+9,"0123456789")!=3 || (line[12] && line[12]!=' ')) return 0;
+        status=atoi(line+9);
+        if (status<100 || status>599 || status==101) return 0;
+        for (;;) {
+            if (!http_line(w,line,sizeof line,&budget,end)) return 0;
+            if (!*line) break;
+            char *v=strchr(line,':');
+            if (!v || v==line || strcspn(line," \t")<(size_t)(v-line)) return 0;
+            *v++=0;
+            v+=strspn(v," \t");
+            if (!strcasecmp(line,"Content-Length")) {
+                if (known || chunked || !http_size(v,10,&length)) return 0;
+                known=true;
+            } else if (!strcasecmp(line,"Transfer-Encoding")) {
+                if (known || chunked || strcasecmp(v,"chunked")) return 0;
+                chunked=true;
+            }
+        }
+        if (status>=200) break;
+        if (known || chunked) return 0;
+    }
+    if (status==204 || status==304) return status;
+    if (known) {
+        if (length>=cap || !transfer(w,false,reply,length,end)) return 0;
+        used=length;
+    } else if (chunked) {
+        for (;;) {
+            if (!http_line(w,line,sizeof line,&budget,end) || !http_size(line,16,&length)) return 0;
+            if (!length) break;
+            char tail[2];
+            if (length>=cap-used || !transfer(w,false,reply+used,length,end) ||
+                !transfer(w,false,tail,2,end) || memcmp(tail,"\r\n",2)) return 0;
+            used+=length;
+        }
+        do {
+            if (!http_line(w,line,sizeof line,&budget,end)) return 0;
+        } while (*line); // Trailers.
+    } else {
+        // Without length framing, require an authenticated end of stream.
+        while (!*w->cancel && now_ms()<end) {
+            int r=mbedtls_ssl_read(&w->ssl,(unsigned char *)reply+used,cap-used);
+            if (r==MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) goto complete;
+            if (r>0) {
+                used+=(size_t)r;
+                if (used>=cap) return 0;
+            } else if (!retry(w,r,end)) return 0;
+        }
+        return 0;
+    }
+complete:
+    reply[used]=0;
+    return status;
+}
+
+int https_post(const char *host,unsigned port,const char *path,const char *content_type,
+               const void *data,size_t length,char *reply,size_t capacity,const _Atomic bool *cancel) {
+    static const _Atomic bool never=false;
+    if (!cancel) cancel=&never;
+    if (!reply || !capacity) return 0;
+    reply[0]=0;
+    if (*cancel || !host || !*host || !port || port>65535 || !path || *path!='/' ||
+        !content_type || !*content_type || (!data && length) || strlen(host)>253 ||
+        host[strspn(host,"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.-")]) return 0;
+    for (const char *p=path;*p;p++) if (*p<'!' || *p>'~' || *p=='#') return 0;
+    for (const char *p=content_type;*p;p++) if (*p<' ' || *p>'~') return 0;
+
+    char request[2048];
+    int n=snprintf(request,sizeof request,
+        "POST %s HTTP/1.1\r\nHost: %s:%u\r\nContent-Type: %s\r\nContent-Length: %zu\r\n"
+        "Accept-Encoding: identity\r\nConnection: close\r\n\r\n",path,host,port,content_type,length);
+    if (n<0 || (size_t)n>=sizeof request) return 0;
+    int fd=http_connect(host,port,cancel);
+    if (fd<0) return 0;
+    const char *error;
+    RaceWS *w=tls_open(fd,host,cancel,&error);
+    int status=0;
+    uint64_t end=now_ms()+20000;
+    if (w && transfer(w,true,request,(size_t)n,end) && transfer(w,true,(void *)data,length,end))
+        status=http_reply(w,reply,capacity,now_ms()+10000);
+    ws_free(w);
+    close(fd);
+    if (*cancel || !status) { reply[0]=0; return 0; }
+    return status;
 }
 #endif

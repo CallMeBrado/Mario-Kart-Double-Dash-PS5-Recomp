@@ -46,7 +46,13 @@ The debug panel sits at the left edge and the FPS counter at the right. Both fit
 
 For softer edges at 1440p, try Low anti-aliasing first. If the image looks too soft, try Low sharpness. Turn both off for the most headroom during races.
 
-**System** controls the FPS counter at the top right, the debug panel at the top left and [anonymous diagnostic uploads](reports.md). The FPS counter and anonymous logs default to On. Debug info starts off. A saved Off choice for logs takes precedence. The menu consumes player one's input while open. The game continues to run and players two through four retain control. Press Options first if you want to pause a race.
+**System** controls the FPS counter, debug panel and [game reports](reports.md).
+The FPS counter, anonymous logs, screenshots and Live View default to On.
+Debug info starts off. Turning off anonymous logs stops both image features
+and stays off across updates. A red LIVE badge marks a viewing request.
+The menu consumes player one's input while open. The game continues to run
+and players two through four retain control. Press Options first to pause
+an offline race.
 
 | Debug field | Reading |
 | --- | --- |

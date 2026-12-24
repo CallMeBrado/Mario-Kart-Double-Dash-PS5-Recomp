@@ -5,11 +5,80 @@
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <time.h>
 static int surface;
 static void note(const char *key,int value)
 {
     printf("%s %d\n",key,value);
     if (key[0]=='E' && key[1]=='G' && value>0) surface=value;
+}
+
+static GLenum GLAD_API_PTR simulate_busy(GLsync fence, GLbitfield flags, GLuint64 timeout)
+{
+    assert(fence && !flags && !timeout);
+    return GL_TIMEOUT_EXPIRED;
+}
+
+static void check_game_readback(GLuint tex,uint32_t *pixels)
+{
+    assert(!gl_display_request_game(1920,1080));
+    PFNGLCLIENTWAITSYNCPROC wait=glClientWaitSync;
+    glClientWaitSync=NULL;
+    assert(!gl_display_request_game(480,270));
+    glClientWaitSync=wait;
+    for (int pass=0;pass<3;pass++) {
+        int width=pass ? 1280 : 480,height=pass ? 720 : 270,wide=pass!=1;
+        size_t bytes=(size_t)width*height*3;
+        unsigned char *rgb=malloc(bytes+1);
+        assert(rgb);
+        memset(rgb,0x5b,bytes+1);
+        gl_display_game(tex,wide,0,0);
+        /* Cover the screen with the port's own green pixels. Reading the
+         * composited framebuffer instead of the game would fail below. */
+        for (int i=0;i<1920*1080;i++) pixels[i]=0xff00ff00;
+        gl_display_overlay(pixels,0,0,1920,1080);
+        glPixelStorei(GL_PACK_ROW_LENGTH,17);
+        assert(gl_display_request_game(width,height));
+        assert(!gl_display_request_game(width,height));
+        GLint value;
+        glGetIntegerv(GL_PACK_ROW_LENGTH,&value);
+        assert(value==17);
+        glPixelStorei(GL_PACK_ROW_LENGTH,0);
+        glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&value);
+        assert(value==0);
+        glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING,&value);
+        assert(value==0);
+        glClientWaitSync=simulate_busy;
+        assert(!gl_display_take_game(rgb,width,height));
+        assert(rgb[0]==0x5b);
+        glClientWaitSync=wait;
+        int result=0;
+        for (int i=0;i<1500 && !result;i++) {
+            result=gl_display_take_game(rgb,width,height);
+            if (!result) nanosleep(&(struct timespec){0,1000000},NULL);
+        }
+        assert(result==1 && rgb[bytes]==0x5b);
+        assert(gl_display_take_game(rgb,width,height)==-1);
+        for (int x=0;x<width;x++) {
+            int black=!wide && (x<width/8 || x>=width-width/8);
+            unsigned char *upper=rgb+3*x,*lower=upper+3*width*(height-1);
+            assert(!upper[0] && !upper[1] && upper[2]==(black ? 0 : 255));
+            assert(!lower[2] && !lower[1] && lower[0]==(black ? 0 : 255));
+        }
+        uint32_t screen;
+        glReadPixels(1,1,1,1,GL_RGBA,GL_UNSIGNED_BYTE,&screen);
+        assert(screen==0xff00ff00);
+        free(rgb);
+    }
+    unsigned char small[3]={0};
+    assert(gl_display_request_game(480,270));
+    gl_display_cancel_game();
+    gl_display_cancel_game();
+    assert(gl_display_take_game(small,480,270)==-1);
+    assert(gl_display_request_game(1280,720));
+    assert(gl_display_take_game(small,480,270)==-1);
+    assert(glGetError()==GL_NO_ERROR);
 }
 
 static void check_picture(GLuint tex,uint32_t *pixels,int h)
@@ -45,10 +114,13 @@ int main(void)
 {
     uint32_t *pixels=calloc(1920*1080,4);
     assert(pixels);
+    assert(!gl_display_request_game(480,270));
+    gl_display_cancel_game();
     for (int h=1440;h<=2160;h+=720) {
         int hz=h==1440 ? 120 : 60;
         assert(gl_display_init(h,hz,note)==hz && surface==h);
         assert(gl_display_refresh()==hz);
+        assert(!gl_display_request_game(480,270));
         GLuint tex=0;
         glGenTextures(1,&tex);
         glBindTexture(GL_TEXTURE_2D,tex);
@@ -101,8 +173,10 @@ int main(void)
         gl_display_game(tex,0,2,2);
         assert(gl_display_capture(pixels,1920,1));
         assert(pixels[0]==0xff000000 && pixels[960]==0xff0000ff);
+        check_game_readback(tex,pixels);
         check_picture(tex,pixels,h);
         assert(glGetError()==GL_NO_ERROR);
+        assert(gl_display_request_game(480,270));
         gl_display_shutdown();
         assert(!gl_display_active() && !gl_display_refresh());
     }

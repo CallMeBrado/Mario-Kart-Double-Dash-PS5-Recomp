@@ -115,7 +115,10 @@ If the game fails to start, check the following files under `/data/mkdd/`. The l
 | `profiles/<user>/memcard_a.raw` | The launch user's virtual memory card. A validated card is backed up at the next launch |
 | `memcard_a.raw` | Original shared card from earlier versions, preserved after one-time import |
 
-**Send anonymous logs** defaults to On. An existing Off setting is respected. When enabled, the port sends a limited diagnostic report to the Pokopia Docker endpoint with the new project key `mkdd-ps5`. The connection uses plain HTTP and the server can see the source IP. The [reporting guide](docs/reports.md) lists the fields, schedule, local server override and privacy limits. Automated tests use loopback only.
+**Send anonymous logs**, **Game screenshots** and **Live View** default to On.
+Hold the touchpad and press L1 for **System**. Turning logs off stops all three.
+A saved Off preference stays off. The HTTPS dashboard groups reports by
+installation. See the [reporting guide](docs/reports.md) for details.
 
 ## What works on the PC
 
@@ -140,7 +143,7 @@ The GameCube clock runs at normal speed. A separate worker receives graphics com
 With a 120 Hz presentation target on the PC, player selection at 1440p averaged 59.95 drawn fps and 59.89 game clock ticks per second. All 26 simulated movements registered. Race physics still need a separate comparison.
 
 * **120 fps validation** needs more full laps and split-screen tests. Compare kart trajectories, drift, collisions and items with repeatable inputs at both display rates. A stable VI rate alone cannot prove physics accuracy.
-* **Online multiplayer** is future work. The four local input ports give us a place to record inputs per game tick and check that two runs stay in sync before adding a network transport. The reporting server has no gameplay role.
+* **[Online multiplayer](docs/online.md)** uses a separate matchmaking server. Reporting is independent of race traffic.
 
 ## Rebuild and verify
 

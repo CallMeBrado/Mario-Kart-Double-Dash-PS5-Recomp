@@ -23,12 +23,13 @@ enum {
     PAD_CROSS = 0x4000, PAD_SQUARE = 0x8000, PAD_TOUCH = 0x100000
 };
 enum { CAP, RESOLUTION, WIDESCREEN, ANTI_ALIASING, SHARPNESS, TEXTURES, COUNTER, DEBUG_INFO, LOGS, UPLOAD,
-       ANISOTROPY, INTERPOLATION, BRIGHTNESS, CONTRAST, SATURATION, VOLUME, DEAD_ZONE, RESPONSE, CLOSE_MENU };
+       ANISOTROPY, INTERPOLATION, BRIGHTNESS, CONTRAST, SATURATION, VOLUME, DEAD_ZONE, RESPONSE,
+       SHOTS, LIVE_VIEW, CLOSE_MENU };
 enum { GRAPHICS, PICTURE, GAMEPLAY, SYSTEM };
 static const int graphics_rows[] = {CAP, RESOLUTION, WIDESCREEN, ANTI_ALIASING, SHARPNESS, TEXTURES, CLOSE_MENU};
 static const int picture_rows[] = {ANISOTROPY, INTERPOLATION, BRIGHTNESS, CONTRAST, SATURATION, CLOSE_MENU};
 static const int gameplay_rows[] = {VOLUME, DEAD_ZONE, RESPONSE, CLOSE_MENU};
-static const int system_rows[] = {COUNTER, DEBUG_INFO, LOGS, UPLOAD, CLOSE_MENU};
+static const int system_rows[] = {COUNTER, DEBUG_INFO, LOGS, UPLOAD, SHOTS, LIVE_VIEW, CLOSE_MENU};
 static const int *const rows[] = {graphics_rows, picture_rows, gameplay_rows, system_rows};
 static const char *const tabs[] = {"Graphics", "Picture", "Gameplay", "System"};
 static const int factors[] = {1,2,4,8,16};
@@ -51,7 +52,7 @@ void ui_init(Ui *ui, const char *ini_path)
     *ui = (Ui){.ini_path = ini_path, .show_fps = 1, .target_fps = 60, .render_height = 448,
                .widescreen = 1, .anonymous_logs = 1, .hd_textures = 1,
                .picture = {100,100,100}, .anisotropy = 1, .max_anisotropy = 1, .interpolation = 1,
-               .volume = 100, .dead_zone = 15, .sensitivity = 100};
+               .volume = 100, .dead_zone = 15, .sensitivity = 100, .screenshots = 1, .live_view = 1};
     if (!ini_path) return;
     FILE *file = fopen(ini_path, "r");
     if (!file) return;
@@ -59,8 +60,11 @@ void ui_init(Ui *ui, const char *ini_path)
     while (fgets(line, sizeof line, file)) {
         /* A malformed saved reporting preference must not enable uploads. */
         char field[40];
-        if (sscanf(line, " %39[a-z_]", field)==1 && !strcmp(field,"anonymous_logs"))
-            ui->anonymous_logs = 0;
+        if (sscanf(line, " %39[a-z_]", field)==1) {
+            if (!strcmp(field,"anonymous_logs")) ui->anonymous_logs=0;
+            if (!strcmp(field,"game_screenshots")) ui->screenshots=0;
+            if (!strcmp(field,"live_view")) ui->live_view=0;
+        }
         if (!strchr(line, '\n') && !feof(file)) {
             int ch;
             do { ch = fgetc(file); } while (ch != '\n' && ch != EOF);
@@ -94,6 +98,8 @@ void ui_init(Ui *ui, const char *ini_path)
         if (!strcmp(key, "fps_counter")) ui->show_fps = n;
         if (!strcmp(key, "debug_info")) ui->show_debug = n;
         if (!strcmp(key, "anonymous_logs")) ui->anonymous_logs = n;
+        if (!strcmp(key, "game_screenshots")) ui->screenshots = n;
+        if (!strcmp(key, "live_view")) ui->live_view = n;
     }
     fclose(file);
 }
@@ -112,12 +118,13 @@ static int save_settings(const Ui *ui)
         "anti_aliasing = %d\nsharpness = %d\nfps_counter = %d\ndebug_info = %d\n"
         "anisotropy = %d\ninterpolation = %d\nbrightness = %d\ncontrast = %d\nsaturation = %d\n"
         "volume = %d\ndead_zone = %d\nsensitivity = %d\n"
-        "# Set to 1 to send diagnostic reports over HTTP.\n"
-        "anonymous_logs = %d\nhd_textures = %d\n",
+        "# Picture sharing requires anonymous logs. Set anonymous_logs to 0 to stop all reporting.\n"
+        "anonymous_logs = %d\ngame_screenshots = %d\nlive_view = %d\nhd_textures = %d\n",
         ui->target_fps, ui->render_height, ui->widescreen, ui->anti_aliasing, ui->sharpness,
         ui->show_fps, ui->show_debug, ui->anisotropy, ui->interpolation,
         ui->picture.brightness, ui->picture.contrast, ui->picture.saturation,
-        ui->volume, ui->dead_zone, ui->sensitivity, ui->anonymous_logs, ui->hd_textures);
+        ui->volume, ui->dead_zone, ui->sensitivity, ui->anonymous_logs,
+        ui->screenshots, ui->live_view, ui->hd_textures);
     int ok = fclose(file) == 0 && written >= 0;
 #if defined(_WIN32)
     if (ok) ok = MoveFileExA(temp, ui->ini_path, MOVEFILE_REPLACE_EXISTING) != 0;
@@ -151,7 +158,7 @@ static void change(Ui *ui, int row, int step)
 {
     // Square restores just the highlighted adjustment. It never changes
     // reporting consent, texture uploads or the selected display mode.
-    if (!step && (row<ANISOTROPY || row>=CLOSE_MENU)) return;
+    if (!step && (row<ANISOTROPY || row>RESPONSE)) return;
     switch (row) {
     case CAP: ui->target_fps = cycle(ui->target_fps, step, rates, COUNT(rates)); break;
     case RESOLUTION: ui->render_height = cycle(ui->render_height, step, heights, COUNT(heights)); break;
@@ -162,6 +169,8 @@ static void change(Ui *ui, int row, int step)
     case COUNTER: ui->show_fps = !ui->show_fps; break;
     case DEBUG_INFO: ui->show_debug = !ui->show_debug; break;
     case LOGS: ui->anonymous_logs = !ui->anonymous_logs; break;
+    case SHOTS: if (!ui->anonymous_logs) return; ui->screenshots=!ui->screenshots; break;
+    case LIVE_VIEW: if (!ui->anonymous_logs) return; ui->live_view=!ui->live_view; break;
     case ANISOTROPY: {
         int limit=ui->max_anisotropy;
         if (limit<2) return;
@@ -401,6 +410,8 @@ static const char *value_text(const Ui *ui, int row, char *s, size_t len)
     case COUNTER: return ui->show_fps ? "On" : "Off";
     case DEBUG_INFO: return ui->show_debug ? "On" : "Off";
     case LOGS: return ui->anonymous_logs ? "On" : "Off";
+    case SHOTS: return ui->anonymous_logs && ui->screenshots ? "On" : "Off";
+    case LIVE_VIEW: return ui->anonymous_logs && ui->live_view ? "On" : "Off";
     default: return "";
     }
 }
@@ -409,12 +420,12 @@ static void stick_meter(Canvas c,const Ui *ui,int x,int y)
 {
     // Raw displacement is visible even inside the highlighted dead zone.
     const int dx=ui->stick_x,dy=ui->stick_y,dead=ui->dead_zone;
-    char reading[48];
-    snprintf(reading,sizeof reading,"Left stick    X %+d    Y %+d",dx,-dy);
-    label(c,x,y+14,20,ink,reading);
+    label(c,x,y+14,20,ink,"Left stick");
     for (int i=0;i<2;i++) {
-        int cx=x+420+270*i, pos=i ? -dy : dx;
-        label(c,cx-150,y+14,18,ink,i ? "Y" : "X");
+        int cx=x+348+350*i, pos=i ? -dy : dx;
+        char reading[20];
+        snprintf(reading,sizeof reading,"%c %+d",i ? 'Y' : 'X',pos);
+        label(c,cx-202,y+14,18,ink,reading);
         rounded(c,cx-112,y-1,224,18,6,0xffb6bed0);
         int span=(dead*110+63)/127;
         fill(c,cx-span,y-1,span*2+1,18,band);
@@ -429,7 +440,8 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
         "Frame rate cap", "Render resolution", "Widescreen", "Anti-aliasing", "Sharpness", "HD textures",
         "FPS counter", "Debug info", "Send anonymous logs", "Upload texture pack",
         "Anisotropic filtering", "Frame interpolation", "Brightness", "Contrast", "Saturation",
-        "Master volume", "Left stick dead zone", "Steering sensitivity"
+        "Master volume", "Left stick dead zone", "Steering sensitivity",
+        "Game screenshots", "Live View"
     };
     _Static_assert(COUNT(names) == CLOSE_MENU, "Missing settings label");
     int resolution = stats->active_height && stats->active_height != ui->render_height;
@@ -472,6 +484,7 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
         char value[24];
         center(c, vx + 126, mid + 8, 23, ink, value_text(ui, row, value, sizeof value));
         if (ui->row == i && row != UPLOAD && (row != TEXTURES || ui->pack_installed) &&
+            ((row!=SHOTS && row!=LIVE_VIEW) || ui->anonymous_logs) &&
             (row!=ANISOTROPY || ui->max_anisotropy>1) && (row!=INTERPOLATION || ui->gpu)) {
             center(c, vx + 20, mid + 8, 23, ink, "<");
             center(c, vx + 232, mid + 8, 23, ink, ">");
@@ -515,17 +528,19 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
         stick_meter(c,ui,X+28,TOP+385);
         center(c,WIDTH/2,TOP+459,20,ink,help);
         center(c,WIDTH/2,TOP+492,18,band,"Controller adjustments apply to all players on this console.");
-    } else if (selected==UPLOAD) {
-        center(c, WIDTH / 2, TOP + 426, 21, band, ui->pack_installed ? "Texture pack installed" : "No texture pack installed");
-        center(c, WIDTH / 2, TOP + 460, 20, ink, "Press Cross to open the local upload page. Use one DDS or PNG ZIP.");
-        center(c, WIDTH / 2, TOP + 490, 20, ink, "Restart after uploading. The HD textures switch is under Graphics.");
     } else {
-        snprintf(status, sizeof status, "Anonymous logs    %.32s", stats->log_status ? stats->log_status : "Off");
-        center(c, WIDTH / 2, TOP + 426, 21, band, status);
-        center(c, WIDTH / 2, TOP + 460, 20, ink,
-               "Shares boot status, FPS, render size and controller count.");
-        center(c, WIDTH / 2, TOP + 490, 20, ink,
-               "Screenshots and saves stay on your console.");
+        snprintf(status, sizeof status, "Anonymous logs    %.32s%s", stats->log_status ? stats->log_status : "Off",
+                 ui->watching ? "     Live View active" : "");
+        const char *help=selected==UPLOAD ? "Press Cross to upload a texture ZIP. Restart to apply."
+            : selected==COUNTER ? "Shows the number of game and interpolated frames drawn per second."
+            : selected==DEBUG_INFO ? "Displays frame rates, render size, audio level and connected controllers."
+            : selected==CLOSE_MENU ? "Return to the game."
+            : !ui->anonymous_logs ? "Reporting is off. Enable anonymous logs to share game images."
+            : selected==SHOTS ? "Saves periodic game images with your reports for the maintainer."
+            : selected==LIVE_VIEW ? "Lets the maintainer watch game images. A red LIVE badge appears."
+            : "Shares performance data. Turning this off stops all picture sharing.";
+        center(c,WIDTH/2,TOP+481,21,band,status);
+        center(c,WIDTH/2,TOP+509,19,ink,help);
     }
 
     if (rows[ui->tab][ui->row] == CLOSE_MENU)
@@ -598,6 +613,20 @@ UiPanels ui_draw(const Ui *ui, uint32_t *pixels, int stride, const UiStats *stat
                 label(c, x, r.y + 26, 14, 0xffd0d0d0, bottom[i]);
             }
         }
+    }
+    if (ui->watching && ui->anonymous_logs && ui->live_view) {
+        UiRect r={WIDTH-EDGE-224,TOP,84,BAR};
+        panels.rects[panels.count++]=r;
+        fill(c,r.x,r.y,r.w,r.h,0xffbe1837);
+        center(c,r.x+42,r.y+22,20,white,"LIVE");
+    } else if (ui->sharing_notice && !ui->open && ui->anonymous_logs && (ui->screenshots || ui->live_view)) {
+        UiRect r={820,TOP,860,BAR};
+        panels.rects[panels.count++]=r;
+        hud_panel(c,r);
+        const char *notice=ui->screenshots && ui->live_view ? "Game screenshots and Live View enabled"
+            : ui->screenshots ? "Game screenshots enabled" : "Live View enabled";
+        label(c,r.x+14,r.y+21,18,white,notice);
+        label(c,r.x+420,r.y+21,18,0xffbee1ff,"Hold the touchpad for System settings");
     }
     return panels;
 }

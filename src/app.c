@@ -6,8 +6,8 @@
 #include "ui.h"
 #ifdef MKDD_OPENGL
 #include "gl_display.h"
-#include <stdlib.h>
 #endif
+#include <stdlib.h>
 #ifdef MKDD_GUEST
 #include "player_menu.h"
 #include "online.h"
@@ -28,6 +28,10 @@ static struct {
     bool booted, blocked, first_frame, previews;
     bool test_start, setup_active, pack_setup;
     uint64_t test_time, capture_poll;
+    uint64_t notice_end, readback_start;
+    unsigned ticket;
+    int image_w,image_h;
+    unsigned char *rgb;
     unsigned test_step;
     struct {
         bool active, second, race, grid, filters;
@@ -46,6 +50,71 @@ static void record(const char *message) {
         fprintf(f, "stage=%d %s\n", app.stage, message);
         fclose(f);
     }
+}
+
+static void cancel_images(void) {
+    reports_media(false,false);
+    app.ui.watching=0;
+    if (app.ticket) {
+        reports_drop_frame(app.ticket);
+        app.ticket=0;
+    }
+    if (app.rgb) {
+#ifdef MKDD_OPENGL
+        if (app.ui.gpu) gl_display_cancel_game();
+#endif
+        free(app.rgb);
+        app.rgb=NULL;
+    }
+}
+
+// Called on the display thread before any port UI. One game image at
+// a time, with no disk access or wait for the GPU or network.
+static void game_images(const uint32_t *pixels,int stride,uint64_t now) {
+#ifdef MKDD_OPENGL
+    if (app.ticket) {
+        int ready=gl_display_take_game(app.rgb,app.image_w,app.image_h);
+        if (!ready && now-app.readback_start<1000000) return;
+        if (ready>0) reports_give_frame(app.ticket,app.rgb);
+        else {
+            gl_display_cancel_game();
+            reports_drop_frame(app.ticket);
+        }
+        app.ticket=0;
+    }
+#else
+    (void)now;
+#endif
+    int w,h;
+    unsigned ticket=reports_want_frame(&w,&h);
+    if (!ticket) return;
+    if (!app.rgb) app.rgb=malloc(1280*720*3);
+    if (!app.rgb || w<1 || h<1 || w>1280 || h>720) {
+        reports_drop_frame(ticket);
+        return;
+    }
+#ifdef MKDD_OPENGL
+    if (app.ui.gpu) {
+        if (!gl_display_request_game(w,h)) { reports_drop_frame(ticket); return; }
+        app.image_w=w;
+        app.image_h=h;
+        app.readback_start=now;
+        app.ticket=ticket;
+        return;
+    }
+#endif
+    // Software rendering has just refreshed the 1920x1080 game canvas.
+    for (int y=0;y<h;y++) {
+        const uint32_t *row=pixels+stride*(y*1080/h);
+        unsigned char *out=app.rgb+3*w*y;
+        for (int x=0;x<w;x++) {
+            uint32_t c=row[x*1920/w];
+            *out++=(unsigned char)(c>>16);
+            *out++=(unsigned char)(c>>8);
+            *out++=(unsigned char)c;
+        }
+    }
+    reports_give_frame(ticket,app.rgb);
 }
 
 static void begin_game(void) {
@@ -423,6 +492,7 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
 #endif
         consume=ui_input(&app.ui,buttons,now);
     if (app.ui.upload_pack) {
+        cancel_images();
         app.ui.upload_pack = 0;
         app.pack_setup = true;
         setup_start_pack(app.data);
@@ -516,6 +586,10 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
         app.mark=now; app.samples=0; app.last_vi=vi; app.last_gx=gx; app.last_interp=interp;
     }
     app.stats.stage = app.stage==FAILED ? "BOOT FAILED" : app.stage==LOADING ? "BOOTING" : "RUNNING";
+    const bool images=app.ui.anonymous_logs && (app.ui.screenshots || app.ui.live_view) &&
+                      app.stage==RUNNING && app.first_frame && !app.pack_setup;
+    if (images) reports_media(app.ui.screenshots,app.ui.live_view);
+    else cancel_images();
     reports_tick(app.ui.anonymous_logs,now,(unsigned)(app.stats.gx_fps+.5f),
                  app.stats.active_height,app.stats.pad_mask,app.stats.pc,app.stage);
     app.stats.log_status=status();
@@ -526,11 +600,17 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
                      app.failure ? app.failure : "Game startup failed. Check the local boot log.");
         return;
     }
+    if (images) {
+        game_images(dst,stride,now);
+        if (!app.notice_end) app.notice_end=now+8000000;
+    }
+    app.ui.sharing_notice=images && now<app.notice_end;
+    app.ui.watching=images && reports_watching();
     UiPanels panels=ui_draw(&app.ui,dst,stride,&app.stats);
 #ifdef MKDD_GUEST
     if (online->phase!=NET_OFF && (online->phase!=NET_RACE || online->finish_seconds) && !app.ui.open) {
         UiRect net=online_draw(online,dst,stride);
-        if (net.w && panels.count<3) panels.rects[panels.count++]=net;
+        if (net.w && panels.count<5) panels.rects[panels.count++]=net;
     }
 #endif
 #ifdef MKDD_OPENGL
@@ -548,6 +628,7 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
 }
 
 void app_shutdown(void) {
+    cancel_images();
     if (app.setup_active || app.pack_setup) setup_stop();
     reports_shutdown();
 #ifdef MKDD_GUEST

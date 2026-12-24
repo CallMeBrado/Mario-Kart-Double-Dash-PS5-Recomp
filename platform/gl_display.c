@@ -10,6 +10,12 @@
 #include <string.h>
 
 enum { UI_W=1920, UI_H=1080 };
+typedef struct {
+    GLuint fbo,color,pbo;
+    GLsync fence;
+    int width,height;
+} GameReadback;
+
 static struct {
     EGLDisplay display;
     EGLSurface surface;
@@ -20,6 +26,7 @@ static struct {
     GLint mode,filter,picture;
     PictureFactors factors;
     int picture_dirty;
+    GameReadback readback;
     uint32_t *scratch,*ui_copy;
     void (*record)(const char *,int);
 } g;
@@ -104,6 +111,7 @@ static int program(void)
 
 void gl_display_shutdown(void)
 {
+    gl_display_cancel_game();
     if (g.display!=EGL_NO_DISPLAY) {
         eglMakeCurrent(g.display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
         if (g.context!=EGL_NO_CONTEXT) eglDestroyContext(g.display,g.context);
@@ -294,6 +302,112 @@ int gl_display_swap(const uint32_t *pixels)
         return -1;
     }
     return 0;
+}
+
+void gl_display_cancel_game(void)
+{
+    GameReadback *r=&g.readback;
+    if (r->fence) glDeleteSync(r->fence);
+    if (r->fbo) glDeleteFramebuffers(1,&r->fbo);
+    if (r->color) glDeleteRenderbuffers(1,&r->color);
+    if (r->pbo) glDeleteBuffers(1,&r->pbo);
+    *r=(GameReadback){0};
+}
+
+int gl_display_request_game(int width,int height)
+{
+    GameReadback *r=&g.readback;
+    if (!g.ready || !g.game || !g.scene || r->fence ||
+        !((width==480 && height==270) || (width==1280 && height==720)) ||
+        !glFenceSync || !glClientWaitSync || !glDeleteSync || !glMapBufferRange ||
+        !glUnmapBuffer || !glFlush || !glGenRenderbuffers || !glBindRenderbuffer ||
+        !glRenderbufferStorage || !glFramebufferRenderbuffer || !glDeleteRenderbuffers ||
+        !glIsTexture || !glIsTexture(g.scene)) return 0;
+    if (r->width!=width || r->height!=height) gl_display_cancel_game();
+
+    GLint draw,read,pack,viewport[4],row,skip_x,skip_y;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&draw);
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&read);
+    glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING,&pack);
+    glGetIntegerv(GL_VIEWPORT,viewport);
+    glGetIntegerv(GL_PACK_ROW_LENGTH,&row);
+    glGetIntegerv(GL_PACK_SKIP_PIXELS,&skip_x);
+    glGetIntegerv(GL_PACK_SKIP_ROWS,&skip_y);
+    int ok=0;
+    if (!r->fbo) {
+        glGenFramebuffers(1,&r->fbo);
+        glGenRenderbuffers(1,&r->color);
+        glGenBuffers(1,&r->pbo);
+        if (!r->fbo || !r->color || !r->pbo) goto restore;
+        GLint bound;
+        glGetIntegerv(GL_RENDERBUFFER_BINDING,&bound);
+        glBindRenderbuffer(GL_RENDERBUFFER,r->color);
+        glRenderbufferStorage(GL_RENDERBUFFER,GL_RGBA8,width,height);
+        glBindRenderbuffer(GL_RENDERBUFFER,bound);
+        glBindFramebuffer(GL_FRAMEBUFFER,r->fbo);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_RENDERBUFFER,r->color);
+        glBindBuffer(GL_PIXEL_PACK_BUFFER,r->pbo);
+        glBufferData(GL_PIXEL_PACK_BUFFER,width*height*4,NULL,GL_STREAM_READ);
+        r->width=width;
+        r->height=height;
+    } else {
+        glBindFramebuffer(GL_FRAMEBUFFER,r->fbo);
+        glBindBuffer(GL_PIXEL_PACK_BUFFER,r->pbo);
+    }
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE ||
+        glGetError()!=GL_NO_ERROR) goto restore;
+
+    /* Sample the game texture only. Never copy the composited display,
+     * the upload page, port panels or the system framebuffer. */
+    scene(width,height,1);
+    glPixelStorei(GL_PACK_ROW_LENGTH,0);
+    glPixelStorei(GL_PACK_SKIP_PIXELS,0);
+    glPixelStorei(GL_PACK_SKIP_ROWS,0);
+    glReadPixels(0,0,width,height,GL_RGBA,GL_UNSIGNED_BYTE,NULL);
+    r->fence=glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE,0);
+    ok=r->fence && glGetError()==GL_NO_ERROR;
+    if (ok) glFlush();
+restore:
+    glPixelStorei(GL_PACK_ROW_LENGTH,row);
+    glPixelStorei(GL_PACK_SKIP_PIXELS,skip_x);
+    glPixelStorei(GL_PACK_SKIP_ROWS,skip_y);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER,pack);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER,draw);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,read);
+    glViewport(viewport[0],viewport[1],viewport[2],viewport[3]);
+    if (!ok) gl_display_cancel_game();
+    return ok;
+}
+
+int gl_display_take_game(unsigned char *rgb,int width,int height)
+{
+    GameReadback *r=&g.readback;
+    if (!r->fence) return -1;
+    if (!rgb || width!=r->width || height!=r->height) goto failed;
+    GLenum state=glClientWaitSync(r->fence,0,0);
+    if (state==GL_TIMEOUT_EXPIRED) return 0;
+    if (state!=GL_ALREADY_SIGNALED && state!=GL_CONDITION_SATISFIED) goto failed;
+    glDeleteSync(r->fence);
+    r->fence=NULL;
+    GLint pack;
+    glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING,&pack);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER,r->pbo);
+    int count=width*height;
+    const unsigned char *src=glMapBufferRange(GL_PIXEL_PACK_BUFFER,0,count*4,GL_MAP_READ_BIT);
+    if (src) {
+        /* scene(...,1) renders top-down BGRA. Pack straight RGB24. */
+        for (int i=0;i<count;i++) {
+            rgb[3*i]=src[4*i+2];
+            rgb[3*i+1]=src[4*i+1];
+            rgb[3*i+2]=src[4*i];
+        }
+    }
+    int ok=src && glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER,pack);
+    if (ok) return 1;
+failed:
+    gl_display_cancel_game();
+    return -1;
 }
 
 int gl_display_capture(uint32_t *pixels,int stride,int probe)

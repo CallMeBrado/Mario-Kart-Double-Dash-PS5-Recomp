@@ -17,6 +17,7 @@ typedef struct {
     Picture picture;
     int anisotropy, interpolation, volume, dead_zone, sensitivity;
     int max_anisotropy, stick_x, stick_y, gpu;
+    int screenshots, live_view, watching, sharing_notice;
 } Ui;
 
 typedef struct {
@@ -45,7 +46,7 @@ int ui_input(Ui *ui, uint32_t buttons, uint64_t now_us);
 
 /* The GL path uploads exactly the opaque panels drawn into the BGRA canvas. */
 typedef struct { int x, y, w, h; } UiRect;
-typedef struct { UiRect rects[3]; int count; } UiPanels;
+typedef struct { UiRect rects[5]; int count; } UiPanels;
 /* Draw into 1920x1080 BGRA. Stride in pixels. Colors are 0xffRRGGBB. */
 UiPanels ui_draw(const Ui *ui, uint32_t *pixels, int stride, const UiStats *stats);
 /* Proportional ASCII, size in pixels, y at the baseline. */
