@@ -128,6 +128,7 @@ static void check_prepared() {
 
 static void check_filters() {
     constexpr int stride=1931;
+    const int pad=(screen_w-output_w)/2;
     constexpr uint32_t guard=0xbad07ead;
     std::vector<uint32_t> base(stride*output_h,guard),out(base);
     std::mt19937 random(27);
@@ -141,12 +142,12 @@ static void check_filters() {
             for (int x=0;x<stride;++x) {
                 auto v=out[row+x];
                 if (x>=1920) {assert(v==guard); continue;}
-                if (x<240 || x>=1680) {assert(v==0xff000000); continue;}
+                if (x<pad || x>=screen_w-pad) {assert(v==0xff000000); continue;}
                 if (!f.enabled()) {assert(v==base[row+x]); continue;}
                 auto c=base[row+x];
                 assert(v==post::pixel(c,y ? base[row+x-stride] : c,
                     y+1<output_h ? base[row+x+stride] : c,
-                    x>240 ? base[row+x-1] : c,x<1679 ? base[row+x+1] : c,f));
+                    x>pad ? base[row+x-1] : c,x<screen_w-pad-1 ? base[row+x+1] : c,f));
             }
         }
     }
@@ -158,9 +159,12 @@ static void check_filters() {
     assert(post::pixel(0xffffffff,0xff000000,0xffffffff,0xffffffff,0xffffffff,{2,0})==0xffffffff);
 }
 
-static void test_readback() {
-    configure(1440);
+static void check_projection(bool widescreen);
+static void test_readback(bool widescreen) {
+    configure(1440,widescreen);
+    assert(w==(widescreen ? 2560 : 1920) && output_w==(widescreen ? 1920 : 1440));
     check_prepared();
+    check_projection(widescreen);
     Batch screen;
     screen.cmds.resize(3);
     screen.cmds[0].type=CmdType::Draw; // Empty draw, no pixel state.
@@ -189,6 +193,7 @@ static void test_readback() {
     auto &efb=race.cmds[1];
     efb.type=CmdType::EfbCopy;
     efb.copy.src_w=W; efb.copy.src_h=H;
+    efb.copy.depth=true;
     efb.copy.dst_w=304; efb.copy.dst_h=224; efb.copy.tex_id=23;
     assert(compact_frame(race));
     efb.copy.clear=true;
@@ -198,6 +203,8 @@ static void test_readback() {
     auto copy_params=efb.copy;
     race.cmds.insert(race.cmds.begin(),500,screen.cmds.front());
     assert(submit(race,true) && front_visible);
+    assert(present(out.data(),1920)==widescreen);
+    if (widescreen) assert(out.front()==0xff112233 && out.back()==0xff112233);
     assert(columns.lower.back()>output_w && rows.lower.back()>output_h);
     for (uint32_t p:textures.at(23)->levels[0]) assert(p==0x44332211);
     // Label each sample with its original high-resolution position.
@@ -232,16 +239,107 @@ static void test_readback() {
     shutdown();
 }
 
-int main() {
+static void check_projection(bool widescreen) {
+    // Two triangles completely outside the original left and right planes,
+    // and a central triangle whose width and height must stay identical.
+    Batch scene;
+    scene.cmds.resize(min_draws+1);
+    auto &probe=scene.cmds.back();
+    probe.type=CmdType::EfbCopy;
+    probe.copy.depth=true;
+    probe.copy.src_w=probe.copy.src_h=2;
+    assert(wide_scene(scene)==widescreen);
+    auto &cmd=scene.cmds[0];
+    cmd.type=CmdType::Draw;
+    cmd.count=9;
+    scene.states.resize(1);
+    auto &st=scene.states[0];
+    st.bp[0x21]=((W-1)<<12)|(H-1);
+    st.proj[0]=st.proj[2]=1.f;
+    st.viewport[0]=st.viewport[3]=W/2;
+    st.viewport[1]=st.viewport[4]=H/2;
+    for (float centre : {0.f,-1.125f,1.125f}) for (unsigned j=0;j<3;++j) {
+        scene.indices.push_back(scene.verts.size());
+        auto &v=scene.verts.emplace_back();
+        v.pos[0]=centre+(j==1 ? .0625f : -.0625f);
+        v.pos[1]=j==2 ? .25f : -.25f;
+        v.pos[2]=-1.f;
+    }
+    std::shared_ptr<Prepared> plan;
+    prepare(scene,plan);
+    assert(plan && plan->triangles.size()==(widescreen ? 3 : 1));
+    const auto &t=plan->triangles[0];
+    assert(t.u[0].x==w/2-60 && t.u[1].x==w/2+60);
+    assert(t.u[0].y==540 && t.u[2].y==900);
+    if (widescreen) {
+        assert(plan->triangles[1].box.r<320 && plan->triangles[2].box.l>2240);
+        // A split-screen tag uses a full viewport but its player's scissor.
+        for (int start : {0,305}) {
+            st.bp[0x20]=start<<12;
+            st.bp[0x21]=((start+302)<<12)|222;
+            st.viewport[0]=151.5f;
+            st.viewport[3]=start+151.5f;
+            st.proj[6]=0;
+            auto player=view(st,true);
+            st.proj[6]=1;
+            st.viewport[0]=st.viewport[3]=W/2;
+            auto tag=view(st,true);
+            assert(player.offset==tag.offset && player.clip.r==tag.clip.r);
+            assert(fabsf(player.x(start+151.5f)-(player.clip.l+player.clip.r)*.5f)<1.f);
+            assert(start ? player.clip.l>1280 : player.clip.r<1280);
+        }
+    }
+    probe.copy.depth=false;
+    assert(!wide_scene(scene));
+    auto menu=view(st,false);
+    assert(menu.x(0)==(w-original_w)/2 && menu.x(W)-menu.x(0)==original_w);
+    if (!widescreen) return;
+
+    // Orthographic art, the race HUD and full-frame copies must follow
+    // different rules even though they all come through the quad path.
+    st.bp[0x20]=0;
+    st.bp[0x21]=((W-1)<<12)|(H-1);
+    st.bp[0x40]=6;
+    st.bp[0x41]=0x4bd;
+    st.proj[6]=1;
+    cmd.count=6;
+    TexData tex{};
+    auto overlay=[&](float l,float r,float t,float b) {
+        unsigned corners[]={0,1,2,2,1,3};
+        for (int i=0;i<6;++i) {
+            scene.verts[i].pos[0]=(corners[i]&1) ? r : l;
+            scene.verts[i].pos[1]=(corners[i]&2) ? b : t;
+        }
+        auto panel=view(st,true);
+        place_overlay(panel,scene,cmd,st,true,&tex);
+        return panel;
+    };
+    assert(overlay(-1,1,-1,1).span==original_w); // 2D title art
+    st.tex_is_efb[0]=1;
+    auto composite=overlay(-1,1,-1,1);
+    assert(composite.span==w && composite.offset==0);
+    st.tex_is_efb[0]=0;
+    assert(overlay(-.9f,-.7f,0,.1f).offset==0);
+    assert(overlay(.7f,.9f,0,.1f).offset==640);
+    assert(overlay(-.2f,.2f,0,.1f).offset==320);
+    tex.width=304;
+    tex.height=224;
+    auto border=overlay(0,1,0,1);
+    assert(border.border && border.span==w && border.offset==0);
+}
+
+int main(int argc,char **argv) {
+    bool widescreen=argc==2 && !std::strcmp(argv[1],"wide");
     for (int h : {1080,1296,1440}) {
         check_axis(h,1080);
         check_axis(h*4/3,1440);
+        check_axis(h*16/9,1920);
     }
 #ifdef __AVX2__
     test_blending();
 #endif
     check_worker_rows();
     check_shadow_span();
-    test_readback();
-    puts("Raster sampling, blending and full readback after compact output passed");
+    test_readback(widescreen);
+    printf("%s projection, filters and full readback passed\n",widescreen ? "16:9" : "4:3");
 }

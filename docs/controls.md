@@ -1,8 +1,10 @@
 # DualSense controls
 
-Hold the first controller's touchpad for one second to open **Port settings**. Use L1 and R1 to switch tabs, Up and Down to select a row, and Left, Right or Cross to change it. Circle or a touchpad press closes the menu. Changes save immediately. Restart the title to apply a different render resolution.
+Hold the first controller's touchpad for one second to open **Port settings**. Use L1 and R1 to switch tabs, Up and Down to select a row, and Left, Right or Cross to change it. Circle or a touchpad press closes the menu. Changes save immediately. Restart the title to apply changes to render resolution or widescreen.
 
-**Graphics** offers a 30, 60 or 120 fps cap and native 608×448, 720p, 900p, 1080p, 1296p or 1440p rendering. Start at native 448p and 60 fps. Higher settings increase CPU work. The 4:3 picture is centered on a 1920×1080 output. A 120 fps cap allows faster presentation if the display supports it. The current renderer does not generate intermediate game frames.
+**Graphics** offers a 30, 60 or 120 fps cap and native 448p, 720p, 900p, 1080p, 1296p or 1440p rendering. Start at native 448p and 60 fps. Higher settings increase CPU work. A 120 fps cap allows faster presentation if the display supports it. The current renderer does not generate intermediate game frames.
+
+**Widescreen** defaults to On (16:9), including on upgrades that have no saved widescreen preference. Each race camera shows more scenery on the left and right at the original vertical field of view. The kart and HUD retain their proportions. Menus and movies remain centered in 4:3. Choose Off (4:3) and restart to restore the original framing for races. At 1440p the internal race image is 2560×1440 in widescreen or 1920×1440 in 4:3. Both use 1920×1080 display output.
 
 **Anti-aliasing** and **Sharpness** each offer Off, Low and High. Both start off, apply immediately and save across launches. Anti-aliasing blends jagged edges in the final game image. Sharpness emphasizes local detail and skips edges that the anti-aliasing filter softened. The game HUD is part of that image. The port menu, debug panel and FPS counter draw afterward and stay unfiltered.
 

@@ -22,8 +22,8 @@ enum {
     PAD_L1 = 0x400, PAD_R1 = 0x800, PAD_CIRCLE = 0x2000,
     PAD_CROSS = 0x4000, PAD_TOUCH = 0x100000
 };
-enum { CAP, RESOLUTION, ANTI_ALIASING, SHARPNESS, COUNTER, DEBUG_INFO, LOGS, CLOSE_MENU };
-static const int graphics_rows[] = {CAP, RESOLUTION, ANTI_ALIASING, SHARPNESS, CLOSE_MENU};
+enum { CAP, RESOLUTION, WIDESCREEN, ANTI_ALIASING, SHARPNESS, COUNTER, DEBUG_INFO, LOGS, CLOSE_MENU };
+static const int graphics_rows[] = {CAP, RESOLUTION, WIDESCREEN, ANTI_ALIASING, SHARPNESS, CLOSE_MENU};
 static const int system_rows[] = {COUNTER, DEBUG_INFO, LOGS, CLOSE_MENU};
 static const int *const rows[] = {graphics_rows, system_rows};
 static const char *const levels[] = {"Off", "Low", "High"};
@@ -41,7 +41,7 @@ static int find_value(const int *values, int count, int n)
 void ui_init(Ui *ui, const char *ini_path)
 {
     *ui = (Ui){.ini_path = ini_path, .show_fps = 1, .target_fps = 60, .render_height = 448,
-               .anonymous_logs = 1};
+               .widescreen = 1, .anonymous_logs = 1};
     if (!ini_path) return;
     FILE *file = fopen(ini_path, "r");
     if (!file) return;
@@ -69,6 +69,7 @@ void ui_init(Ui *ui, const char *ini_path)
             if (!strcmp(key, "sharpness")) ui->sharpness = n;
         }
         if (n > 1) continue;
+        if (!strcmp(key, "widescreen")) ui->widescreen = n;
         if (!strcmp(key, "fps_counter")) ui->show_fps = n;
         if (!strcmp(key, "debug_info")) ui->show_debug = n;
         if (!strcmp(key, "anonymous_logs")) ui->anonymous_logs = n;
@@ -86,11 +87,11 @@ static int save_settings(const Ui *ui)
     if (!file) return 0;
     int written = fprintf(file,
         "# MKDD PS5. Hold the touchpad for one second to change settings.\n"
-        "frame_cap = %d\nrender_height = %d\n"
+        "frame_cap = %d\nrender_height = %d\nwidescreen = %d\n"
         "anti_aliasing = %d\nsharpness = %d\nfps_counter = %d\ndebug_info = %d\n"
         "# Set to 1 to send diagnostic reports over HTTP.\n"
         "anonymous_logs = %d\n",
-        ui->target_fps, ui->render_height, ui->anti_aliasing, ui->sharpness,
+        ui->target_fps, ui->render_height, ui->widescreen, ui->anti_aliasing, ui->sharpness,
         ui->show_fps, ui->show_debug, ui->anonymous_logs);
     int ok = fclose(file) == 0 && written >= 0;
 #if defined(_WIN32)
@@ -113,6 +114,7 @@ static void change(Ui *ui, int row, int step)
     switch (row) {
     case CAP: ui->target_fps = cycle(ui->target_fps, step, rates, COUNT(rates)); break;
     case RESOLUTION: ui->render_height = cycle(ui->render_height, step, heights, COUNT(heights)); break;
+    case WIDESCREEN: ui->widescreen = !ui->widescreen; break;
     case ANTI_ALIASING: ui->anti_aliasing = (ui->anti_aliasing + step + COUNT(levels)) % COUNT(levels); break;
     case SHARPNESS: ui->sharpness = (ui->sharpness + step + COUNT(levels)) % COUNT(levels); break;
     case COUNTER: ui->show_fps = !ui->show_fps; break;
@@ -308,6 +310,7 @@ static const char *value_text(const Ui *ui, int row, char *s, size_t len)
     case RESOLUTION:
         if (ui->render_height==448) return "Native 448p";
         snprintf(s, len, "%dp", ui->render_height); return s;
+    case WIDESCREEN: return ui->widescreen ? "On (16:9)" : "Off (4:3)";
     case ANTI_ALIASING: return levels[ui->anti_aliasing];
     case SHARPNESS: return levels[ui->sharpness];
     case COUNTER: return ui->show_fps ? "On" : "Off";
@@ -321,20 +324,23 @@ static void menu(Canvas c, const Ui *ui, const UiStats *stats)
 {
     enum { LEFT = 480, TOP = 200, W = 960, H = 680, X = LEFT + 36, ROW_W = W - 72 };
     static const char *const names[] = {
-        "Frame rate cap", "Render resolution", "Anti-aliasing", "Sharpness",
+        "Frame rate cap", "Render resolution", "Widescreen", "Anti-aliasing", "Sharpness",
         "FPS counter", "Debug info", "Send anonymous logs"
     };
     _Static_assert(COUNT(names) == CLOSE_MENU, "Missing settings label");
-    int restart = stats->active_height && stats->active_height != ui->render_height;
+    int resolution = stats->active_height && stats->active_height != ui->render_height;
+    int aspect = stats->active_widescreen != ui->widescreen;
     const char *hint = ui->save_failed ? "Settings could not be saved"
-                     : restart ? "Render resolution applies after restarting the game"
+                     : resolution && aspect ? "Restart to apply the new resolution and aspect ratio"
+                     : resolution ? "Restart to apply the new render resolution"
+                     : aspect ? "Restart to apply the widescreen setting"
                      : "PS5 port only - the game's own settings are unchanged";
     fill(c, LEFT, TOP, W, H, 0xff182050);
     fill(c, LEFT + 4, TOP + 4, W - 8, 90, band);
     fill(c, LEFT + 4, TOP + 94, W - 8, H - 98, 0xffd6d9e0);
     label(c, X, TOP + 60, 32, white, "Port settings");
     label(c, X + ROW_W - ui_label_width(17, hint), TOP + 59, 17,
-          restart || ui->save_failed ? 0xffffd678 : 0xffbec8f0, hint);
+          resolution || aspect || ui->save_failed ? 0xffffd678 : 0xffbec8f0, hint);
 
     for (int i = 0; i < 2; ++i) {
         int kx = X + i * (ROW_W - 54);
@@ -344,18 +350,21 @@ static void menu(Canvas c, const Ui *ui, const UiStats *stats)
         rounded(c, tx, TOP + 112, 370, 50, 8, ui->tab == i ? action : value_bg);
         center(c, tx + 185, TOP + 145, 22, ui->tab == i ? white : ink, i ? "System" : "Graphics");
     }
+    int row_h = ui->tab ? 60 : 46;
+    int inset = ui->tab ? 8 : 5;
     for (int i = 0; rows[ui->tab][i] != CLOSE_MENU; ++i) {
-        int row = rows[ui->tab][i], y = TOP + 184 + 69 * i;
-        if (ui->row == i) rounded(c, X - 5, y - 5, ROW_W + 10, 70, 15, highlight);
-        rounded(c, X, y, ROW_W, 60, 10, 0xfff7f8fa);
-        label(c, X + 22, y + 39, 25, ink, names[row]);
+        int row = rows[ui->tab][i], y = TOP + 184 + (row_h + 9) * i;
+        int mid = y + row_h / 2;
+        if (ui->row == i) rounded(c, X - 5, y - 5, ROW_W + 10, row_h + 10, 15, highlight);
+        rounded(c, X, y, ROW_W, row_h, 10, 0xfff7f8fa);
+        label(c, X + 22, mid + 9, 25, ink, names[row]);
         int vx = X + ROW_W - 266;
-        rounded(c, vx, y + 8, 252, 44, 8, value_bg);
+        rounded(c, vx, y + inset, 252, row_h - 2 * inset, 8, value_bg);
         char value[24];
-        center(c, vx + 126, y + 38, 23, ink, value_text(ui, row, value, sizeof value));
+        center(c, vx + 126, mid + 8, 23, ink, value_text(ui, row, value, sizeof value));
         if (ui->row == i) {
-            center(c, vx + 20, y + 38, 23, ink, "<");
-            center(c, vx + 232, y + 38, 23, ink, ">");
+            center(c, vx + 20, mid + 8, 23, ink, "<");
+            center(c, vx + 232, mid + 8, 23, ink, ">");
         }
     }
 
@@ -363,12 +372,15 @@ static void menu(Canvas c, const Ui *ui, const UiStats *stats)
     if (!ui->tab) {
         int selected = graphics_rows[ui->row];
         int limited = ui->target_fps > (int)stats->display_hz;
-        snprintf(status, sizeof status, "Current render size    %dp        Display    %u Hz%s",
-                 stats->active_height, stats->display_hz, limited ? "  (limits frame rate)" : "");
+        snprintf(status, sizeof status, "Current render size    %dp  %s        Display    %u Hz%s",
+                 stats->active_height, stats->active_widescreen ? "16:9" : "4:3",
+                 stats->display_hz, limited ? "  (limits frame rate)" : "");
         center(c, WIDTH / 2, TOP + 481, 21, band, status);
         const char *help = selected == ANTI_ALIASING ? "Smooths jagged edges. Changes apply immediately."
                          : selected == SHARPNESS ? "Makes fine details stand out. Changes apply immediately."
+                         : selected == WIDESCREEN ? "16:9 shows more of the track on both sides. Restart to apply."
                          : selected == RESOLUTION ? "Restart the game to apply a new render resolution."
+                         : selected == CLOSE_MENU ? "Return to the game."
                          : "The frame rate cap changes display timing without changing game speed.";
         center(c, WIDTH / 2, TOP + 509, 19, ink, help);
     } else {
@@ -409,7 +421,8 @@ void ui_draw(const Ui *ui, uint32_t *pixels, int stride, const UiStats *stats)
         char fps[11];
         snprintf(fps, sizeof fps, "FPS %.1f", stats->gx_fps);
         const char *lines[] = {fps};
-        hud_panel(c, WIDTH - 24 - 128, 128, 1, lines);
+        // Leave space for the player badge at the upper-right of the grid.
+        hud_panel(c, WIDTH - 24 - 128 - (stats->wide_frame ? 144 : 0), 128, 1, lines);
     }
     if (ui->show_debug) {
         char stage[34], pc[34], timing[34], graphics[34], pads[34], logs[34], game[34];
@@ -423,6 +436,7 @@ void ui_draw(const Ui *ui, uint32_t *pixels, int stride, const UiStats *stats)
                  stats->pad_mask & 4 ? "ON" : "--", stats->pad_mask & 8 ? "ON" : "--");
         snprintf(logs, sizeof logs, "LOGS   %.26s", stats->log_status ? stats->log_status : "OFF");
         const char *lines[] = {stage, pc, game, timing, graphics, pads, logs};
-        hud_panel(c, 24, 420, COUNT(lines), lines);
+        // Leave the position indicator visible when it moves to the left edge.
+        hud_panel(c, stats->wide_frame ? 340 : 24, 420, COUNT(lines), lines);
     }
 }

@@ -76,6 +76,8 @@ def build(config, guest):
     # Reuse Pokopia's PS5 heap, libc and pthread shims. Direct VideoOut needs
     # neither a Vulkan driver nor AGC stubs. Pull SDK imports only when used.
     wraps = [flag for flag in recipe["flags"] if flag.startswith(("--wrap=", "--defsym="))]
+    if guest:
+        wraps.append("--wrap=fn_8000A260")  # GM4E01 camera frustum in guest/bridge.cpp
     linked = WORK / "mkdd.elf"
     converted = WORK / "eboot.elf"
     args = ["-m", "elf_x86_64", "-pie", "--eh-frame-hdr", "-z", "max-page-size=0x4000",

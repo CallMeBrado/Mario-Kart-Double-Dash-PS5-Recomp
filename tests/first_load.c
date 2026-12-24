@@ -226,7 +226,7 @@ int main(int argc, char **argv) {
     printf("Mean VI %.2f Hz, mean GX %.2f fps at %u Hz output target\n",
            rate,elapsed>0 ? gx/elapsed : 0,hz);
     int ok=gx>5 && vi>5 && visible>500 && rate>56 && rate<63 &&
-           screen[24*1920+24]==0xff585858;
+           (screen[24*1920+24]==0xff585858 || screen[24*1920+340]==0xff585858);
     if (ports>1 && seconds>=30 && !players_at) {
         fprintf(stderr,"Failed to recognize the player selection screen\n");
         ok=0;

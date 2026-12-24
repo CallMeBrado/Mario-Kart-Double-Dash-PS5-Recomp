@@ -39,6 +39,7 @@ static void test_menu(Ui *ui, const char *path)
     ui_init(ui, path);
     assert(!ui->open && ui->show_fps && !ui->show_debug && !ui->anonymous_logs);
     assert(ui->target_fps == 60 && ui->render_height == 448);
+    assert(ui->widescreen);
     assert(ui->anti_aliasing == 0 && ui->sharpness == 0);
     assert(!input(ui, CROSS));
     tap(ui, TOUCH);
@@ -57,6 +58,17 @@ static void test_menu(Ui *ui, const char *path)
         assert(ui->render_height == heights[i]);
     }
     tap(ui, DOWN);
+    assert(input(ui, CROSS) && !ui->widescreen);
+    us += 500000;
+    assert(input(ui, CROSS) && !ui->widescreen);
+    input(ui, 0);
+    Ui saved;
+    ui_init(&saved, path);
+    assert(!saved.widescreen && saved.render_height == 1296 && saved.target_fps == 120);
+    assert(!saved.anonymous_logs);
+    tap(ui, LEFT);
+    assert(ui->widescreen);
+    tap(ui, DOWN);
     assert(input(ui, CROSS) && ui->anti_aliasing == 1);
     us += 500000;
     assert(input(ui, CROSS) && ui->anti_aliasing == 1);
@@ -74,12 +86,11 @@ static void test_menu(Ui *ui, const char *path)
     assert(!ui->sharpness);
     tap(ui, CROSS);
     assert(ui->sharpness == 1 && ui->anti_aliasing == 2 && !ui->save_failed);
-    Ui saved;
     ui_init(&saved, path);
-    assert(saved.anti_aliasing == 2 && saved.sharpness == 1);
+    assert(saved.widescreen && saved.anti_aliasing == 2 && saved.sharpness == 1);
     assert(!saved.anonymous_logs);
     tap(ui, DOWN);
-    assert(ui->row == 4);
+    assert(ui->row == 5);
     tap(ui, DOWN);
     assert(ui->row == 0);
     tap(ui, R1);
@@ -114,37 +125,63 @@ static void test_menu(Ui *ui, const char *path)
     assert(!ui->open);
 }
 
+static int restart_warning(const uint32_t *p)
+{
+    for (int y = 210; y < 280; ++y)
+        for (int x = 740; x < 1410; ++x)
+            if (p[y * STRIDE + x] == 0xffffd678) return 1;
+    return 0;
+}
+
 static void test_draw(void)
 {
     static uint32_t fb[H + 2][STRIDE];
     uint32_t *p = fb[1];
     Ui ui;
     ui_init(&ui, NULL);
-    UiStats stats = {119.9f, 60.f, 5, 120, "Test boot", 0x80003154, 1080, "Off", 59.9f, 32000};
+    UiStats stats = {119.9f, 60.f, 5, 120, "Test boot", 0x80003154, 1080, "Off", 59.9f, 32000, 1, 0};
+    ui.render_height = stats.active_height;
     ui_draw(&ui, p, STRIDE, &stats);
     assert(p[24 * STRIDE + 24] == 0);
     assert(p[24 * STRIDE + 1920 - 24 - 128] == 0xff585858);
     open_menu(&ui);
     ui.show_debug = 1;
+    stats.wide_frame = 1;
+    ui_draw(&ui, p, STRIDE, &stats);
+    assert(p[24 * STRIDE + 340] == 0xff585858 && p[24 * STRIDE + 24] == 0);
+    assert(p[24 * STRIDE + 1920 - 24 - 128 - 144] == 0xff585858);
+    stats.wide_frame = 0;
     ui_draw(&ui, p, STRIDE, &stats);
     assert(p[24 * STRIDE + 24] == 0xff585858);
     assert(p[220 * STRIDE + 500] == 0xff263480);
+    assert(!restart_warning(p));
     /* The label area stops 600 px from its origin. Leave space for arrows. */
+    assert(ui_label_width(25, "Widescreen") < 600);
+    assert(ui_label_width(23, "On (16:9)") < 180);
+    assert(ui_label_width(23, "Off (4:3)") < 180);
     assert(ui_label_width(25, "Anti-aliasing") < 600);
     assert(ui_label_width(25, "Sharpness") < 600);
     assert(ui_label_width(23, "High") < 180);
     assert(ui_label_width(23, "Low") < 180);
     assert(ui_label_width(19, "The frame rate cap changes display timing without changing game speed.") < 888);
-    assert(ui_label_width(21, "Current render size    1440p        Display    60 Hz  (limits frame rate)") < 888);
+    assert(ui_label_width(19, "16:9 shows more of the track on both sides. Restart to apply.") < 888);
+    assert(ui_label_width(21, "Current render size    1440p  16:9        Display    60 Hz  (limits frame rate)") < 888);
     tap(&ui, DOWN);
-    tap(&ui, DOWN);
-    tap(&ui, LEFT);
-    ui_draw(&ui, p, STRIDE, &stats);
-    assert(p[(200 + 184 + 69 * 2 - 3) * STRIDE + 960] == 0xff00a8ff);
     tap(&ui, DOWN);
     tap(&ui, RIGHT);
     ui_draw(&ui, p, STRIDE, &stats);
-    assert(p[(200 + 184 + 69 * 3 - 3) * STRIDE + 960] == 0xff00a8ff);
+    assert(!ui.widescreen && restart_warning(p));
+    assert(p[(200 + 184 + 55 * 2 - 3) * STRIDE + 960] == 0xff00a8ff);
+    tap(&ui, CROSS);
+    tap(&ui, DOWN);
+    tap(&ui, LEFT);
+    ui_draw(&ui, p, STRIDE, &stats);
+    assert(ui.widescreen && !restart_warning(p));
+    assert(p[(200 + 184 + 55 * 3 - 3) * STRIDE + 960] == 0xff00a8ff);
+    tap(&ui, DOWN);
+    tap(&ui, RIGHT);
+    ui_draw(&ui, p, STRIDE, &stats);
+    assert(p[(200 + 184 + 55 * 4 - 3) * STRIDE + 960] == 0xff00a8ff);
     tap(&ui, R1);
     ui_draw(&ui, p, STRIDE, &stats);
     assert(ui_label_width(60, "AAA") == 123);
@@ -163,15 +200,24 @@ int main(int argc, char **argv)
     }
     Ui ui;
     ui_init(&ui, NULL);
-    assert(ui.anonymous_logs && !ui.anti_aliasing && !ui.sharpness);
+    assert(ui.widescreen && ui.anonymous_logs && !ui.anti_aliasing && !ui.sharpness);
     ui_init(&ui, argv[1]);
-    assert(ui.anonymous_logs);
+    assert(ui.widescreen && ui.anonymous_logs);
     FILE *file = fopen(argv[1], "wx");
     if (!file) {
         fprintf(stderr, "Use an unused path for test settings.\n");
         return 2;
     }
-    fputs("render_height=999\nframe_cap=121\nanti_aliasing=3\nsharpness=3\n"
+    /* Existing settings from before widescreen default to 16:9. */
+    fputs("render_height=1440\nframe_cap=60\nanti_aliasing=1\nsharpness=2\nanonymous_logs=0\n", file);
+    assert(!fclose(file));
+    ui_init(&ui, argv[1]);
+    assert(ui.widescreen && ui.render_height == 1440 && ui.target_fps == 60);
+    assert(ui.anti_aliasing == 1 && ui.sharpness == 2 && !ui.anonymous_logs);
+    file = fopen(argv[1], "w");
+    assert(file);
+    fputs("widescreen=2\nwidescreen=-1\nwidescreen=0bad\n"
+          "render_height=999\nframe_cap=121\nanti_aliasing=3\nsharpness=3\n"
           "anti_aliasing=-1\nsharpness=-2\nanti_aliasing=1bad\nsharpness=2.5\n"
           "anonymous_logs=1bad\nanonymous_logs=-1\n"
           "anonymous_logs=100000\nfps_counter=5\ndebug_info=2\n", file);

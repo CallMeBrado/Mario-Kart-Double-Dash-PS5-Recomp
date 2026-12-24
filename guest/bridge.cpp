@@ -13,6 +13,22 @@
 uint32_t boot_load(const char *);
 extern std::atomic<uint32_t> g_vi_retrace_count;
 static std::atomic<unsigned> frames;
+static bool wide_camera;
+
+// GM4E01 KartCam calls J3DUClipper::calcViewFrustum to decide which
+// karts and scenery to submit. Expand its horizontal planes by the same
+// ratio as the rasterizer. Restore the aspect before the camera uses it
+// again so the world projection and the vertical FOV stay unchanged.
+extern "C" void __real_fn_8000A260(CPU *cpu);
+extern "C" void __wrap_fn_8000A260(CPU *cpu) {
+    if (!wide_camera) return __real_fn_8000A260(cpu);
+    const uint32_t aspect=cpu->r[3]+0x50;
+    const uint32_t saved=LD32(aspect);
+    STF32(aspect,LDF32(aspect)*(4.0/3.0));
+    __real_fn_8000A260(cpu);
+    ST32(aspect,saved);
+}
+
 namespace gx {
 uint32_t present_count() { return frames.load(); }
 }
@@ -74,11 +90,12 @@ static std::unique_ptr<gx::Batch> latest() {
     return std::move(feed.pending);
 }
 
-int guest_boot(const char *image, const char *data_dir, int height) {
+int guest_boot(const char *image, const char *data_dir, int height, int widescreen) {
     g_save_dir = data_dir;
     for (auto &flag : g_log_enabled) flag = false;
     mem_init();
-    raster::configure(height);
+    wide_camera=widescreen;
+    raster::configure(height,widescreen);
     timing_init();
     clock_set_scale(1.0);
     uint32_t entry = boot_load(image);
@@ -101,11 +118,11 @@ void guest_set_pads(const AppPad pads[4]) {
     for (int i = 0; i < 4; ++i) pad_set_state(i, game_pad(pads[i]));
 }
 
-void guest_update(const AppPad pads[4], uint32_t *pixels, int stride, int aa, int sharpness) {
+int guest_update(const AppPad pads[4], uint32_t *pixels, int stride, int aa, int sharpness) {
     if (pads) guest_set_pads(pads);
     auto batch=latest();
     if (batch && raster::submit(*batch,true,feed.render_plan.get())) ++frames;
-    if (frames.load()) raster::present(pixels,stride,{aa,sharpness});
+    return frames.load() && raster::present(pixels,stride,{aa,sharpness});
 }
 void guest_shutdown() {
     feed.stopping.store(true);

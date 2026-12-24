@@ -89,6 +89,7 @@ void app_init(const char *game_dir, const char *data_dir, unsigned hz) {
     snprintf(app.log, sizeof app.log, "%s/boot.log", data_dir);
     ui_init(&app.ui, app.ini);
     app.stats.active_height = app.ui.render_height;
+    app.stats.active_widescreen = app.ui.widescreen;
     app.stats.display_hz = hz;
     // Leave the setup service completely dormant on a normal launch.
     if (!setup_valid_disc(app.image)) {
@@ -171,7 +172,8 @@ static int grid_steer(const uint32_t *pixels,int stride,int previous) {
 static void grid_drive(const uint32_t *pixels,int stride,uint64_t now) {
     // The first speedometer segment changes from grey to green at speed.
     // Track that time separately so idling at a wall is visible in results.
-    uint32_t bar=pixels[950*stride+1415];
+    int edge=app.stats.active_widescreen ? 240 : 0;
+    uint32_t bar=pixels[950*stride+1415+edge];
     unsigned green=(bar>>8)&255;
     if (green>150 && green>((bar>>16)&255)+60) {
         if (app.menu.measure) app.menu.moving+=now-app.menu.last;
@@ -190,9 +192,10 @@ static void grid_drive(const uint32_t *pixels,int stride,uint64_t now) {
 
 // Single-player TIME at top right and green LAP at bottom left, before overlays.
 static bool race_hud(const uint32_t *pixels,int stride) {
-    if (menu_yellow(pixels,stride,1120,1235)<120) return false;
+    int edge=app.stats.active_widescreen ? 240 : 0;
+    if (menu_yellow(pixels,stride,1120+edge,1235+edge)<120) return false;
     unsigned green=0;
-    for (int y=943;y<1000;y+=3) for (int x=308;x<432;x+=3) {
+    for (int y=943;y<1000;y+=3) for (int x=308-edge;x<432-edge;x+=3) {
         uint32_t p=pixels[y*stride+x];
         unsigned r=(p>>16)&255,g=(p>>8)&255;
         if (r>100 && g>185 && g>r+35 && (p&255)<120) ++green;
@@ -309,7 +312,9 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
     if (app.stage==LOADING && !app.booted) {
         if (app.test_start) app.test_time=now;
         record("Starting game");
-        app.sound = guest_boot(app.image, app.data, app.stats.active_height);
+        record(app.stats.active_widescreen ? "Aspect 16:9" : "Aspect 4:3");
+        app.sound = guest_boot(app.image, app.data, app.stats.active_height,
+                               app.stats.active_widescreen);
         app.booted = app.sound>=0;
         if (!app.booted) app.stage=FAILED;
         record(!app.booted ? "Bad entry" : app.sound ? "Guest started with audio" : "Guest started silently");
@@ -330,8 +335,8 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
         // The filter benchmark has the same inputs as the short race.
         // Never write its temporary choices to the UI or settings file.
         bool filters=app.menu.active && app.menu.filters;
-        guest_update(frame_input,dst,stride,filters ? 2 : app.ui.anti_aliasing,
-                     filters ? 2 : app.ui.sharpness);
+        app.stats.wide_frame=guest_update(frame_input,dst,stride,
+            filters ? 2 : app.ui.anti_aliasing,filters ? 2 : app.ui.sharpness);
         vi = guest_retraces();
         gx = guest_presented();
         if (app.menu.active) menu_progress(dst,stride,now,vi,gx);

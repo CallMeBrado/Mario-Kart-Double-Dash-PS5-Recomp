@@ -5,7 +5,7 @@
 extern "C" {
 #endif
 /* Boot starts the game's own threads and the NTSC clock once per process. */
-int guest_boot(const char *image, const char *data_dir, int height);
+int guest_boot(const char *image, const char *data_dir, int height, int widescreen);
 unsigned guest_retraces(void);
 unsigned guest_submitted(void);
 unsigned guest_presented(void);
@@ -16,8 +16,9 @@ void guest_set_pads(const AppPad pads[4]);
 /* Called on the UI thread only after a successful boot. */
 int ps5_capture_pad(int captured);
 #endif
-/* NULL pads means that a platform poller is the sole input writer. */
-void guest_update(const AppPad pads[4], uint32_t *pixels, int stride, int aa, int sharpness);
+/* NULL pads means that a platform poller is the sole input writer.
+   Returns 1 while displaying an expanded race frame. */
+int guest_update(const AppPad pads[4], uint32_t *pixels, int stride, int aa, int sharpness);
 void guest_shutdown(void);
 #ifdef __cplusplus
 }

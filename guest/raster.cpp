@@ -17,7 +17,7 @@ using namespace gx;
 using std::clamp;
 using std::min;
 using std::max;
-static int w, h;
+static int w, h, original_w, output_w;
 static std::vector<uint32_t> color, front;
 static std::vector<float> depth;
 static std::unordered_map<uint32_t, std::shared_ptr<TexData>> textures;
@@ -25,11 +25,11 @@ static std::unordered_map<uint32_t, unsigned> copies;
 static unsigned frame;
 static std::vector<int> xs;
 static constexpr int W = 608, H = 448;
-// The output selects 1440 x 1080 nearest-neighbour samples from a 4:3
-// picture. For a self-contained frame, retain every row and column
+// For a self-contained frame, retain every row and column
 // sampled by the display or any intermediate texture copy. The original
 // projection and exact high-resolution sample centres stay unchanged.
-static constexpr int output_w=1440, output_h=1080;
+static constexpr int screen_w=1920, standard_w=1440, output_h=1080;
+static constexpr int max_width=2560, max_height=1440;
 struct Axis {
     std::vector<float> center;
     std::vector<int> lower, output;
@@ -59,7 +59,7 @@ struct Axis {
     }
 };
 static Axis columns,rows;
-static bool visible_only, front_visible, clean=true;
+static bool visible_only, front_visible, front_wide, clean=true;
 static EfbCopyCmd pending_clear{};
 static inline float sample_x(int i) { return visible_only ? columns.center[i] : i+.5f; }
 static inline float sample_y(int i) { return visible_only ? rows.center[i] : i+.5f; }
@@ -70,17 +70,23 @@ static void map_bounds(int& x0,int& x1,int& y0,int& y1) {
 }
 static void start_workers();
 
-void configure(int height) {
-    visible_only=front_visible=false;
+void configure(int height,bool widescreen) {
+    visible_only=front_visible=front_wide=false;
     clean=true;
     pending_clear={};
     h = height;
-    w = h==H ? W : h * 4 / 3;
+    original_w = h==H ? W : h*4/3;
+    // Retain the native pixel aspect at 448p. Round to an AVX2 group.
+    w = widescreen ? ((original_w*4/3+7)&~7) : original_w;
+    output_w = widescreen ? screen_w : standard_w;
     color.assign(w*h, 0xff000000);
     front = color;
     depth.assign(w*h, 16777215.f);
-    xs.resize(1440);
-    for (int i=0; i<1440; ++i) xs[i] = (2*i+1)*w/2880;
+    xs.resize(output_w);
+    // Centre scanout at the original sample pitch. At native resolution
+    // 608 * 4/3 is fractional and the padded edge columns aren't displayed.
+    for (int i=0; i<output_w; ++i)
+        xs[i]=((2*i+1-output_w)*original_w+standard_w*w)/(2*standard_w);
     columns.configure(w,output_w);
     rows.configure(h,output_h);
     start_workers();
@@ -103,7 +109,8 @@ static inline void map_row(uint32_t *dst,int y) {
 // Retain three unfiltered rows per worker. Reading from the front buffer
 // avoids cross-worker dependencies, including at the boundaries of strips.
 static void filter_rows(uint32_t *out,int stride,int first,int last,post::Settings filters) {
-    uint32_t lines[3][output_w+2];
+    const int pad=(screen_w-output_w)/2;
+    uint32_t lines[3][screen_w+2];
     auto read=[](uint32_t *line,int y) {
         map_row(line,y);
         line[-1]=line[0];
@@ -115,26 +122,122 @@ static void filter_rows(uint32_t *out,int stride,int first,int last,post::Settin
     out+=first*stride;
     for (int y=first;y<last;++y,out+=stride) {
         read(next,min(y+1,output_h-1));
-        std::fill_n(out,240,0xff000000);
-        post::row(out+240,prev,cur,next,output_w,filters);
-        std::fill_n(out+1680,240,0xff000000);
+        std::fill_n(out,pad,0xff000000);
+        post::row(out+pad,prev,cur,next,output_w,filters);
+        std::fill_n(out+pad+output_w,pad,0xff000000);
         std::swap(prev,cur);
         std::swap(cur,next);
     }
 }
 
 static void present_rows(uint32_t *out, int stride, int first, int last) {
+    const int pad=(screen_w-output_w)/2;
     out += first*stride;
     for (int y=first; y<last; ++y, out += stride) {
-        std::fill_n(out, 240, 0xff000000);
-        map_row(out+240,y);
-        std::fill_n(out+1680, 240, 0xff000000);
+        std::fill_n(out,pad,0xff000000);
+        map_row(out+pad,y);
+        std::fill_n(out+pad+output_w,pad,0xff000000);
     }
 }
 
 struct Point { float x, y, z, iw; };
 struct Sample { const TexData *image; unsigned coord, mode; };
 struct Bounds { int l, t, r, b; };
+
+// A camera has the same focal length in pixels in either mode. Place its
+// centre in the wider viewport and admit the extra geometry at both edges.
+// Only screen-covering effects use the entire width as their pixel scale.
+struct View {
+    Bounds clip;
+    int span;
+    float offset;
+    bool border=false;
+    float x(float gx) const { return gx*span/W+offset; }
+};
+
+// The race renderer probes depth after drawing the sky for each camera.
+// Title art, movies and the 3D models in menu windows stay in a 4:3 frame.
+static bool wide_scene(const Batch &batch) {
+    if (w==original_w) return false;
+    for (auto &c:batch.cmds) {
+        if (c.type!=CmdType::EfbCopy || !c.copy.depth || c.copy.to_xfb) continue;
+        auto &cc=c.copy;
+        if ((cc.src_w==2 && cc.src_h==2) || (cc.src_w==W && cc.src_h==H)) return true;
+    }
+    return false;
+}
+static bool scene_wide; // Only submit and its workers. The feed computes its own.
+
+static View view(const PixelState& st,bool expanded) {
+    auto bp=st.bp;
+    int ox=(bp[0x59]&1023)*2, oy=((bp[0x59]>>10)&1023)*2;
+    int l=int((bp[0x20]>>12)&2047)-ox, r=int((bp[0x21]>>12)&2047)+1-ox;
+    int span=expanded ? w : original_w;
+    int pad=(w-span)/2;
+    auto sy=[&](int n) {return (n-oy)*h/H;};
+    Bounds clip{max(0,l*span/W+pad),max(0,sy(bp[0x20]&2047)),
+                min(w,r*span/W+pad),min(h,sy((bp[0x21]&2047)+1))};
+    // Split-screen name tags use a full-screen orthographic viewport
+    // and the scissor of the player whose camera projected the tag.
+    float centre=st.proj[6] ? (l+r)*.5f : st.viewport[3]-ox;
+    float offset=(w-original_w)*.5f;
+    if (expanded) offset+=(centre-W*.5f)*original_w/(3*W);
+    return {clip,original_w,offset};
+}
+
+static bool screen_effect(const Batch& batch,const Cmd& cmd,const PixelState& st,
+                          bool textured) {
+    if (textured && std::none_of(st.tex_is_efb,st.tex_is_efb+8,[](uint8_t v){return v;}))
+        return false;
+    // Only full-screen clears, tints and EFB composites. Allow neither a
+    // logo nor the large START banner to change shape.
+    auto p=st.proj;
+    for (unsigned j=0;j<6;++j) {
+        auto a=batch.verts[batch.indices[cmd.first+j]].pos;
+        if (fabsf(fabsf(p[0]*a[0]+p[1])-1.f)>.001f ||
+            fabsf(fabsf(p[2]*a[1]+p[3])-1.f)>.001f) return false;
+    }
+    return true;
+}
+
+// The race HUD uses dithered, alpha-blended sprites. Keep the lap counter,
+// position, speedometer and timer at their original distance from the outer
+// edges. Leave the shared map, banners and per-camera tags on their anchors.
+static void place_overlay(View& camera,const Batch& batch,const Cmd& cmd,
+                          const PixelState& st,bool textured,const TexData *image) {
+    if (screen_effect(batch,cmd,st,textured)) {
+        camera.span=w;
+        camera.offset=0;
+        return;
+    }
+    auto bp=st.bp;
+    if (!textured || (bp[0x40]&31)!=6 ||
+        camera.clip.l || camera.clip.r!=w || camera.clip.t || camera.clip.b!=h) return;
+    // The two layers of a split-screen player badge at the starting grid
+    // use the banner blend mode but belong at the outer corners.
+    bool badge=(bp[0x41]&0xfff)==0x4b9 && image &&
+        ((image->width==88 && image->height==48) || (image->width==64 && image->height==32));
+    if ((bp[0x41]&0xfef)!=0x4ad && !badge) return;
+    auto p=st.proj;
+    float left=p[0]*batch.verts[batch.indices[cmd.first]].pos[0]+p[1],right=left;
+    for (unsigned i=1;i<6;++i) {
+        float x=p[0]*batch.verts[batch.indices[cmd.first+i]].pos[0]+p[1];
+        left=min(left,x);
+        right=max(right,x);
+    }
+    float centre=(left+right)*.5f;
+    // The fourth view in a three-player race has a transparent frame
+    // covering the lower-right quadrant. Its course logo is a separate draw.
+    if (image && image->width==W/2 && image->height==H/2 &&
+        fabsf(left)<.01f && fabsf(right-1.f)<.01f) {
+        camera.span=w;
+        camera.offset=0;
+        camera.border=true;
+        return;
+    }
+    if (fabsf(centre)>(badge ? .75f : .25f))
+        camera.offset+=copysignf(original_w/6.f,centre);
+}
 
 // The assignment stays fixed through a run of draws, including the clear.
 struct RowBands {
@@ -281,7 +384,7 @@ static void span(uint32_t *dst, int count, uint32_t src, unsigned bm) {
 // Group identical nearest-neighbour samples in both directions. The movie
 // uses three video planes and the race uses repeated full-screen depth
 // masks. At 1440p one source texel can cover 40 destination pixels.
-static bool sprite(const Batch& batch,const Cmd& cmd,const PixelState& st,Bounds box,
+static bool sprite(const Batch& batch,const Cmd& cmd,const PixelState& st,Bounds box,View view,
                    const Sample *sampler,int stages,const Tev &tev,bool flat,uint32_t solid) {
     const auto *bp=st.bp;
     if (!st.proj[6] || cmd.count!=6 ||
@@ -295,7 +398,7 @@ static bool sprite(const Batch& batch,const Cmd& cmd,const PixelState& st,Bounds
         auto &b=batch.verts[batch.indices[cmd.first+i]];
         vertices[i]=&b;
         if (memcmp(b.col,a.col,sizeof b.col) || b.pos[2]!=a.pos[2]) return false;
-        x[i]=(vp[3]-ox+vp[0]*(p[0]*b.pos[0]+p[1]))*w/W;
+        x[i]=view.x(vp[3]-ox+vp[0]*(p[0]*b.pos[0]+p[1]));
         y[i]=(vp[4]-oy+vp[1]*(p[2]*b.pos[1]+p[3]))*h/H;
         if (!(fabsf(x[i])<1e6f && fabsf(y[i])<1e6f)) return false;
     }
@@ -352,7 +455,7 @@ static bool sprite(const Batch& batch,const Cmd& cmd,const PixelState& st,Bounds
     struct Plane {
         int slot;
         const uint32_t *pixels;
-        int columns[1920], rows[1440];
+        int columns[max_width], rows[max_height];
     } planes[3];
     int active=0;
     for (int k=0; !flat && k<stages; k++) {
@@ -369,8 +472,17 @@ static bool sprite(const Batch& batch,const Cmd& cmd,const PixelState& st,Bounds
             if (uv(i)[2]!=1.f || uv(i)[0]!=(x[i]==x[left]?u0:u1) ||
                 uv(i)[1]!=(y[i]==y[top]?v0:v1)) return false;
         float du=(u1-u0)/(x[right]-x[left]), dv=(v1-v0)/(y[bottom]-y[top]);
-        for (int j=x0;j<x1;++j)
-            plane.columns[j]=wrap(u0+(sample_x(j)-x[left])*du,s.image->width,s.mode&3);
+        for (int j=x0;j<x1;++j) {
+            float u=u0+(sample_x(j)-x[left])*du;
+            if (view.border) {
+                // Keep rounded corners at their original size, extending
+                // only the constant middle column of the spectator mask.
+                float edge=u<.5f ? 0.f : 1.f;
+                u=edge+(u-edge)*(4.f/3.f);
+                u=edge==0.f ? min(u,.5f) : max(u,.5f);
+            }
+            plane.columns[j]=wrap(u,s.image->width,s.mode&3);
+        }
         for (int i=y0;i<y1;++i)
             plane.rows[i]=wrap(v0+(sample_y(i)-y[top])*dv,s.image->height,(s.mode>>2)&3)*s.image->width;
     }
@@ -446,17 +558,9 @@ struct Triangle {
     Bounds box;
 };
 
-static Bounds scissor(const uint32_t *bp) {
-    int ox=(bp[0x59]&1023)*2, oy=((bp[0x59]>>10)&1023)*2;
-    auto sx=[&](int n) {return (n-ox)*w/W;};
-    auto sy=[&](int n) {return (n-oy)*h/H;};
-    return {max(0,sx((bp[0x20]>>12)&2047)),max(0,sy(bp[0x20]&2047)),
-            min(w,sx(((bp[0x21]>>12)&2047)+1)),min(h,sy((bp[0x21]&2047)+1))};
-}
-
-
 template<class Emit>
-static void project(const Batch &batch, const Cmd &cmd, Bounds box, Emit emit) {
+static void project(const Batch &batch, const Cmd &cmd, View view, Emit emit) {
+    auto box=view.clip;
     const auto &st=batch.states[cmd.state];
     const auto *bp=st.bp;
     const float *p=st.proj, *vp=st.viewport;
@@ -481,7 +585,7 @@ static void project(const Batch &batch, const Cmd &cmd, Bounds box, Emit emit) {
                 float z=persp ? a[2] : 1.f;
                 if (persp && z>=-0.0001f) { clipped=true; break; }
                 float iw=persp ? -1.f/z : 1.f;
-                float x=(vp[3]-ox+vp[0]*(p[0]*a[0]+p[1]*z)*iw)*w/W;
+                float x=view.x(vp[3]-ox+vp[0]*(p[0]*a[0]+p[1]*z)*iw);
                 float y=(vp[4]-oy+vp[1]*(p[2]*a[1]+p[3]*z)*iw)*h/H;
                 if (!(fabsf(x)<1e7f && fabsf(y)<1e7f)) {clipped=true; break;}
                 u[j]={x,y,min(vp[5],16777215.f)+vp[2]*(p[4]*a[2]+p[5])*iw,iw};
@@ -518,6 +622,7 @@ struct Prepared {
     std::deque<GpuVertex> clipped;
 
     void build(const Batch &batch,size_t first,size_t last,unsigned lanes) {
+        const bool expanded=wide_scene(batch);
         begin=first;
         end=last;
         for (unsigned i=0;i<lanes;++i) {
@@ -534,9 +639,10 @@ struct Prepared {
                 for (unsigned k=0;k<lanes;++k) list[k].runs.push_back({i,0,0});
                 continue;
             }
-            Bounds box=scissor(st.bp);
+            auto camera=view(st,expanded);
+            auto box=camera.clip;
             if (box.r<=box.l || box.b<=box.t) continue;
-            project(batch,cmd,box,[&](Point *u,const GpuVertex **v,float area,Bounds rect,GpuVertex *temp) {
+            project(batch,cmd,camera,[&](Point *u,const GpuVertex **v,float area,Bounds rect,GpuVertex *temp) {
                 unsigned id=triangles.size();
                 // Original vertices live in the batch. Intersections are
                 // local to project(), so retain them at stable addresses.
@@ -568,8 +674,8 @@ static void draw(const Batch& batch, const Cmd& cmd, RowBands bands,
     const auto &st=batch.states[cmd.state];
     const auto *bp=st.bp;
     bool persp=st.proj[6]==0;
-    Bounds box=scissor(bp);
-    box.t=max(box.t,bands.first);
+    auto camera=view(st,scene_wide);
+    auto &box=camera.clip;
     int begin=bands.start(box.t);
     if (box.r<=box.l || box.b<=box.t || begin>=box.b) return;
     unsigned zm=bp[0x40], bm=bp[0x41];
@@ -595,10 +701,11 @@ static void draw(const Batch& batch, const Cmd& cmd, RowBands bands,
     uint32_t tex[16]{}, solid=0;
     bool flat=tev.constant(solid);
     if (!persp && cmd.count==6) {
+        if (scene_wide) place_overlay(camera,batch,cmd,st,tex_mask && !flat,sampler[0].image);
         bool handled=true;
         for (int y=begin;y<box.b;y+=bands.period) {
             Bounds clip{box.l,max(y,box.t),box.r,min(y+bands.height,box.b)};
-            if (!sprite(batch,cmd,st,clip,sampler,n,tev,flat,solid)) {
+            if (!sprite(batch,cmd,st,clip,camera,sampler,n,tev,flat,solid)) {
                 handled=false;
                 break;
             }
@@ -661,7 +768,7 @@ static void draw(const Batch& batch, const Cmd& cmd, RowBands bands,
             shade(t.u,t.v,t.area,t.box);
         }
     } else {
-        project(batch,cmd,box,[&](Point *u,const GpuVertex **v,float area,Bounds rect,GpuVertex *) {
+        project(batch,cmd,camera,[&](Point *u,const GpuVertex **v,float area,Bounds rect,GpuVertex *) {
             shade(u,v,area,rect);
         });
     }
@@ -778,20 +885,24 @@ static void dispatch(const Batch *batch,size_t first,size_t last,uint32_t *outpu
     lk.lock();
     work.done.wait(lk,[]{return !work.pending;});
 }
-void present(uint32_t *out,int stride,post::Settings filters) {
+bool present(uint32_t *out,int stride,post::Settings filters) {
     // The compiler already vectorizes a contiguous row. Avoid the worker
     // handoff there and split only the costlier indexed conversions.
     if (!filters.enabled() && (w==output_w || (front_visible && columns.lower.back()==output_w))) {
         present_rows(out,stride,0,output_h);
-        return;
+        return front_wide;
     }
     // Convert independent rows in parallel, including the side bars.
     // Returning only after the barrier lets the UI draw over any row.
     dispatch(nullptr,0,0,out,stride,nullptr,filters);
+    return front_wide;
 }
 static Bounds copy_bounds(const EfbCopyCmd& cc) {
-    return {min(w,int(cc.src_x)*w/W),min(h,int(cc.src_y)*h/H),
-            min(w,int(cc.src_x+cc.src_w)*w/W),min(h,int(cc.src_y+cc.src_h)*h/H)};
+    int span=(cc.to_xfb || scene_wide) ? w : original_w;
+    int pad=(w-span)/2;
+    auto sx=[&](unsigned x) {return pad+min(span,int(x)*span/W);};
+    return {sx(cc.src_x),min(h,int(cc.src_y)*h/H),
+            sx(cc.src_x+cc.src_w),min(h,int(cc.src_y+cc.src_h)*h/H)};
 }
 static bool texture_copy(const EfbCopyCmd& cc) {
     return !cc.to_xfb && cc.dst_w && cc.dst_h && cc.dst_w<=1024 && cc.dst_h<=1024;
@@ -859,6 +970,7 @@ static void plan_samples(const Batch &b) {
 bool submit(const Batch& b, bool render, const Prepared *plan) {
     for (auto &texture:b.new_textures) textures[texture->id]=texture;
     bool shown=false;
+    scene_wide=wide_scene(b);
     visible_only=render && compact_frame(b);
     if (visible_only) plan_samples(b);
     if (render && !b.cmds.empty()) {
@@ -881,6 +993,7 @@ bool submit(const Batch& b, bool render, const Prepared *plan) {
             }
             case CmdType::Present:
                 front_visible=visible_only;
+                front_wide=scene_wide;
                 if (cmd.copy.clear && cmd.copy.clear_color && !cmd.copy.src_x && !cmd.copy.src_y &&
                     cmd.copy.src_w==W && cmd.copy.src_h==H) front.swap(color);
                 else front=color;
