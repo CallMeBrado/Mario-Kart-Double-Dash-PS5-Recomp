@@ -117,7 +117,13 @@ The recompiler translated 13,434 functions. The build checked 166 disc file entr
 
 The test suite covers settings, HUD, reporting, controller mapping, texture combining, audio, display tiling, mocked refresh modes and memory allocation. The CPU renderer uses nearest sampling and has incomplete fog, indirect texture effects and framebuffer copies. Further checks should cover other tracks, four physical controllers and long sessions on PS5.
 
-The save integration test loaded distinct test unlocks for two profiles across six host launches, including a switch to the ISO-free setup layout. On PS5, a first launch imported a populated shared card. After a second executable update and relaunch, the active card and backup both matched all 524,288 original bytes. Switching between two real PS5 accounts and earning a new unlock on hardware remain untested.
+## Save verification
+
+The host integration test loaded distinct unlocks for two profiles across six launches, including a switch to the ISO-free setup layout. On PS5, the first launch imported a populated shared card. After an executable update and relaunch, the active card and backup both matched all 524,288 original bytes.
+
+A separate PS5 test used disposable cards for two registered local user IDs while one user remained signed in. A temporary build passed simulated Grand Prix results to the game's award routine. Second place awarded neither test kart. First place awarded a different kart for each profile. After installing a second build without the simulated results, the game's kart availability check confirmed that each profile retained only its own award.
+
+On both launches that created a new card, the menu test hit its 22-second limit before reaching player selection. Both subsequent launches reached player selection. After cleanup and restoration of the regular build, the original card, active card and backup still matched. Switching signed-in users through the PS5 menu and winning a full cup by driving remain untested.
 
 ## Timing and next steps
 
