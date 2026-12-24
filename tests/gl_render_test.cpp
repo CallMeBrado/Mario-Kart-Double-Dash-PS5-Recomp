@@ -18,6 +18,9 @@ void copy_writeback_done(uint32_t,std::vector<uint8_t>&&) { assert(false); }
 }
 uint32_t vi_display_height() { return 448; }
 static void note(const char *key,int n) { printf("%s %d\n",key,n); }
+static void GLAD_API_PTR reject_pair(GLsizei,const GLenum *) {
+    glDrawBuffer(GL_TEXTURE_2D); // deliberately invalid for the fallback test
+}
 
 // Two contiguous triangles which extend beyond the 4:3 projection. The
 // race viewport should show the extra geometry at both edges.
@@ -243,6 +246,17 @@ int main(int argc,char **argv) {
         depth.clear=false;
         assert(gl_render::submit(f) && read()==255);
         assert(gl_render::stats().pairs==unsigned(h==2160));
+        if (h==2160) {
+            auto saved=glDrawBuffers;
+            glDrawBuffers=reject_pair;
+            f.states[1].tex_id[0]=7;
+            f.states[1].tex_efb_fmt[0]=11;
+            assert(gl_render::submit(f) && read()==128 && !gl_render::stats().pairs);
+            glDrawBuffers=saved;
+            f.states[1].tex_id[0]=8;
+            f.states[1].tex_efb_fmt[0]=4;
+            assert(gl_render::submit(f) && read()==255 && !gl_render::stats().pairs);
+        }
     }
     // Replace a live RGBA texture ID with a native BC7 block. Ensure draws
     // bind the new GL object even when the GX texture ID never changed.

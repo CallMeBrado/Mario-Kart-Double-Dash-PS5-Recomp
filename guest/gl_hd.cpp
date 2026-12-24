@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "gl_hd.h"
+#include "gl_gx.h"
 #include "hd.h"
 #include "hd_slice.h"
 #include "gl_display.h"
@@ -209,6 +210,13 @@ size_t pump(gx::Batch *batch,bool racing) {
     const size_t budget=(racing ? 48 : 96)*KiB;
     size_t sent=0;
     unsigned calls=0;
+    // OpenGL errors persist across frame boundaries. A pending error in a
+    // previous draw does not mean the next allocation or upload failed.
+    for (int i=0;i<8;++i) {
+        const auto e=glGetError();
+        if (!e) break;
+        gl_render::error("GL before HD upload: 0x%x",e);
+    }
     glActiveTexture(GL_TEXTURE0);
     glPixelStorei(GL_UNPACK_ALIGNMENT,4);
     glPixelStorei(GL_UNPACK_ROW_LENGTH,0);

@@ -16,6 +16,10 @@
 static constexpr char stem[]="tex1_128x128_m_123456789abcdef0_14";
 static unsigned expected_id,texture;
 static gx::TexData reference;
+static unsigned prior_errors;
+namespace gl_render {
+void error(const char *,...) { ++prior_errors; }
+}
 
 namespace gx {
 Batch::~Batch()=default;
@@ -85,8 +89,10 @@ static void exercise(const std::string &dir,bool bc7,Mode mode) {
     // Menu preload has no prior request. In a race, retire the first
     // alias during an upload and complete the rest on intermediate ticks.
     gx::Batch *batch=race ? &b : nullptr;
+    prior_errors=0;
     while (bytes<total) {
         assert(steady_clock::now()<deadline);
+        if (mode==Demand && bytes && !prior_errors) glDrawBuffer(GL_TEXTURE_2D);
         size_t sent=gl_hd::pump(batch,race);
         assert(sent<=(race ? 48u : 96u)*1024 && glGetError()==GL_NO_ERROR);
         bytes+=sent;
@@ -112,6 +118,7 @@ static void exercise(const std::string &dir,bool bc7,Mode mode) {
     expected_id=12;
     assert(!gl_hd::pump(&b,true) && !expected_id);
     auto stats=gl_hd::stats();
+    assert(prior_errors==unsigned(mode==Demand));
     assert(stats.completed==1 && stats.binds==1 && !stats.failed);
     if (!race) assert(stats.preloaded==1);
     check_image();

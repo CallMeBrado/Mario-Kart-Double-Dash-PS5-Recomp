@@ -4,11 +4,12 @@
 // the same rectangle for fog. Keep each texture ID and sampling rule.
 #pragma once
 namespace race_copy {
-struct Pass { GLuint program, fbo; GLint rect; };
+struct Pass { GLuint program, fbo; GLint rect; bool disabled; };
 static Pass mask, fog;
 
 static void init(GLuint vs) {
     auto setup=[&](Pass &p,const char *source) {
+        p.disabled=false;
         p.program=link(vs,compile(GL_FRAGMENT_SHADER,source));
         p.rect=glGetUniformLocation(p.program,"u_rect");
         glGenFramebuffers(1,&p.fbo);
@@ -87,7 +88,11 @@ static bool draw(const Batch &b,size_t &i) {
         if (!eligible(z) || !z.depth || z.format!=11 || z.tex_id==c.tex_id) return false;
     } else if (c.format!=7) return false;
 
-    const Pass &pass=pair ? fog : mask;
+    Pass &pass=pair ? fog : mask;
+    if (pass.disabled) return false;
+    // Keep any exception from an optional pass local to that pass. In
+    // particular it must never poison the next frame's HD transfer.
+    if (GLenum prior=glGetError()) gl_render::error("GL before copy %u: 0x%x",c.format,prior);
     glDisable(GL_SCISSOR_TEST);
     glDisable(GL_BLEND);
     set_logic_op_off();
@@ -101,10 +106,9 @@ static bool draw(const Batch &b,size_t &i) {
                            target(c,pair ? GL_RGBA8 : GL_R8),0);
     if (pair) {
         glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT1,GL_TEXTURE_2D,
-                               target(b.cmds[++i].copy,GL_RG8),0);
+                               target(b.cmds[i+1].copy,GL_RG8),0);
         const GLenum out[]={GL_COLOR_ATTACHMENT0,GL_COLOR_ATTACHMENT1};
         glDrawBuffers(2,out);
-        ++gl_render::work.pairs;
     }
     glBindTexture(GL_TEXTURE_2D,g_efb_color);
     glBindSampler(0,0);
@@ -119,9 +123,24 @@ static bool draw(const Batch &b,size_t &i) {
     gl_render::copy_rect(c,rect);
     glUniform4fv(pass.rect,1,rect);
     glBindVertexArray(g_copy_vao);
-    glDrawArrays(GL_TRIANGLES,0,3);
+    GLenum status=glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    GLenum setup_error=glGetError();
+    if (!setup_error && status==GL_FRAMEBUFFER_COMPLETE) glDrawArrays(GL_TRIANGLES,0,3);
+    GLenum draw_error=glGetError();
     glBindFramebuffer(GL_FRAMEBUFFER,g_efb_fbo);
     glBindVertexArray(g_vao);
+    if (status!=GL_FRAMEBUFFER_COMPLETE || setup_error || draw_error) {
+        pass.disabled=true;
+        gl_render::error("Fallback copy %u, FBO 0x%x setup 0x%x draw 0x%x",
+                         c.format,status,setup_error,draw_error);
+        // Narrow targets are replaced by do_efb_copy. Leave the depth
+        // command in the stream so both textures are valid this frame.
+        return false;
+    }
+    if (pair) {
+        ++i;
+        ++gl_render::work.pairs;
+    }
     return true;
 }
 }
