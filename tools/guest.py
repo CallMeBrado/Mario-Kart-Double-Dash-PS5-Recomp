@@ -129,6 +129,8 @@ def prepare(path):
 
 
 def compile_guest(target, jobs, config, opengl=False):
+    import embed_controller
+    controller = embed_controller.prepare()
     out = Path("build") / target
     out.mkdir(exist_ok=True, parents=True)
     flags = ["-O2", "-ffunction-sections", "-fdata-sections", "-fno-strict-aliasing",
@@ -186,11 +188,15 @@ def compile_guest(target, jobs, config, opengl=False):
             if target == "ps5" or (Path("/proc/cpuinfo").exists() and
                                     "avx2" in Path("/proc/cpuinfo").read_text().split()):
                 cmd += ["-mavx2"]
+        if p.name == "player_icons.cpp":
+            cmd += ["-I"+str(controller.parent)]
         obj = out / (p.stem + ".o")
         key = obj.with_suffix(".args")
         signature = repr(cmd)
         changed = max(p.stat().st_mtime_ns, common_time, private_time if p in graphics or
                       p.parts[0] in ("guest", "platform") else 0)
+        if p.name == "player_icons.cpp":
+            changed = max(changed, controller.stat().st_mtime_ns)
         if obj.exists() and obj.stat().st_mtime_ns >= changed and key.exists() and key.read_text() == signature:
             return obj
         temp = obj.with_suffix(".part")

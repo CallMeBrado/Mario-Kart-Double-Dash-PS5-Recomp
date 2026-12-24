@@ -21,6 +21,9 @@ for name in pads tev; do
 done
 $cxx -Iguest tests/interpolate_test.cpp guest/interpolate.cpp -o "$out/interpolate"
 "$out/interpolate"
+python3 -B tools/embed_controller.py
+$cxx -Iguest -Ibuild/art tests/player_icons_test.cpp guest/player_icons.cpp -o "$out/player_icons"
+"$out/player_icons"
 if grep -qw avx2 /proc/cpuinfo; then
     $cxx -mavx2 tests/tev_test.cpp -o "$out/tev_avx2"
     "$out/tev_avx2"

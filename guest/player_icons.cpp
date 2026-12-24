@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "player_icons.h"
+#include "gx/render.h"
+#include <algorithm>
+#include <utility>
+
+namespace player_icons {
+namespace {
+#include "dualsense_rgb.h"
+static_assert(sizeof rgb==1200*800*3+1);
+
+// GM4E01 uses the same full-UV sprite ten times. Match its content hash
+// rather than its resource ID, which depends on the order of decoding.
+constexpr uint64_t controller=0x6933dcd797b31557ULL;
+bool player_menu(const gx::Batch &batch, uint32_t id) {
+    unsigned pads=0;
+    for (const auto &cmd:batch.cmds) {
+        if (cmd.type!=gx::CmdType::Draw || cmd.count!=6 || cmd.prim ||
+            cmd.state>=batch.states.size()) continue;
+        const auto &s=batch.states[cmd.state];
+        if (s.proj[6] && s.tex_id[s.bp[0x28]&7]==id) ++pads;
+    }
+    return pads==10;
+}
+
+// Map the supplied art into the existing icon cell with a small gutter
+// around the handles. Integrate coverage before straight-alpha sampling
+// so that the white background stays clear at each render resolution.
+void fill(gx::TexData &texture,int height) {
+    const unsigned step=height>=2160 ? 2 : height>=1296 ? 3 :
+                        height>=900 ? 4 : height>=720 ? 6 : 8;
+    texture.width=816/step;
+    texture.height=576/step;
+    auto &pixels=texture.levels.emplace_back(texture.width*texture.height);
+    for (unsigned y=0;y<texture.height;++y) for (unsigned x=0;x<texture.width;++x) {
+        unsigned r=0,g=0,b=0,a=0;
+        for (unsigned j=0;j<step;++j) for (unsigned i=0;i<step;++i) {
+            const auto *p=rgb+3*((108+y*step+j)*1200+225+x*step+i);
+            const unsigned coverage=std::clamp(251-std::min({p[0],p[1],p[2]}),0,12);
+            r+=p[0]*coverage;
+            g+=p[1]*coverage;
+            b+=p[2]*coverage;
+            a+=coverage;
+        }
+        if (a) {
+            unsigned samples=12*step*step;
+            unsigned alpha=(255*a+samples/2)/samples;
+            pixels[y*texture.width+x]=r/a | (g/a)<<8 | (b/a)<<16 | alpha<<24;
+        }
+    }
+}
+}
+
+void apply(gx::Batch &batch, int height) {
+    for (auto &tex:batch.new_textures) {
+        if (tex->width!=80 || tex->height!=56 || tex->hash!=controller ||
+            !player_menu(batch,tex->id)) continue;
+        // The guest's cached TexData is immutable. Retain the binding
+        // and lifetime, including across frames coalesced by the receiver.
+        auto icon=std::make_shared<gx::TexData>();
+        icon->id=tex->id;
+        icon->hash=tex->hash;
+        fill(*icon,height);
+        tex=std::move(icon);
+    }
+}
+}

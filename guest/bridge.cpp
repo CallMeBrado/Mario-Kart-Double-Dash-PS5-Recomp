@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "guest.h"
 #include "pads.h"
+#include "player_icons.h"
 #include "runtime.h"
 #include "raster.h"
 #ifdef MKDD_OPENGL
@@ -25,6 +26,7 @@ void guest_measure_frames(uint64_t (*clock_us)()) { trace_clock=clock_us; }
 GuestWork guest_work() { return last_work; }
 static bool wide_camera;
 static bool gpu;
+static int render_height;
 
 // GM4E01 KartCam calls J3DUClipper::calcViewFrustum to decide which
 // karts and scenery to submit. Expand its horizontal planes by the same
@@ -79,6 +81,7 @@ static void *receive(void *) {
     while (!feed.stopping.load()) {
         std::shared_ptr<gx::Batch> b=gx::take_batch(5);
         if (!b) continue;
+        player_icons::apply(*b,render_height);
         if (!gpu) raster::prepare(*b,scratch);
 #ifdef MKDD_OPENGL
         const auto arrival=std::chrono::steady_clock::now();
@@ -117,7 +120,11 @@ static void *receive(void *) {
 }
 
 static std::shared_ptr<gx::Batch> latest(bool &midpoint) {
-    if (!feed.started) return gx::take_batch(0);
+    if (!feed.started) {
+        auto b=gx::take_batch(0);
+        if (b) player_icons::apply(*b,render_height);
+        return b;
+    }
     std::unique_lock lock(feed.mutex);
     // The display and guest have independent clocks. If this tick starts
     // just before GX publishes a frame, wait briefly for it. The GPU
@@ -158,6 +165,7 @@ int guest_boot(const char *image, const char *data_dir, int height, int widescre
     for (auto &flag : g_log_enabled) flag = false;
     mem_init();
     wide_camera=widescreen;
+    render_height=height;
 #ifdef MKDD_OPENGL
     if (gl_display_active()) {
         char path[512];

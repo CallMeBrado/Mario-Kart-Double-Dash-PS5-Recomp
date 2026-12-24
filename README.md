@@ -124,6 +124,8 @@ With a 120 Hz presentation target on the PC, player selection at 1440p averaged 
 
 Run in PowerShell from this folder. A normal rebuild reuses unchanged object files and never uploads a title. It selects OpenGL when the SDK is installed. Use `--opengl` to require it or `--software` to build the CPU-only version.
 
+The **How many players?** screen uses the supplied [DualSense artwork](assets/dualsense.avif) for all ten icons. Both renderers retain the game's menu positions, animation and selection highlights. The first build needs FFmpeg with AVIF decoding on PATH. The decoded asset is cached under `build/art/` for subsequent PS5 and host builds. If WSL lacks FFmpeg, run `python -B tools/embed_controller.py` once in PowerShell before the host tests.
+
 For the first OpenGL build, stage the toolchain below, then run `python -B tools/opengl.py`. The installer verifies the [PS5 OpenGL 1.0.2 archive](https://github.com/JMUtechnologies/ps5-opengl/releases/tag/v1.0.2) and builds the two-worker driver in `.local/opengl`. It needs GitHub CLI, Python 3.11+, Mako, PyYAML, tar and GNU patch. The license files and third-party notices stay with the SDK.
 
 ```powershell
