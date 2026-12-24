@@ -160,10 +160,11 @@ private:
         Road, Sky, Background, Tint, TintRasterAlpha, TintModulate,
         TintOverlay, Fade, Palette, PaletteMask, InverseTint, RasterMix,
         LayeredBias, LayeredBiasReverse, BiasTextureAlpha, BiasRasterAlpha,
-        TextureAlpha, PaletteAlpha, Highlight, Shadow, DepthBand, DepthAbove
+        TextureAlpha, PaletteAlpha, RaceFlash, PaletteModulate,
+        Highlight, Shadow, DepthBand, DepthAbove
     };
     Program program = Program::General;
-    __m128i material0{}, material1{};
+    __m128i material0{}, material1{}, flash_bias{};
     uint32_t alpha, shadow_rgb, low, high;
     uint32_t overlay_lo, overlay_hi;
     unsigned depth_r_shift, depth_g_shift;
@@ -249,6 +250,15 @@ private:
             return mul(t0,a);
         case Program::PaletteAlpha:
             return with_alpha(mix(a,b,t0),mul(t0,b));
+        case Program::PaletteModulate:
+            return mul(mix(a,b,t0),raster);
+        case Program::RaceFlash: {
+            // The START flash multiplies RGB by the vertex colour and
+            // alpha by A2. Its optional C2 offset is signed.
+            auto weight = mix(a,b,t0);
+            auto factors = with_alpha(raster,repeat(lanes(overlay_hi)));
+            return add(mul(factors,weight),repeat(flash_bias));
+        }
         case Program::PaletteMask: {
             auto mask = mul(a, t0);
             return with_alpha(mul(b, t0), mul(t1, mask));
@@ -393,6 +403,26 @@ private:
         // J2D panels use the sampled texel as four independent weights
         // between two material colours. Some add a second animated layer.
         if (s.color == 0x08248f && s.textured && s.tex_swap == 0xe4) {
+            if (count == 2 && s.ras_swap == 0xe4 && stages[1].channel == 0 &&
+                stages[1].ras_swap == 0xe4) {
+                const auto &b = stages[1];
+                if (s.alpha == 0x08fa70 && b.alpha == 0x08ec70 &&
+                    (b.color == 0x08fa06 || b.color == 0x08fa0f)) {
+                    material0 = lanes(pack(initial[1]) & 0xffffff);
+                    material1 = lanes((pack(initial[2]) & 0xffffff) | (s.konst & 0xff000000));
+                    overlay_hi = pack(initial[3]) & 0xff000000;
+                    if (b.color == 0x08fa06)
+                        flash_bias = _mm_set_epi16(0,0,0,0,0,initial[3][2],initial[3][1],initial[3][0]);
+                    program = Program::RaceFlash;
+                    return;
+                }
+                if (s.alpha == 0x082a70 && b.color == 0x08f0af && b.alpha == 0x08e2f0) {
+                    material0 = lanes(pack(initial[1]));
+                    material1 = lanes(pack(initial[2]));
+                    program = Program::PaletteModulate;
+                    return;
+                }
+            }
             if (count == 1 && s.alpha == 0x082a70) {
                 program = Program::Tint;
             } else if (count == 1 && s.alpha == 0x08f2f0 &&
@@ -534,6 +564,8 @@ public:
         switch (program) {
         case Program::Raster:
             return raster0;
+        case Program::RaceFlash:
+        case Program::PaletteModulate:
         case Program::TextureAlpha:
         case Program::PaletteAlpha:
         case Program::Palette:
@@ -638,6 +670,8 @@ public:
         case Program::Raster:
             result = col0;
             break;
+        case Program::RaceFlash:
+        case Program::PaletteModulate:
         case Program::TextureAlpha:
         case Program::PaletteAlpha:
         case Program::Palette:

@@ -108,11 +108,42 @@ static void triangle(const GpuVertex *const *v,const Point *u,const Sample *samp
     bool third=tev.textures()&4;
     bool repeat=third && sampler[1].image==sampler[2].image &&
                 sampler[1].mode==sampler[2].mode && sampler[1].coord==sampler[2].coord;
+    // Shadow geometry often has a single colour throughout a triangle.
+    // Its depth and coverage still vary, but its fragment shader does not.
+    bool constant=!tev.textures() && !memcmp(v[0]->col[0],v[1]->col[0],4) &&
+                  !memcmp(v[0]->col[0],v[2]->col[0],4);
+    I solid=word(0);
+    if (constant) {
+        uint32_t rgba;
+        memcpy(&rgba,v[0]->col[0],4);
+        solid=tev.shade_wide(word(rgba),word(~0u),word(~0u));
+    }
     F e0=real(inclusive(B,C)?0.f:1e-9f);
     F e1=real(inclusive(C,A)?0.f:1e-9f);
     F e2=real(inclusive(A,B)?0.f:1e-9f);
     for (int y=box.t;y<box.b;y++) {
-        for (int x=box.l&~7;x<box.r;x+=8) {
+        int start=box.l,end=box.r;
+        if (!visible_only && end-start>64) {
+            // Skip empty runs on long road polygons. The division estimates
+            // a crossing. Only trim when the original edge equation rejects
+            // the closest discarded sample, even on an inclusive edge.
+            auto limit=[&](Point s,Point t) {
+                float dy=t.y-s.y;
+                if (fabsf(dy)<1e-6f) return;
+                float yedge=(t.x-s.x)*(sample_y(y)-s.y);
+                float cut=s.x+yedge/dy;
+                if (!(cut>=float(start) && cut<=float(end))) return;
+                if (dy>0.f) {
+                    int k=int(cut)+1;
+                    if (k<end && yedge-dy*(k+.5f-s.x)<0.f) end=k;
+                } else {
+                    int k=int(cut);
+                    if (k>start && yedge-dy*(k-.5f-s.x)<0.f) start=k;
+                }
+            };
+            limit(B,C); limit(C,A); limit(A,B);
+        }
+        for (int x=start&~7;x<end;x+=8) {
             F fx=visible_only ? _mm256_loadu_ps(columns.center.data()+x) :
                  real(x)+_mm256_setr_ps(.5f,1.5f,2.5f,3.5f,4.5f,5.5f,6.5f,7.5f);
             auto line=[&](Point s,Point t) {
@@ -133,17 +164,23 @@ static void triangle(const GpuVertex *const *v,const Point *u,const Sample *samp
                 keep&=bits(zpass(zm,z,_mm256_loadu_ps(depth.data()+pixel)));
                 if (!_mm256_movemask_ps(floats(keep))) continue;
             }
-            a*=real(A.iw); b*=real(B.iw); c*=real(C.iw);
-            F inv=real(1)/(a+b+c);
-            a*=inv; b*=inv; c*=inv;
-            I col=tev.rasters()?vertex_color(v,a,b,c):word(0);
-            I t0=fetch(sampler[0],v,a,b,c),t1=fetch(sampler[1],v,a,b,c);
-            I t2=!third ? word(0) : repeat ? t1 : fetch(sampler[2],v,a,b,c);
-            I value=tev.shade_wide(col,t0,t1,t2);
+            I value=solid;
+            if (!constant) {
+                a*=real(A.iw); b*=real(B.iw); c*=real(C.iw);
+                F inv=real(1)/(a+b+c);
+                a*=inv; b*=inv; c*=inv;
+                I col=tev.rasters()?vertex_color(v,a,b,c):word(0);
+                I t0=fetch(sampler[0],v,a,b,c),t1=fetch(sampler[1],v,a,b,c);
+                I t2=!third ? word(0) : repeat ? t1 : fetch(sampler[2],v,a,b,c);
+                value=tev.shade_wide(col,t0,t1,t2);
+            }
             if (test_alpha) {
                 if ((bp[0xf3]&0xffffff)==0x640000) {
                     // Both comparisons require alpha > 0.
                     keep&=_mm256_cmpgt_epi32(_mm256_srli_epi32(value,24),word(0));
+                } else if ((bp[0xf3]&0xffffff)==0x1eff80) {
+                    // Alpha >= 128 is precisely the sign bit of packed RGBA.
+                    keep&=_mm256_srai_epi32(value,31);
                 } else {
                     alignas(32) uint32_t values[8],valid[8];
                     _mm256_store_si256((I*)values,value);
