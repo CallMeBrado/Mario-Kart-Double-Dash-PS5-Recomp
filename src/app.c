@@ -11,6 +11,7 @@
 #ifdef MKDD_GUEST
 #include "player_menu.h"
 #include "online.h"
+#include "net_client.h"
 #include "nameplates.h"
 #include "course_preview.h"
 #include "team_art.h"
@@ -120,6 +121,9 @@ static void game_images(const uint32_t *pixels,int stride,uint64_t now) {
 }
 
 static void begin_game(void) {
+#if defined(MKDD_GUEST) && defined(MKDD_WSS)
+    net_disc(app.image);
+#endif
     app.stage=LOADING;
     app.blocked=true;
     app.stats.pc=0x80003154;

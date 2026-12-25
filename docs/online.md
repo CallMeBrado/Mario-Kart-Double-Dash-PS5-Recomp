@@ -68,7 +68,7 @@ pursuers while carrying it. A match can continue with one human player.
 A relay outage or a detected simulation mismatch ends online
 play. A clean disconnect triggers immediate CPU takeover. On a short
 interruption, the relay holds the player's last controls for up to six
-ticks, then lets the kart coast. After 950 ms without controller samples,
+ticks, then lets the kart coast. After 1.15 seconds without controller samples,
 the relay assigns that seat to a CPU on the next tick. All consoles use
 the same cutover tick. The disconnected player must join another match.
 
@@ -101,10 +101,10 @@ the value from the relay, which remains the authority for XP.
 
 ## Host with Docker and Nginx Proxy Manager
 
-Update the relay before distributing a new client. Version 7 uses a
-server clock for both VS and Battle Mode. Friends should all use the
-updated build. The server still accepts versions 3–6 in separate legacy
-rooms that wait for each player's inputs. All versions share the XP database.
+Update the relay before distributing a new client. The public Docker
+deployment requires protocol 8 for online integrity checks and moderation.
+Friends need the updated build. The direct development relay still accepts
+older clients. Existing players keep their XP and teams across the update.
 The relay validates the mode, team IDs and kart classes. The console checks
 unlocks locally and sends the chosen team IDs when joining.
 
@@ -190,15 +190,53 @@ it creates a new identity on the next visit. The relay stores a digest of
 the key and cumulative XP in `build/online-server/profiles.sqlite3` by default.
 Moving to a new host requires moving that database with both services stopped.
 
+## Integrity checks and race review
+
+Before joining a secure race, the port reads the game executable and
+79 disc archives. It sends a SHA-256 digest of their contents and archive
+names and lengths. The official relay compares this to the supported
+GM4E01 release. This works with full and trimmed images. The external HD
+texture pack is separate and stays allowed. An unexpected digest blocks
+joining and creates a review flag. Check for damaged files before treating
+a mismatch as intentional.
+
+Online play creates a random installation key in `online-install.key`
+shared by local players and separate from the per-user online key. These
+are independent of anonymous reporting. Neither key is a hardware ID.
+Players who use online play participate in race verification even if they
+turn off performance reporting.
+
+On the **mkdd-ps5** tab in [Player Logs](https://logs.callmebrado.xyz/),
+choose [Race review & bans](https://logs.callmebrado.xyz/kart/review).
+The signed-in dashboard can review completed and interrupted matches,
+filter flags, search by player or course, and play or scrub a top-down
+position history. The relay retains up to 500 reviews for 30 days. Each
+contains pseudonymous IDs, display names, level, team, vote, mode, course,
+outcome, timing, events and reported kart coordinates and rank twice a
+second for up to 15 minutes. Position history is a sampled reconstruction.
+It excludes video, audio and raw controller recordings.
+
+**Ban player** blocks that online profile even after a rename.
+**Ban installation** also covers other profiles sharing that installation,
+including new profiles. Check the confirmation preview, enter a reason,
+and confirm the action. **Bans** lists active restrictions and allows
+lifting them. Decisions and reasons remain in the moderation history.
+The server never bans automatically. A disagreement between consoles can
+end a race without establishing who caused it.
+
+These checks depend on data sent by the game. A modified client can
+misreport its files or positions and a reset installation can obtain a
+new identity. The system does not provide PSN or hardware attestation.
+For deployment details, see [the dashboard adapter](../online/dashboard/README.md).
+
 ## Scope and verification
 
-The proxy sees source addresses. The relay receives
-a separate random profile key, display names, votes, packed
-controller input, periodic simulation checks and the agreed winner. Other
+The proxy sees source addresses. In addition to the verification data
+above, the relay receives packed controller input, periodic simulation
+checks and the agreed winner. Other
 racers receive roster names, levels, XP, votes and synchronized controls.
-Peers supply results and could collude. This is a casual matchmaking service
-without anti-cheat or account recovery. No game files, screenshots,
-PS5 user IDs or memory cards are sent.
+Peers supply results and could collude. The relay does not receive
+game files, screenshots, PS5 user IDs or memory cards.
 
 The PS5 build pins [Mbed TLS](https://github.com/Mbed-TLS/mbedtls/releases/tag/mbedtls-3.6.8)
 and the [Mozilla CA extract](https://curl.se/docs/caextract.html) by SHA-256.
@@ -225,8 +263,8 @@ absorb jitter. A console that falls behind can shorten its own sleeps by
 up to 2 ms per tick to catch up without dropping physics steps. The local
 view can still pause during a long interruption. A client that exhausts
 the 96-frame history leaves the match. Display interpolation and the
-rendering resolution are independent. The
-client checks kart positions and ranks every 30 simulation steps, along
+rendering resolution are independent. The client checks kart positions
+and ranks every 30 simulation steps, along
 with laps in VS or scores in Battle Mode.
 
 Run `sh tools/test.sh` for the offline and loopback checks. After staging a
@@ -260,7 +298,7 @@ use the local server image and pass the script over stdin from the project root.
 docker run --rm --pull never --network none --read-only --cap-drop ALL \
   --security-opt no-new-privileges --memory 512m --cpus 3 \
   --tmpfs /data:rw,uid=10001,gid=10001,size=16m \
-  --entrypoint python -i kart-server:7 -B - --soak 120 < tests/relay_load.py
+  --entrypoint python -i kart-server:8 -B - --soak 120 < tests/relay_load.py
 ```
 
 Use `--headroom` for a 16–40 room sweep or `--headroom --hold 24 --soak 120`

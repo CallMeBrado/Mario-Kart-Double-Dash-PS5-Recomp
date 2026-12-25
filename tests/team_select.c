@@ -137,6 +137,9 @@ int main(void) {
     assert(!access(one,F_OK) && strlen(submitted.key)==32);
     char key[33];
     strcpy(key,submitted.key);
+    char installation[33];
+    strcpy(installation,submitted.installation);
+    assert(strlen(installation)==32 && strcmp(installation,key));
     start();
     assert(same_team(team(),swapped) && !strcmp(generated,v->players[0].name));
     tap(OK); tap(BACK); assert(v->phase==NET_DRIVER && driver_at(v->cursor)==9);
@@ -159,6 +162,7 @@ int main(void) {
     assert(v->phase==NET_SELECT && same_team(team(),secret) && opens==1);
     tap(OK);
     assert(opens==2 && !strcmp(submitted.name,"Captain") && strcmp(submitted.key,key));
+    assert(!strcmp(installation,submitted.installation));
     assert(submitted.secure && !strcmp(submitted.host,"kart.test") && submitted.port==443);
     start();
     assert(same_team(team(),secret));
@@ -230,6 +234,7 @@ int main(void) {
     }
     online_stop();
     assert(!unlink(one) && !unlink(two));
+    assert(!unlink("online-install.key"));
     assert(!unlink("profiles/00000001/online-profile.txt"));
     assert(!unlink("profiles/00000001/online.key") && !unlink("profiles/00000002/online.key"));
     assert(!rmdir("profiles/00000001") && !rmdir("profiles/00000002") && !rmdir("profiles"));

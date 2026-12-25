@@ -1,0 +1,137 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Tests against isolated databases. No public matches or real bans."""
+import json
+import sqlite3
+import unittest
+
+from review import MANIFEST, Store, Review
+from server import Relay, Player, Invalid, RACE, RESULTS
+
+
+class Sink:
+    def __init__(self):
+        self.closed = False
+        self.transport = self
+        self.rows = []
+
+    def write(self, line):
+        self.rows.append(line)
+
+    def close(self):
+        self.closed = True
+
+    def get_write_buffer_size(self):
+        return 0
+
+    def is_closing(self):
+        return self.closed
+
+
+class ReviewCases(unittest.TestCase):
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:")
+        self.addCleanup(self.db.close)
+        self.store = Store(self.db)
+        self.relay = Relay(self.db,self.store)
+
+    def join(self, key=1, install=7, proof=MANIFEST, name="Test", mode=3):
+        p = Player(Sink())
+        fields = f"HELLO 8 {key:032x} {name.encode().hex()} 4 7 8 0 {mode} {install:032x}"
+        room = self.relay.join(p,fields.split(),proof)
+        return room,p
+
+    def test_identity_scopes(self):
+        room,a = self.join()
+        _,b = self.join(2)
+        _,c = self.join(3,8)
+        self.assertNotEqual(a.profile,b.profile)
+        self.assertEqual(a.install,b.install)
+        self.assertNotEqual(b.install,c.install)
+        trace = Review(self.store,3,1,room.players)
+        trace.sample(0,30,12,20,3)
+        trace.event(30,"Test",0,"Test evidence",True)
+        trace.finish(100,"ended")
+        self.assertEqual(self.store.detail(trace.id)["traces"][0], [[30,12,20,3]])
+        def admin(**data):
+            return self.store.admin(data,self.relay.rooms)
+        for kind in ("player","installation"):
+            target = {"race":trace.id, "seat":0, "kind":kind}
+            preview = admin(action="preview", **target)
+            self.assertEqual(len(preview["profiles"]),1 if kind=="player" else 2)
+            with self.assertRaises(ValueError):
+                admin(action="ban",confirm="wrong",reason="test",**target)
+            decision = admin(action="ban",confirm=preview["subject"],reason="test",**target)
+            self.assertEqual(decision["removed"],len(preview["profiles"]))
+            fresh = Store(self.db)
+            self.assertTrue(fresh.blocked(a))
+            self.assertEqual(bool(fresh.blocked(b)),kind=="installation")
+            self.assertFalse(fresh.blocked(c))
+            self.relay = Relay(self.db,fresh)
+            with self.assertRaisesRegex(Invalid,"BANNED|INSTALL"):
+                self.join(name="Renamed")
+            if kind=="installation":
+                with self.assertRaisesRegex(Invalid,"INSTALL"):
+                    self.join(4)
+            self.join(5,9)
+            ban, = fresh.bans()
+            self.store = fresh
+            admin(action="lift",ban=ban["id"],confirm=ban["id"])
+            self.assertFalse(self.store.blocked(a))
+            self.assertEqual(self.store.bans(),[])
+            self.join(1)
+            self.join(2)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM discipline WHERE lifted IS NOT NULL").fetchone()[0],2)
+
+    def test_mismatch_and_old_client(self):
+        with self.assertRaisesRegex(Invalid,"INTEGRITY"):
+            self.join(proof="0"*64)
+        self.assertFalse(self.relay.rooms or self.relay.keys or self.store.bans())
+        row, = self.store.summaries()
+        self.assertEqual(row["status"],"rejected")
+        self.assertTrue(row["flags"])
+        self.assertNotIn(f"{7:032x}",json.dumps(row))
+        with self.assertRaisesRegex(Invalid,"UPDATE"):
+            self.relay.join(Player(Sink()),f"HELLO 7 {1:032x} 54657374 8 7 8 0 3".split())
+        self.assertFalse(self.db.execute("SELECT * FROM profiles").fetchall())
+
+    def test_checkpoint_conflict(self):
+        room,a = self.join()
+        _,b = self.join(2)
+        room.start_loading()
+        room.phase = RACE
+        room.command(a,"SYNC 0 123 1 2 1".split())
+        room.command(b,"SYNC 0 124 3 4 2".split())
+        self.assertFalse(room.phase)
+        record, = self.store.summaries()
+        self.assertIsNone(record["flags"][0][2])
+        self.assertEqual(record["status"],"DESYNC")
+        self.assertFalse(self.store.bans())
+        self.assertFalse(self.db.execute("SELECT * FROM profiles").fetchall())
+
+    def test_finish_requires_checks_and_agreement(self):
+        room,a = self.join()
+        _,b = self.join(2)
+        room.start_loading()
+        room.phase = RACE
+        room.tick = 1
+        with self.assertRaisesRegex(Invalid,"EARLY_FINISH"):
+            room.finish(a,0)
+        room.tick = 600
+        with self.assertRaisesRegex(Invalid,"MISSING_CHECK"):
+            room.finish(a,0)
+        for t in range(0,601,30):
+            room.tick = t
+            for p in [a,b]:
+                room.command(p,f"SYNC {t} 456 10 10 2".split())
+        room.finish(a,1)
+        room.finish(b,1)
+        self.assertEqual(room.phase, RESULTS)
+        room.close()
+        record, = self.store.summaries()
+        self.assertEqual(record["winner"],1)
+        self.assertEqual(record["flags"],[])
+        self.assertEqual([a.xp,b.xp],[25,50])
+
+
+if __name__ == "__main__":
+    unittest.main()

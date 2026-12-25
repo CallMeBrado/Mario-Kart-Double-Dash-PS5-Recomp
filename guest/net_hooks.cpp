@@ -22,6 +22,19 @@ struct Run {
     battle::Rules rules{};
     uint16_t frame[8]{};
 } run;
+// Attach only this kart's position to the half-second simulation check.
+void check_race(unsigned mgr,unsigned state) {
+    const auto kart=mem_r32(mgr+0x48+4*run.plan.seat);
+    if (!valid(kart)) { net_fail("Kart data unavailable."); return; }
+    const float x=LDF32(kart+0x5c),z=LDF32(kart+0x64);
+    if (!(x>=-1000000 && x<=1000000 && z>=-1000000 && z<=1000000)) {
+        net_fail("Kart position unavailable.");
+        return;
+    }
+    unsigned rank=mem_r32(kart+0x88);
+    net_race_sample(int(x),int(z),rank<=run.plan.size ? rank : 0);
+    net_check(state);
+}
 bool arena(const NetPlan &p) {
     return p.mode==4 || p.mode==7 || p.mode==6;
 }
@@ -247,7 +260,7 @@ void __wrap_fn_8019F74C(CPU *c) {
                     const int winner=run.rules.update(c,mgr,run.plan.mode,run.plan.size,net_cpus(),check);
                     if (winner>=-1) {
                         net_battle_scores(run.rules.scores,run.rules.target,run.rules.owner);
-                        if (!(run.steps++%30)) net_check(check);
+                        if (!(run.steps++%30)) check_race(mgr,check);
                     }
                     if (winner!=-1) {
                         if (winner<0) net_fail("Could not verify the battle score.");
@@ -272,7 +285,7 @@ void __wrap_fn_8019F74C(CPU *c) {
                     check=check*16777619u ^ mem_r32(k+offset);
             }
             const unsigned tick=run.steps++;
-            if (!(tick%30)) net_check(check*16777619u ^ done);
+            if (!(tick%30)) check_race(mgr,check*16777619u ^ done);
             const bool ranked=ranks==(1u<<run.plan.size)-1;
             const unsigned seconds=run.finish.update(tick,ranked ? done : 0);
             const bool expired=run.finish.expired(tick);

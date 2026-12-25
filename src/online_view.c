@@ -677,7 +677,7 @@ UiRect online_draw(const OnlineView *v,uint32_t *pixels,int stride)
             else status(s,v,size);
         }
         const char *tip="Finish for 25 XP. Win for 25 more.";
-        if (v->phase==NET_SELECT) tip="The second racer starts a 60-second countdown. A full grid can start earlier.";
+        if (v->phase==NET_SELECT) tip="Online play checks game data and records race activity, profile and install IDs for review.";
         if (v->phase==NET_LOAD) tip="Hold the touchpad during the match to leave.";
         if (v->phase==NET_VOTE) tip=v->count<2 ? "Waiting for racers. You can vote now." :
             battle_mode(v->mode) ? "The arena with the most votes wins. Ties are broken at random." :

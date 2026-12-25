@@ -22,6 +22,10 @@ from time import monotonic
 from websockets.asyncio.client import connect
 from websockets.exceptions import InvalidStatus
 
+if Path("online/review.py").is_file():
+    sys.path.insert(0, str(Path("online").resolve()))
+from review import MANIFEST
+
 
 def percent(values, fraction):
     return round(sorted(values)[math.ceil(len(values)*fraction)-1], 2)
@@ -46,7 +50,8 @@ async def join(stack, address, group):
         ws = await stack.enter_async_context(connect(address, proxy=None, compression=None,
                                                      open_timeout=3, close_timeout=1))
         name = f"Test{group:02d}{i}".encode().hex()
-        await ws.send(f"HELLO 7 {secrets.token_hex(16)} {name} 8 7 8 0 3\n".encode())
+        await ws.send(f"HELLO 8 {secrets.token_hex(16)} {name} 8 7 8 0 3 "
+                      f"{secrets.token_hex(16)}\nDATA {MANIFEST}\n".encode())
         await message(ws, "STATE", 2)
         await ws.send(b"VOTE 1\n")
         load = await message(ws, "STATE", 3)
@@ -102,7 +107,7 @@ async def run_player(ws, group, seat, start, ticks, expected):
             value = 0 if tick < 2 else (tick*257+group*97+seat*13) & 0xff7f
             payload = f"PAD {tick} {value}\n"
             if tick % 30 == 0:
-                payload += f"SYNC {tick} {group*100000+tick}\n"
+                payload += f"SYNC {tick} {group*100000+tick} {tick} {seat} {seat+1}\n"
             pending.append(monotonic())
             await ws.send(payload.encode())
     elapsed = previous - first
@@ -195,13 +200,18 @@ async def main(soak, headroom, hold):
                                                           f"MAX_CLIENTS = {limit}\n"))
             copy = Path(tmp, "gateway.py")
             copy.write_bytes(source.read_bytes())
+            Path(tmp, "review.py").write_bytes(source.with_name("review.py").read_bytes())
             source = copy
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
         cmd = [sys.executable, "-B", "-u", str(source), "--host", "127.0.0.1",
                "--port", str(port), "--db", str(Path(tmp)/"throwaway.sqlite3")]
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True)
+        env = dict(os.environ)
+        env.pop("KART_REVIEW_SOCKET", None)
+        if scratch == Path("/data"):
+            env["KART_REVIEW_SOCKET"] = str(Path(tmp)/"test.sock")
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True, env=env)
         try:
             if not proc.stdout.readline().startswith("Race gateway listening"):
                 raise RuntimeError("Gateway failed to start")

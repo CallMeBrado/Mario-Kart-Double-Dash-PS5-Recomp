@@ -2,6 +2,7 @@
 """WebSocket front end for the race relay. The reverse proxy terminates TLS."""
 import argparse
 import asyncio
+import os
 import signal
 import sqlite3
 from contextlib import asynccontextmanager, closing
@@ -11,6 +12,7 @@ from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
 from server import MAX_CLIENTS, Relay
+from review import Store, control_socket
 
 
 async def bridge(ws, port):
@@ -85,7 +87,9 @@ async def main(args):
             pass
     args.db.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(args.db, timeout=0.25)) as db:
-        async with gateway(Relay(db), args.host, args.port):
+        path = os.environ.get("KART_REVIEW_SOCKET")
+        relay = Relay(db, Store(db) if path else None)
+        async with control_socket(relay, path), gateway(relay, args.host, args.port):
             print(f"Race gateway listening on {args.host}:{args.port}", flush=True)
             await stop.wait()
 

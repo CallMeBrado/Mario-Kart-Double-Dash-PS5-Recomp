@@ -3,10 +3,12 @@
 #include "online.h"
 typedef struct {
     char key[33], name[RACER_NAME_MAX+1], host[128];
+    char installation[33];
     unsigned port, secure;
     RaceTeam team;
     unsigned mode;
 } NetProfile;
+void net_disc(const char *path);
 int net_open(const NetProfile *profile, unsigned size);
 void net_close(void);
 void net_poll(OnlineView *view);

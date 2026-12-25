@@ -2,6 +2,7 @@
 #include "net_client.h"
 #include "netplay.h"
 #include "secure_ws.h"
+#include "setup.h"
 #include <arpa/inet.h>
 #include <errno.h>
 #include <netinet/in.h>
@@ -24,6 +25,10 @@ static _Atomic unsigned ports,at_menu,cpus;
 static _Atomic bool cancelled;
 static pthread_t thread;
 static bool started;
+#if defined(MKDD_GUEST) && defined(MKDD_WSS)
+static const char *disc_path;
+void net_disc(const char *path) { disc_path=path; }
+#endif
 static struct {
     OnlineView view;
     RaceTeam selected;
@@ -32,6 +37,9 @@ static struct {
     char sends[1024];
     unsigned length,received,consumed,sent;
     unsigned reserve,last_starved,trim_us;
+    int x,z;
+    unsigned rank;
+    bool reviewed;
     uint16_t frames[HISTORY][8];
     unsigned cpu_tick[8];
     bool ready,finished;
@@ -126,6 +134,10 @@ static bool message(char *line) {
         fail(!strcmp(v[1],"DESYNC") ? "Race went out of sync. No XP awarded." :
              !strcmp(v[1],"TEAM") ? "Choose another team and kart." :
              !strcmp(v[1],"DUPLICATE") ? "This profile is already connected." :
+             !strcmp(v[1],"UPDATE") ? "Update the game to join this server." :
+             !strcmp(v[1],"INTEGRITY") ? "Online play requires an unmodified GM4E01 game image." :
+             !strcmp(v[1],"BANNED") ? "This online profile is banned from this server." :
+             !strcmp(v[1],"INSTALL") ? "This game installation is banned from this server." :
              !strcmp(v[1],"TIMEOUT") ? "Match timed out. Please try again." :
              "Server ended the match.");
         return true;
@@ -258,6 +270,21 @@ static void *worker(void *unused) {
     (void)unused;
 #ifdef MKDD_WSS
     RaceWS *ws=NULL;
+#ifdef MKDD_GUEST
+    if (*linkup.hostname) {
+        char digest[65];
+        if (!disc_path || !online_manifest(disc_path,digest,&cancelled)) {
+            net_fail("Could not verify the game data. Check your disc image.");
+            return NULL;
+        }
+        // The worker owns the greeting until the first send. No game
+        // files or paths leave the console.
+        size_t space=sizeof linkup.sends-linkup.length;
+        int n=snprintf(linkup.sends+linkup.length,space,"DATA %s\n",digest);
+        if (n<0 || (size_t)n>=space) { net_fail("Could not verify the game data."); return NULL; }
+        linkup.length+=(unsigned)n;
+    }
+#endif
     if (*linkup.hostname && !race_resolve(linkup.hostname,&linkup.address.sin_addr,&cancelled)) {
         net_fail("Race server name could not be resolved.");
         return NULL;
@@ -391,8 +418,20 @@ int net_open(const NetProfile *p,unsigned size) {
             encoded[2*i]=hex_digits[ch>>4];
             encoded[2*i+1]=hex_digits[ch&15];
         }
-        // Protocol 7 receives authoritative frames even when this player's
-        // own control samples arrive too late for their original tick.
+        // Secure game clients include a separate installation identity
+        // and game-data check. Keep the local developer relay usable.
+#if defined(MKDD_GUEST) && defined(MKDD_WSS)
+        if (p->secure) {
+            linkup.reviewed=true;
+            if (strlen(p->installation)!=32 || strspn(p->installation,hex_digits)!=32) {
+                pthread_mutex_unlock(&lock);
+                return 0;
+            }
+            linkup.length=snprintf(linkup.sends,sizeof linkup.sends,
+                                   "HELLO 8 %s %s %u %u %u %u %u %s\n",p->key,encoded,size,
+                                   p->team.front,p->team.rear,p->team.kart,mode,p->installation);
+        } else
+#endif
         linkup.length=snprintf(linkup.sends,sizeof linkup.sends,
                                "HELLO 7 %s %s %u %u %u %u %u\n",p->key,encoded,size,
                                p->team.front,p->team.rear,p->team.kart,mode);
@@ -505,9 +544,25 @@ int net_input(uint16_t local,uint16_t frame[8]) {
     return ok;
 }
 
+void net_race_sample(int x,int z,unsigned rank) {
+    pthread_mutex_lock(&lock);
+    linkup.x=x;
+    linkup.z=z;
+    linkup.rank=rank;
+    pthread_mutex_unlock(&lock);
+}
+
 void net_check(unsigned state) {
     pthread_mutex_lock(&lock);
-    if (linkup.view.phase==NET_RACE) enqueue("SYNC %u %u\n",linkup.consumed,state);
+    if (linkup.view.phase==NET_RACE) {
+        if (linkup.reviewed) {
+            size_t room=sizeof linkup.sends-linkup.length;
+            int n=snprintf(linkup.sends+linkup.length,room,"SYNC %u %u %d %d %u\n",
+                           linkup.consumed,state,linkup.x,linkup.z,linkup.rank);
+            if (n<0 || (size_t)n>=room) fail("Server stopped reading. Race ended.");
+            else linkup.length+=(unsigned)n;
+        } else enqueue("SYNC %u %u\n",linkup.consumed,state);
+    }
     pthread_mutex_unlock(&lock);
 }
 

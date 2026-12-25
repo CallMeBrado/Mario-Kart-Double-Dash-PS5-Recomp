@@ -84,3 +84,61 @@ done:
     fclose(disc);
     return ok;
 }
+
+#ifdef MKDD_WSS
+#include <mbedtls/sha256.h>
+
+// Hash the actual executable and archives in file-table order. File
+// offsets, padding and the separate texture pack do not affect the result.
+static bool hash_range(FILE *disc,mbedtls_sha256_context *ctx,uint32_t at,
+                       uint32_t size,const _Atomic bool *cancel)
+{
+    unsigned char chunk[16384];
+    if (fseek(disc,at,SEEK_SET)) return false;
+    while (size) {
+        size_t n=size<sizeof chunk ? size : sizeof chunk;
+        if (*cancel || fread(chunk,1,n,disc)!=n || mbedtls_sha256_update(ctx,chunk,n)) return false;
+        size-=(uint32_t)n;
+    }
+    return true;
+}
+
+int online_manifest(const char *file,char digest[65],const _Atomic bool *cancel)
+{
+    FILE *disc=fopen(file,"rb");
+    if (!disc) return 0;
+    unsigned char hdr[0x440],out[32],*table=NULL;
+    mbedtls_sha256_context ctx;
+    mbedtls_sha256_init(&ctx);
+    int ok=0;
+    if (fread(hdr,1,sizeof hdr,disc)!=sizeof hdr || memcmp(hdr,"GM4E01\0\0",8) ||
+        fseek(disc,0,SEEK_END)) goto done;
+    long length=ftell(disc);
+    uint32_t dol=be32(hdr+0x420),fst=be32(hdr+0x424),len=be32(hdr+0x428);
+    if (length<DOL_SIZE || length>SETUP_MAX_ISO || dol>length-DOL_SIZE ||
+        len<12*FST_ENTRIES || len>0x100000 || fst>length-len || fseek(disc,fst,SEEK_SET)) goto done;
+    table=malloc(len);
+    if (!table || fread(table,1,len,disc)!=len || !valid_table(table,len,(uint32_t)length) ||
+        mbedtls_sha256_starts(&ctx,0) || !hash_range(disc,&ctx,dol,DOL_SIZE,cancel)) goto done;
+    uint64_t total=0;
+    for (unsigned i=1;i<FST_ENTRIES;i++) {
+        const unsigned char *entry=table+12*i;
+        if (entry[0]) continue;
+        const unsigned char *name=table+12*FST_ENTRIES+be32(entry);
+        size_t size=strlen((const char*)name);
+        if (size<4 || memcmp(name+size-4,".arc",4)) continue;
+        total+=be32(entry+8);
+        if (total>SETUP_MAX_ISO || mbedtls_sha256_update(&ctx,name,size+1) ||
+            mbedtls_sha256_update(&ctx,entry+8,4) ||
+            !hash_range(disc,&ctx,be32(entry+4),be32(entry+8),cancel)) goto done;
+    }
+    if (mbedtls_sha256_finish(&ctx,out)) goto done;
+    for (unsigned i=0;i<32;i++) snprintf(digest+2*i,3,"%02x",out[i]);
+    ok=1;
+done:
+    free(table);
+    mbedtls_sha256_free(&ctx);
+    fclose(disc);
+    return ok;
+}
+#endif

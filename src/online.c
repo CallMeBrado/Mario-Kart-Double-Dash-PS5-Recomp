@@ -67,6 +67,30 @@ static bool identity(const char *data,int32_t user) {
     return true;
 }
 
+// Shared by the local players of this installation only. Never reuse
+// the anonymous reporting ID, PS5 user IDs or any hardware identifiers.
+static bool installation_key(const char *data) {
+    char path[600],tmp[608];
+    unsigned char id[16];
+    int n=snprintf(path,sizeof path,"%s/online-install.key",data);
+    if (n<0 || n>=(int)sizeof path) return false;
+    FILE *f=fopen(path,"rb");
+    if (f) {
+        bool ok=fread(id,1,sizeof id,f)==sizeof id && fgetc(f)==EOF && !ferror(f);
+        fclose(f);
+        if (!ok) return false;
+    } else {
+        if (errno!=ENOENT || !random_bytes(id,sizeof id)) return false;
+        snprintf(tmp,sizeof tmp,"%s.tmp",path);
+        f=fopen(tmp,"wb");
+        if (!f) return false;
+        bool ok=fwrite(id,1,sizeof id,f)==sizeof id;
+        if (fclose(f) || !ok || rename(tmp,path)) { remove(tmp); return false; }
+    }
+    for (unsigned i=0;i<16;i++) snprintf(profile.installation+2*i,3,"%02x",id[i]);
+    return true;
+}
+
 static bool read_local_name(int32_t user) {
     char name[64]={0};
     if (read_user && !read_user(user,name)) return false;
@@ -337,6 +361,10 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
                 if (strcmp(shown,profile.name)) return 1;
                 profile.team=screen.players[0].team;
                 profile.mode=screen.mode;
+                if (profile.secure && !installation_key(data)) {
+                    error("Could not open this installation's online identity.");
+                    return 1;
+                }
                 if (net_open(&profile,screen.size)) {
                     save_team(profile.team);
                     poll_profile();

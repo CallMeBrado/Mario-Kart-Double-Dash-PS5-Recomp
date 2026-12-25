@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><title>Race review · Player Logs</title>
+<style>
+:root{color-scheme:dark;--bg:#0b0e13;--box:#11151c;--line:#27303e;--muted:#9eaabc;--accent:#8ab1ff;--fg:#ebf0f7;--gold:#ffca6a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);font:14px/1.5 "Segoe UI",system-ui,sans-serif;color:var(--fg)}
+header,main{max-width:1430px;margin:auto;padding:20px 30px}header,.row,nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header{border-bottom:1px solid var(--line)}.end{margin-left:auto}header strong{font-size:16px}a{color:var(--accent);text-decoration:none}
+main{display:grid;grid-template-columns:minmax(280px,345px) minmax(0,1fr);gap:22px}
+h1,h2,h3,p{margin:0 0 12px}h1{font-size:25px;letter-spacing:-.6px}h2{font-size:18px}h3{font-size:15px}
+small,.soft,time{color:var(--muted)}button,input,select{font:inherit;color:inherit;background:#19212e;border:1px solid #364256;padding:8px 12px;border-radius:8px}
+button{cursor:pointer}button:hover{background:#24334a}button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid var(--accent)}
+button[aria-pressed=true],button.active{background:#203657;border-color:#6296f1}button:disabled{cursor:default;opacity:.5}
+.danger{background:#792c37;border-color:#bf4759;color:white}.danger:hover{background:#983749}.warn{color:var(--gold)}
+.box,dialog{background:var(--box);border:1px solid var(--line);border-radius:14px;padding:20px;min-width:0}
+.box+.box{margin-top:15px}nav{gap:6px;margin:14px 0}nav button{flex:auto;padding:8px 6px}
+aside input,dialog input{width:100%;margin:0 0 12px}#list{max-height:73vh;overflow:auto}
+.entry{display:block;width:100%;background:var(--box);text-align:left;margin-bottom:7px;padding:12px;border-color:var(--line);overflow-wrap:anywhere}
+.entry b,.entry small{display:block}.entry small{margin-top:5px}#notice{white-space:pre-line;margin:5px 0;color:var(--gold)}
+.tag{font-size:12px;padding:3px 8px;border-radius:6px;background:#202c3d;color:#bfd5fa}.tag.warn{color:var(--gold);background:#422f1e}
+.person,.event{padding:12px 0;border-top:1px solid var(--line)}.person .id{min-width:170px;flex:1;overflow-wrap:anywhere}.person small{display:block}
+.marker{width:12px;height:12px;border-radius:50%;flex:none}canvas{display:block;width:100%;max-height:375px;background:#0a1019;border-radius:10px;border:1px solid var(--line);margin-bottom:14px}
+input[type=range]{flex:1;min-width:100px;padding:0;accent-color:#7daaff}dialog{width:min(480px,94vw);padding:24px}dialog::backdrop{background:#02060cd4}
+dialog p{overflow-wrap:anywhere}dialog label{display:block;margin:14px 0 5px}#confirm-msg{white-space:pre-line}
+@media(max-width:790px){main{grid-template-columns:1fr;padding:12px;gap:14px}header{padding:14px}.box{padding:15px}#list{max-height:245px}.person .id{min-width:calc(100% - 35px)}.person button{flex:1}}
+</style></head>
+<body>
+<header><a href="/">← Player Logs</a><span class="soft">/</span><strong>Double Dash</strong><span class="end soft" id="status" role="status"></span><button id="reload">Refresh</button></header>
+<main><aside>
+<h1>Race review</h1>
+<p class="soft">Recent online matches and integrity checks. Flags require a human decision.</p>
+<nav><button id="all">All</button><button id="flagged">Flagged</button><button id="bans">Bans</button></nav>
+<input type="search" id="query" placeholder="Search player, course or ID" aria-label="Search reviews">
+<div id="notice" role="alert"></div><div id="list"></div>
+<small>Up to 500 reviews from the last 30 days. Active bans stay until lifted.</small>
+</aside><article id="detail"></article></main>
+<dialog id="modal"><h2 id="confirm-title"></h2><p id="confirm-msg"></p>
+<form id="form"><div id="reason-box"><label for="reason">Reason for the ban</label><input id="reason" minlength="3" maxlength="240" required autocomplete="off"></div>
+<div class="row"><button id="cancel" type="button">Cancel</button><button id="confirm" type="submit" class="end danger">Confirm</button></div></form></dialog>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n};
+const button=(label,fn,cls)=>{const n=el('button',label,cls);n.onclick=()=>Promise.resolve().then(fn).catch(error);return n};
+const modes={3:'VS Race',4:'Balloon Battle',7:'Shine Thief',6:'Bob-omb Blast'};
+const courses=['Luigi Circuit','Peach Beach','Baby Park','Dry Dry Desert','Mushroom Bridge','Mario Circuit','Daisy Cruiser','Waluigi Stadium','Sherbet Land','Mushroom City','Yoshi Circuit','DK Mountain','Wario Colosseum','Dino Dino Jungle',"Bowser's Castle",'Rainbow Road'];
+const arenas=['Cookie Land','Nintendo GameCube','Block City','Pipe Plaza',"Luigi's Mansion",'Tilt-A-Kart'];
+const colors=['#ff818c','#68a6ff','#4bdfab','#ffc759','#c4a3ff','#ff93cf','#67dfeb','#ffc4a7'];
+const track=r=>!r.track?'Join rejected':(r.mode===3?courses:arenas)[r.track-1]||'Unknown course';
+const time=t=>new Date(t*1000).toLocaleString();
+const duration=t=>Math.floor(t/59.94/60)+':'+String(Math.floor(t/59.94)%60).padStart(2,'0');
+const short=id=>id.slice(0,10);
+let data={races:[],bans:[]},tab='all',selected='',request=0,animation=0,decision=null;
+function error(e){$('notice').textContent=e.message||'Request failed.'}
+async function api(action,params={}){
+ const res=await fetch('/api/kart/review',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-Kart-Review':'1'},body:JSON.stringify({action,...params})});
+ if(res.status===401){location.href='/login';throw Error('Sign in required.')}
+ const json=await res.json();if(!res.ok||json.error)throw Error(json.error||'Review request failed.');return json;
+}
+function list(){
+ const flagged=data.races.filter(r=>r.flags.length),items=tab==='bans'?data.bans:tab==='flagged'?flagged:data.races;
+ $('flagged').textContent='Flagged '+flagged.length;$('bans').textContent='Bans '+data.bans.length;
+ for(const k of ['all','flagged','bans'])$(k).setAttribute('aria-pressed',String(k===tab));
+ const q=$('query').value.trim().toLowerCase();
+ const rows=items.filter(r=>(JSON.stringify(r)+' '+(r.seats?track(r):'')).toLowerCase().includes(q));
+ if(!rows.some(r=>r.id===selected))selected=rows.length?rows[0].id:'';
+ $('list').replaceChildren();
+ for(const r of rows){
+  const ban=!r.seats, b=button('',()=>{selected=r.id;list()},'entry'+(r.id===selected?' active':''));
+  b.append(el('b',ban?r.name:track(r)),el('small',ban?scope(r.kind)+' · '+short(r.subject):modes[r.mode]+' · '+r.seats.length+' players · '+duration(r.ticks)));
+  b.append(el('small',time(ban?r.created:r.started)));
+  if(!ban&&r.flags.length)b.append(el('span',r.flags[0][1],'warn'));
+  $('list').append(b);
+ }
+ clearInterval(animation);const id=++request;
+ if(!selected){$('detail').replaceChildren(el('div',q?'No matching records.':tab==='bans'?'No active bans.':tab==='flagged'?'Nothing is flagged.':'Completed races and failed checks will appear here.','box'));return;}
+ if(tab==='bans'){showBan(rows.find(r=>r.id===selected));return;}
+ $('detail').replaceChildren(el('p','Loading race…','soft'));
+ api('review',{race:selected}).then(r=>{if(id===request)showRace(r)}).catch(error);
+}
+const scope=k=>k==='player'?'Online profile':'Console installation';
+function showBan(b){
+ const section=el('div',null,'box');
+ section.append(el('h2',b.name),el('p',scope(b.kind)+' · '+short(b.subject),'soft'),el('p',b.reason),el('p','Banned '+time(b.created),'soft'),
+ button('Lift ban',()=>ask('Lift ban for '+b.name+'?',scope(b.kind)+' · '+short(b.subject),{action:'lift',ban:b.id,confirm:b.id})));
+ $('detail').replaceChildren(section);
+}
+function ask(title,msg,payload){
+ decision=payload;$('confirm-title').textContent=title;$('confirm-msg').textContent=msg;
+ $('reason').value='';$('reason-box').hidden=$('reason').disabled=payload.action==='lift';
+ $('confirm').textContent=payload.action==='lift'?'Lift ban':'Confirm ban';$('modal').showModal();
+}
+async function preview(r,seat,kind){
+ const p=r.seats[seat],details={race:r.id,seat,kind};
+ const v=await api('preview',details);
+ let msg=scope(kind)+' · '+short(v.subject)+'\n'+(kind==='player'?'Only this online profile will lose access.':'All users sharing this installation will lose access, including new profiles. This is not a hardware lock.')+'\n\nProfiles in retained races\n'+v.profiles.map(([id,name])=>name+' · '+short(id)).join('\n');
+ ask(kind==='player'?'Ban '+p.name+'?':'Ban this installation?',msg,{action:'ban',...details,confirm:v.subject});
+}
+function timeline(r){
+ const panel=el('div',null,'box'),rows=r.traces.flat();panel.append(el('h2','Position replay'));
+ if(!rows.length){panel.append(el('p','No position samples were received.','soft'));return panel;}
+ panel.append(el('p','Reported kart positions, sampled twice per second. Numbers match the roster. Gaps can reflect network issues or CPU takeover.','soft'));
+ const c=el('canvas');c.width=1080;c.height=450;c.setAttribute('aria-label','Top-down position history');
+ const range=el('input');range.type='range';range.min=0;range.max=Math.max(...rows.map(p=>p[0]),1);range.step=1;range.value=range.max;range.setAttribute('aria-label','Replay time');
+ const read=el('span'),play=button('Play',toggle),ctx=c.getContext('2d');
+ const bounds=[1,2].map(axis=>{const a=rows.map(p=>p[axis]);return [Math.min(...a),Math.max(...a)]});
+ const scale=Math.min(...bounds.map(([a,b],i)=>(i?370:980)/Math.max(1,b-a)));
+ const point=p=>bounds.map(([a,b],i)=>(i?225:540)+(p[i+1]-(a+b)/2)*scale);
+ function draw(){
+  const t=+range.value;read.textContent=duration(t)+' / '+duration(+range.max);ctx.clearRect(0,0,c.width,c.height);
+  ctx.lineWidth=1;ctx.strokeStyle='#172434';ctx.beginPath();
+  for(let x=0;x<=1080;x+=45){ctx.moveTo(x,0);ctx.lineTo(x,450)}
+  for(let y=0;y<=450;y+=45){ctx.moveTo(0,y);ctx.lineTo(1080,y)}ctx.stroke();
+  for(const [i,trace] of r.traces.entries()){
+   const path=trace.filter(p=>p[0]<=t);if(!path.length)continue;
+   ctx.lineWidth=3;ctx.strokeStyle=colors[i]+'99';ctx.beginPath();
+   for(const [j,p] of path.entries()){const [x,y]=point(p);if(!j||p[0]-path[j-1][0]>30)ctx.moveTo(x,y);else ctx.lineTo(x,y)}ctx.stroke();
+   const last=path[path.length-1];if(t-last[0]>60)continue;const [x,y]=point(last);
+   ctx.beginPath();ctx.fillStyle=colors[i];ctx.arc(x,y,16,0,Math.PI*2);ctx.fill();
+   ctx.fillStyle='#071322';ctx.font='bold 20px sans-serif';ctx.textAlign='center';ctx.fillText(String(i+1),x,y+7);
+  }
+ }
+ function pause(){clearInterval(animation);play.textContent='Play'}
+ function toggle(){if(play.textContent==='Pause'){pause();return}if(+range.value>=+range.max)range.value=0;
+ play.textContent='Pause';animation=setInterval(()=>{range.value=+range.value+6;draw();if(+range.value>=+range.max)pause()},100);}
+ range.oninput=draw;const controls=el('div',null,'row');controls.append(play,range,read);
+ panel.append(c,controls);draw();return panel;
+}
+function showRace(r){
+ const top=el('div',null,'box'),head=el('div',null,'row');
+ head.append(el('h2',track(r)),el('span',r.flags.length?'Needs review':r.status,r.flags.length?'tag warn':'tag'));
+ top.append(head,el('p',modes[r.mode]+' · '+time(r.started)+' · '+duration(r.ticks)+' · '+short(r.id),'soft'));
+ if(r.winner!==null)top.append(el('p','Winning seat · P'+(r.winner+1)));
+ for(const [t,kind,seat,detail] of [...r.flags,...r.events].sort((a,b)=>a[0]-b[0])){
+  top.append(el('div',duration(t)+'  ·  '+(seat==null?'Race':'P'+(seat+1))+'  ·  '+kind+(detail?' — '+detail:''),'event'));
+ }
+ if(r.flags.length)top.append(el('p','A failed check can also mean damaged files, a bug or a connection problem. Review the evidence before acting.','warn'));
+ const roster=el('div',null,'box');roster.append(el('h2','Players'));
+ r.seats.forEach((p,i)=>{
+  const line=el('div',null,'row person'),dot=el('span',null,'marker');dot.style.backgroundColor=colors[i];
+  const info=el('div',null,'id');info.append(el('b','P'+(i+1)+' · '+p.name+' · Lv. '+p.level),el('small','Player '+short(p.player)+' · Install '+short(p.installation)));
+  line.append(dot,info);
+  for(const k of ['player','installation']){
+   const banned=data.bans.some(b=>b.kind===k&&b.subject===p[k]);
+   const btn=button(banned?scope(k)+' banned':k==='player'?'Ban player':'Ban installation',()=>preview(r,i,k));btn.disabled=banned;line.append(btn);
+  }roster.append(line);
+ });
+ $('detail').replaceChildren(top);if(r.track)$('detail').append(timeline(r));$('detail').append(roster);
+}
+async function refresh(){
+ $('notice').textContent='';data=await api('list');$('status').textContent='Updated '+new Date().toLocaleTimeString();list();
+}
+$('form').onsubmit=async e=>{
+ e.preventDefault();$('confirm').disabled=true;
+ try{const {action,...details}=decision;await api(action,{...details,reason:$('reason').value.trim()});$('modal').close();await refresh()}
+ catch(e){$('modal').close();error(e)}finally{$('confirm').disabled=false}
+};
+$('cancel').onclick=()=>$('modal').close();
+for(const k of ['all','flagged','bans'])$(k).onclick=()=>{tab=k;selected='';list()};
+$('query').oninput=list;
+$('reload').onclick=()=>refresh().catch(error);
+refresh().catch(error);
+</script>
+</body></html>

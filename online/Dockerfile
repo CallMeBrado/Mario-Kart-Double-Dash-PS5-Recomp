@@ -3,9 +3,9 @@ WORKDIR /app
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 COPY requirements.txt .
 RUN python -m pip install --no-cache-dir --disable-pip-version-check -r requirements.txt
-COPY server.py gateway.py ./
-RUN chmod 0755 /app && chmod 0444 /app/server.py /app/gateway.py /app/requirements.txt \
-    && mkdir /data && chown 10001:10001 /data
+COPY server.py gateway.py review.py ./
+RUN chmod 0755 /app && chmod 0444 /app/server.py /app/gateway.py /app/review.py /app/requirements.txt \
+    && mkdir /data /control && chown 10001:10001 /data /control
 USER 10001:10001
 RUN test -w /data
 VOLUME ["/data"]

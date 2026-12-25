@@ -10,12 +10,16 @@ import sqlite3
 import time
 from collections import deque
 from pathlib import Path
+if __package__:
+    from .review import MANIFEST, Review, identity
+else:
+    from review import MANIFEST, Review, identity
 
 VOTE, LOAD, RACE, RESULTS = range(2, 6)
 MAX_CLIENTS = 128
 MAX_AHEAD = 8
 MAX_XP = 9999
-STALL_SECONDS = 0.95
+STALL_SECONDS = 1.15
 TICK_SECONDS = 1.0 / 59.94
 GRID_GRACE = 0.15
 HISTORY = 96
@@ -72,6 +76,7 @@ def selected_team(tokens):
 class Player:
     def __init__(self, writer):
         self.writer = writer
+        self.xp = 0
         self.cpu = False
         self.vote = 0
         self.ready = False
@@ -84,6 +89,8 @@ class Player:
         self.last_value = 0
         self.missed = self.reserve = 0
         self.last_gap = self.last_growth = -120
+        self.profile = self.install = None
+        self.last_check = -30
 
     def sample(self, tick):
         # Only the relay fills gaps. Every console sees the exact same
@@ -128,11 +135,13 @@ class Player:
 
 
 class Room:
-    def __init__(self, size, db, protocol, mode=VS):
+    def __init__(self, size, db, protocol, mode=VS, store=None):
         self.size = size
         self.db = db
         self.protocol = protocol
         self.mode = mode
+        self.store = store
+        self.review = None
         self.players = []
         self.phase = VOTE
         # Clients vote by one-based slot. Course IDs follow cup order.
@@ -172,6 +181,8 @@ class Room:
 
     def close(self, code=None):
         self.stop_clock()
+        if self.review:
+            self.review.finish(self.tick, code or "ended")
         self.phase = 0
         for p in self.players:
             if code:
@@ -198,6 +209,8 @@ class Room:
         # Preserve every seat after course selection. No queued input from
         # the old controller may reach or follow the bot's activation tick.
         for p in departed:
+            if self.review:
+                self.review.event(self.tick, "CPU takeover", self.players.index(p))
             p.writer.close()
             p.cpu = p.ready = True
             p.name = f"CPU_{self.players.index(p)+1}"
@@ -225,6 +238,8 @@ class Room:
         highest = max(totals)
         self.course = secrets.choice([track for track, n in zip(self.choices, totals) if n == highest])
         self.seed = secrets.randbelow(0xffffffff) + 1
+        if self.store:
+            self.review = Review(self.store, self.mode, self.course, self.players)
         self.phase = LOAD
         self.deadline = time.monotonic() + 120
 
@@ -252,6 +267,9 @@ class Room:
         missing = [p for p in self.players if not p.cpu and p.finish is None
                    and now-p.last_input >= STALL_SECONDS]
         if missing:
+            if self.review:
+                for p in missing:
+                    self.review.event(self.tick, "Input timeout", self.players.index(p))
             self.replace(missing)
             if self.phase != RACE:
                 return
@@ -318,11 +336,14 @@ class Room:
         elif not self.blocked_since:
             self.blocked_since = time.monotonic()
 
-    def check(self, tick, value):
+    def check(self, tick, value, p=None):
         history = HISTORY if self.protocol == 7 else 64
         if not self.tick - history <= tick <= self.tick + MAX_AHEAD:
             raise Invalid("ORDER")
         if self.checks.setdefault(tick, value) != value:
+            if self.review:
+                self.review.event(tick,"Simulation disagreement",None,
+                                  "Conflicting checkpoints. No individual fault established.",True)
             self.close("DESYNC")
         if len(self.checks) > history+1+MAX_AHEAD:
             del self.checks[min(self.checks)]
@@ -330,7 +351,14 @@ class Room:
     def finish(self, player, seat):
         if not self.tick:
             raise Invalid("ORDER")
+        if self.review:
+            if self.tick < (600 if self.mode == VS else 240):
+                raise Invalid("EARLY_FINISH")
+            if self.tick-player.last_check > HISTORY:
+                raise Invalid("MISSING_CHECK")
         if any(p.finish is not None and p.finish != seat for p in self.players):
+            if self.review:
+                self.review.event(self.tick,"Disputed winner",None,"No XP awarded.",True)
             self.close("DESYNC")
             return
         player.finish = seat
@@ -352,6 +380,8 @@ class Room:
             self.close("STORAGE")
             return True
         self.stop_clock()
+        if self.review:
+            self.review.finish(self.tick, "finished", seat)
         self.phase = RESULTS
         self.deadline = time.monotonic() + 60
         self.state()
@@ -365,7 +395,8 @@ class Room:
         if self.phase == RESULTS:
             if words == ["FINISH", str(p.finish)]:
                 return
-            if len(words) == 3 and words[0] in ("PAD", "SYNC"):
+            if words[0] in ("PAD", "SYNC") and (len(words) == 3 or
+                                                  (words[0] == "SYNC" and len(words) == 6)):
                 number(words[1], 0xffffffff)
                 number(words[2], 65535 if words[0] == "PAD" else 0xffffffff)
                 return
@@ -388,8 +419,17 @@ class Room:
                 self.state()
         elif self.phase == RACE and len(words) == 3 and words[0] == "PAD":
             self.pad(p, number(words[1], 0xffffffff), number(words[2], 65535))
-        elif self.phase == RACE and len(words) == 3 and words[0] == "SYNC":
-            self.check(number(words[1], 0xffffffff), number(words[2], 0xffffffff))
+        elif self.phase == RACE and words[0] == "SYNC" and len(words) in (3, 6):
+            tick = number(words[1], 0xffffffff)
+            if self.review:
+                if len(words) != 6 or tick != p.last_check + 30:
+                    raise Invalid("MISSING_CHECK")
+                if not all(re.fullmatch("-?[0-9]{1,7}", v) and abs(int(v)) <= 1000000 for v in words[3:5]):
+                    raise Invalid("POSITION")
+                rank = number(words[5], self.size)
+                p.last_check = tick
+                self.review.sample(self.players.index(p), tick, int(words[3]), int(words[4]), rank)
+            self.check(tick, number(words[2], 0xffffffff), p)
         elif self.phase == RACE and len(words) == 2 and words[0] == "FINISH":
             self.finish(p, number(words[1], self.size - 1))
         else:
@@ -397,31 +437,49 @@ class Room:
 
 
 class Relay:
-    def __init__(self, db):
+    def __init__(self, db, store=None):
         self.db = db
+        self.store = store
         db.execute("CREATE TABLE IF NOT EXISTS profiles (key BLOB PRIMARY KEY, xp INTEGER NOT NULL)")
         self.keys = set()
         self.rooms = set()
         self.clients = 0
 
-    def join(self, player, words):
-        if (len(words) < 5 or words[0] != "HELLO" or len(words) != {"3": 5, "4": 8, "5": 8, "6": 9, "7": 9}.get(words[1])
+    def join(self, player, words, manifest=None):
+        if (len(words) < 5 or words[0] != "HELLO" or len(words) != {"3": 5, "4": 8, "5": 8, "6": 9, "7": 9, "8": 10}.get(words[1])
                 or not re.fullmatch("[0-9a-f]{32}", words[2])
                 or not re.fullmatch("[2-8]", words[4])):
             raise Invalid("HELLO")
+        if self.store and words[1] != "8":
+            raise Invalid("UPDATE")
         mode = VS
-        if words[1] in ("6", "7"):
-            is_vs = words[1] == "7" and words[8] == str(VS)
+        if words[1] in ("6", "7", "8"):
+            is_vs = words[1] in ("7","8") and words[8] == str(VS)
             is_battle = words[4] == "4" and words[8] in tuple(map(str, BATTLES))
             if not (is_vs or is_battle):
                 raise Invalid("MODE")
             mode = int(words[8])
-        player.hex_names = words[1] in ("5", "6", "7")
+        player.hex_names = words[1] in ("5", "6", "7", "8")
         player.name = display_name(words[3], player.hex_names)
-        protocol = 3 if words[1] == "3" else 7 if words[1] == "7" else 4
+        protocol = 3 if words[1] == "3" else 7 if words[1] in ("7", "8") else 4
+        key = hashlib.sha256(words[2].encode("ascii")).digest()
+        if words[1] == "8":
+            if not re.fullmatch("[0-9a-f]{32}", words[9]):
+                raise Invalid("HELLO")
+            player.profile = identity("player", key)
+            player.install = identity("installation", words[9].encode("ascii"))
+            blocked = self.store and self.store.blocked(player)
+            if blocked:
+                raise Invalid(blocked)
+            if manifest != MANIFEST:
+                if self.store:
+                    rejected = Review(self.store, mode, 0, [player])
+                    rejected.event(0,"Game data mismatch",0,
+                                   "Disc files differ from the supported release. Damage or a different revision is possible.",True)
+                    rejected.finish(0, "rejected")
+                raise Invalid("INTEGRITY")
         if protocol != 3:
             player.team = selected_team(words[5:8])
-        key = hashlib.sha256(words[2].encode("ascii")).digest()
         if key in self.keys:
             raise Invalid("DUPLICATE")
         row = self.db.execute("SELECT xp FROM profiles WHERE key=?", (key,)).fetchone()
@@ -435,7 +493,7 @@ class Relay:
                      and r.size == size and r.phase == VOTE
                      and len(r.players) < size and (not r.deadline or time.monotonic() < r.deadline)), None)
         if room is None:
-            room = Room(size, self.db, protocol, mode)
+            room = Room(size, self.db, protocol, mode, self.store)
             self.rooms.add(room)
         room.add(player)
         return room
@@ -462,11 +520,20 @@ class Relay:
                     raise Invalid("RATE")
                 words = line[:-1].decode("ascii").split(" ")
                 if room is None:
-                    room = self.join(player, words)
+                    manifest = None
+                    if words[:2] == ["HELLO","8"]:
+                        proof = await asyncio.wait_for(reader.readline(), 3)
+                        if not re.fullmatch(rb"DATA [0-9a-f]{64}\n", proof):
+                            raise Invalid("HELLO")
+                        manifest = proof[5:-1].decode("ascii")
+                    room = self.join(player, words, manifest)
                 else:
                     room.command(player, words)
                 await asyncio.wait_for(writer.drain(), timeout=2)
         except Invalid as exc:
+            if room and room.review and room.phase in (LOAD, RACE):
+                room.review.event(room.tick, "Rejected input", room.players.index(player),
+                                  str(exc), True)
             player.send(f"ERROR {exc}")
             if room and room.protocol != 7 and room.phase in (LOAD, RACE):
                 writer.close()
