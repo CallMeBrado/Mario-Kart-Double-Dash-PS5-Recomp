@@ -18,8 +18,8 @@ script does not create tags, publish GitHub releases or submit a listing.
 ## Inspect the artifacts
 
 The version folder under `build/release/` contains the installable ZIP,
-`SHA256SUMS`, release notes and a submission draft. Only the ZIP and
-checksum file are player downloads. The ZIP has a single title folder
+`SHA256SUMS`, release notes and a submission draft. Keep optional screenshot
+assets outside the ZIP and out of Git. The ZIP has a single title folder
 with the executable, runtime, metadata, custom tile, player guide,
 license and third-party notices.
 
@@ -31,14 +31,17 @@ skips it, and that a returning user's save loads.
 
 ## Listing handoff
 
-Use a public GitHub release location with the corresponding source,
-license, dependencies and build instructions. Keep the private development
-history separate. Check permissions for the executable, art, controller
+Use [the project's GitHub releases](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases)
+with the corresponding source, license, dependencies and build
+instructions. Check permissions for the executable, art, controller
 reference and any optional pictures before confirming distribution rights.
 
 Use `v<version>` for the release tag. Attach the ZIP and `SHA256SUMS`.
-Use the generated release notes as the body. Confirm that the public
-download matches the verified checksum without signing in.
+Use the generated release notes as the body. If the README or notes link
+to screenshots, attach those PNGs to the referenced release with the exact
+filenames in the links. Keep assets referenced by older tags available.
+Confirm that the public download matches the verified checksum without
+signing in.
 
 Check the [title ID registry](https://recompstore.com/ids) again, then use
 the [PS5 submission form](https://recompstore.com/submit). Supply the

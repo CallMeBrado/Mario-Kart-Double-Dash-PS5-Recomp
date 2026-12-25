@@ -1,51 +1,101 @@
-# Mario Kart Double Dash!! for PS5
+# Mario Kart: Double Dash!! for PS5
 
-**GM4E01 / PS5 title PPSA94042 / v1.0.0**
+[**Download v1.0.0 for PS5**](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.0.0/PPSA94042-1.0.0.zip) · [Release notes](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/tag/v1.0.0) · [SHA-256 checksum](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.0.0/SHA256SUMS)
 
-## Play on PS5
+Race with up to four players on one PS5, share a kart in co-op, or host an
+eight-player Grand Prix online. This unofficial native port adds widescreen
+racing, remappable DualSense controls and optional frame interpolation.
 
-Install the port through RecompStore when listed, or extract
-`PPSA94042-1.0.0.zip` into `/data/homebrew/`. You need a homebrew-enabled
-PS5 and your own uncompressed North American GameCube ISO. Never replace
-an unrelated app using this title ID.
+**You need a homebrew-enabled PS5 and your own uncompressed North American
+GameCube ISO (`GM4E01`).** The download contains the port and runtime. Supply
+the disc image and any optional texture pack separately.
 
-1. Launch as the PS5 user who will own the save. Open the address on the TV
-   on a phone or computer connected to the same trusted network.
-2. Enter the code and upload your GM4E01 ISO. You can include a compatible
-   HD texture pack ZIP. The game starts after verification.
-3. Press Options to start. Hold the touchpad for a second outside online
-   matches for graphics and controls. New installs start at 448p and 60 fps.
+## Screenshots
 
-Keep `/data/mkdd/` when updating. Performance reporting starts on.
-Screenshots and Live View start off. Change these in **System**.
-For a first launch without performance reports, set `anonymous_logs = 0`
-in `/data/mkdd/port-settings.ini` before launching.
+| [![Mario and Luigi racing along Rainbow Road](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.0.0/01-rainbow-road.png)](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.0.0/01-rainbow-road.png) | [![The pack races across the deck of Daisy Cruiser](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.0.0/02-daisy-cruiser.png)](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.0.0/02-daisy-cruiser.png) |
+| :---: | :---: |
+| **Rainbow Road** | **Daisy Cruiser** |
+| [![Three karts airborne on DK Mountain](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.0.0/03-dk-mountain.png)](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.0.0/03-dk-mountain.png) | [![Four players chasing the Shine on Nintendo GameCube](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.0.0/04-shine-thief.png)](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.0.0/04-shine-thief.png) |
+| **DK Mountain** | **Shine Thief** |
 
-[Browser setup](docs/setup.md) / [Controls](docs/controls.md) / [Anonymous reports](docs/reports.md)
+Captured on PS5 with an optional HD texture pack enabled. Select any image
+to open it at full size.
 
-**[Online Play](docs/online.md)** supports 2–8 players in **VS Race** and
-2–4 in **Balloon Battle**, **Shine Thief** or **Bob-omb Blast**.
-Press Triangle at **How many players?**. On the mode screen, Cross selects
-public matchmaking, Square creates a private room for the highlighted mode,
-and Triangle joins a friend by code. Confirm your team and vote for a
-course or arena. Private rooms keep the same code and teams between
-rounds and automatically reopen voting after results.
-Each console has one player and a full-screen camera.
-The PS5 uses secure WebSockets through a reverse proxy. Direct LAN play
-is still available with a local address override.
+## Install and play
 
-**[Per-user saves](docs/setup.md#saves-and-updates)** live outside the installed title.
-When upgrading from the shared save, launch first as the PS5 user who should inherit it.
+1. Extract [`PPSA94042-1.0.0.zip`](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.0.0/PPSA94042-1.0.0.zip) into
+   `/data/homebrew/` so the executable is at `/data/homebrew/PPSA94042/eboot.bin`.
+   Check that another title isn't already using this ID.
+2. Run ShadowMountPlus and launch the game as the registered PS5 user who
+   should own the save. On first launch, open the address on the TV from a
+   phone or computer on the same trusted network.
+3. Enter the six-digit code if prompted. Select your ISO, optionally add a
+   [Dolphin texture ZIP](docs/setup.md#hd-texture-packs), then choose **Send to PS5**.
+   After verification, the game starts automatically. Later launches skip setup.
+4. Press **Options** to start. Hold player one's **touchpad for one second**
+   outside an online match to open Port settings. Use **L1** and **R1**
+   to change tabs.
 
-**[HD textures](docs/setup.md#hd-texture-packs)** are optional. Add one Dolphin ZIP during first setup or hold the touchpad for a second and choose **System → Upload texture pack**. The PS5 supports BC7 DDS and 8-bit PNG packs. Use **Graphics → HD textures** to toggle the installed pack and restart to apply changes. The setup package contains neither a disc image nor a texture pack.
+[Setup and troubleshooting](docs/setup.md) · [DualSense controls](docs/controls.md) · [Online guide](docs/online.md) · [Reporting preferences](docs/reports.md)
 
-**PS5 graphics** — The OpenGL build renders widescreen races at 2560×1440 or 3840×2160 on the console GPU. Hold the touchpad for a second, choose **Graphics → Render resolution**, then restart the title. For race interpolation, select the **120 fps** cap before restarting and check for a 120 Hz display. See [PS5 renderer tests](docs/ps5-rendering.md) for measured frame rates and test limits.
+## Racing and battle modes
 
-This repository builds the native PS5 port from a North American disc. Supply a supported ISO locally to build. The source repository excludes disc images, generated game code, binaries, captures, logs and saves.
+| Mode | Players | How to start |
+| --- | --- | --- |
+| Local play | 1–4 | Sign additional controllers into separate PS5 users. Choose split screen or shared-kart co-op. |
+| Online VS | 2–8 | Press **Triangle** at **How many players?**, then **Cross** on VS Race. Pick your drivers and kart, then vote for a course. |
+| Private Grand Prix | Up to 8 | Choose **Grand Prix** in Online Play. Choose a cup or build your own track order. |
+| Online Battle | 2–4 | Choose Balloon Battle, Shine Thief or Bob-omb Blast. |
+| Time Trials | Solo | Press **L1** on the online mode screen for course records and ghosts. |
 
-For a custom PS5 home screen tile, put a 512 × 512, 8-bit RGB or RGBA PNG in `.local/icon0.png`. Both the full and ISO-free builds use that file. If it is absent, the builder falls back to the disc banner. Local artwork stays outside version control.
+Online play uses one player per console. On the mode screen, **Square**
+hosts a private room and **Triangle** joins by eight-digit code. Friends
+stay together between rounds. See [room settings](docs/online.md#room-settings)
+for engine class, item rules and CPU opponents.
 
-**Widescreen is on by default.** Race cameras render additional scenery on both sides, including in split screen. Menus and movies retain their original 4:3 framing. Hold the touchpad for one second, choose **Graphics → Widescreen** and restart the game to change the framing.
+## Graphics and controls
+
+- **Widescreen** is on by default. Races show extra scenery on both sides.
+  Menus and movies keep their original 4:3 framing.
+- **Resolution and frame rate** start at 448p and 60 fps. For 4K on a 120 Hz
+  display, choose **Graphics → Render resolution → 2160p** and the **120 fps**
+  cap. Leave **Picture → Frame interpolation** on and restart. Interpolation
+  adds intermediate race views while the simulation stays near 60 Hz.
+  [Performance varies by scene and display.](docs/ps5-rendering.md)
+- **HD textures** support Dolphin ZIPs with BC7 DDS or 8-bit PNG images.
+  To add a pack later, use **System → Upload texture pack**, then restart.
+- **Default controls** use Cross to accelerate, Circle to brake, L2 or R2
+  to drift and R1 to switch drivers. Race prompts and the pause diagram
+  follow your [custom bindings](docs/controls.md).
+
+## Saves, updates and privacy
+
+Keep **`/data/mkdd/`** when updating. It holds the uploaded ISO, optional
+textures, settings and [per-user saves](docs/setup.md#saves-and-updates).
+Close the game before switching users. If migrating a shared save, launch
+first as the user who should inherit it.
+
+Performance reports start on and use a persistent random installation ID.
+**Game screenshots and Live View start off.** If enabled, Live View lets
+the maintainer request a stream of the game without an on-screen badge.
+Check **System** for its status and to change sharing preferences. To
+disable reports before first launch, set `anonymous_logs = 0` in
+`/data/mkdd/port-settings.ini`. [Reporting details](docs/reports.md)
+
+Online play uses separate player and installation identifiers. Other
+players can see your racer name and level. The server keeps match records
+for progression, rankings and moderation. [Online play and data](docs/online.md)
+
+## Build from source
+
+Players can use the [release ZIP](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.0.0/PPSA94042-1.0.0.zip) directly.
+To build the port, follow [Rebuild and verify](#rebuild-and-verify) with your
+own disc. Disc images, generated game code, compiled binaries, captures,
+logs and saves stay outside version control.
+
+For a custom PS5 home screen tile, put a 512 × 512, 8-bit RGB or RGBA PNG
+in `.local/icon0.png`. Both builds use that file. Local development builds
+can fall back to the disc banner.
 
 ## Build a RecompStore release
 

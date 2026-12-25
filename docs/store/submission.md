@@ -8,7 +8,8 @@ Use the [PS5 submission form](https://recompstore.com/submit) after the release 
 | Type | Game port |
 | Name | Mario Kart: Double Dash!! |
 | Made by | CallMeBrado |
-| GitHub repository | Use the public repository that hosts the release ZIP. Verify access while signed out. |
+| GitHub repository | https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp |
+| Release page | https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/tag/v{version} |
 | Version | {version} |
 | Title ID | PPSA94042 |
 | Original console | Nintendo GameCube |
