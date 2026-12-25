@@ -21,10 +21,25 @@ static const char *const courses[]={
     "Wario Colosseum","Dino Dino Jungle","Bowser's Castle","Rainbow Road"
 };
 enum { COURSE_COUNT=sizeof courses/sizeof *courses };
+static const char *const arenas[]={
+    "Cookie Land","Nintendo GameCube","Block City","Pipe Plaza","Luigi's Mansion","Tilt-A-Kart"
+};
+enum { ARENA_COUNT=sizeof arenas/sizeof *arenas };
+
+static const char *mode_name(unsigned mode)
+{
+    switch (mode) {
+    case MODE_BALLOON: return "Balloon Battle";
+    case MODE_SHINE: return "Shine Thief";
+    case MODE_BOMB: return "Bob-omb Blast";
+    default: return "VS Race";
+    }
+}
 
 /* Votes refer to slots. Titles and previews take one-based course IDs. */
-static const char *course_name(unsigned id)
+static const char *course_name(unsigned id,unsigned mode)
 {
+    if (battle_mode(mode)) return id && id<=ARENA_COUNT ? arenas[id-1] : "Arena unavailable";
     return id && id<=COURSE_COUNT ? courses[id-1] : "Course unavailable";
 }
 
@@ -122,11 +137,12 @@ static void header(Surface s,const OnlineView *v)
         uint32_t *row=s.p+y*s.stride+236;
         memmove(row+(138-y)/5,row,540*sizeof *row);
     }
-    if (v->phase==NET_SELECT || (v->phase>=NET_DRIVER && v->phase<=NET_KART))
+    if (v->phase==NET_SELECT || (v->phase>=NET_DRIVER && v->phase<=NET_MODE))
         racer_banner(s,v);
     else {
         panel(s,1080,62,345,70,ink);
-        centered(s,1250,110,38,white,"VS RACE");
+        const char *title=mode_name(v->mode);
+        centered(s,1250,110,fit(title,38,318),white,title);
     }
 }
 
@@ -163,7 +179,7 @@ static void footer(Surface s,const OnlineView *v)
 {
     unsigned phase=v->phase;
     int select=phase==NET_SELECT,vote=phase==NET_VOTE;
-    int picking=phase==NET_DRIVER || phase==NET_PARTNER || phase==NET_KART;
+    int picking=phase>=NET_DRIVER && phase<=NET_MODE;
     box(s,0,928,W,3,sky);
     box(s,0,931,W,108,navy);
     if (select) {
@@ -181,7 +197,8 @@ static void footer(Surface s,const OnlineView *v)
     }
     if (select || vote || picking) {
         button(s,725,985,CROSS);
-        text(s,765,995,29,white,select ? "Find a race" : picking ? "Confirm" : "Vote");
+        const char *find=battle_mode(v->mode) ? "Find a battle" : "Find a race";
+        text(s,765,995,29,white,select ? find : picking ? "Confirm" : "Vote");
     }
     button(s,1115,985,CIRCLE);
     text(s,1155,995,29,white,phase==NET_RESULTS ? "Return to game" :
@@ -190,9 +207,9 @@ static void footer(Surface s,const OnlineView *v)
 
 /* The ballot and results use the original 256x184 disc image. Only the
  * pre-race course collection uses reduced thumbnails. */
-static void course(Surface s,int x,int y,unsigned id,int small)
+static void course(Surface s,int x,int y,unsigned id,int small,unsigned mode)
 {
-    const uint32_t *image=id && id<=COURSE_COUNT ? course_preview(id-1) : NULL;
+    const uint32_t *image=battle_mode(mode) ? arena_preview(id-1) : course_preview(id-1);
     if (!image) {
         char number[12]="?";
         if (id && id<=COURSE_COUNT) snprintf(number,sizeof number,"%02u",id);
@@ -349,22 +366,78 @@ static void picker(Surface s,const OnlineView *v)
     centered(s,720,889,25,unavailable || duplicate ? gold : ice,note);
 }
 
+static void mode_symbol(Surface s,int x,int y,unsigned mode)
+{
+    if (battle_mode(mode)) {
+        int w,h;
+        const uint32_t *image=battle_icon(mode==MODE_BALLOON ? 0 : mode==MODE_SHINE ? 1 : 2,&w,&h);
+        if (image && w==40 && h==40) {
+            for (int j=0;j<h;j++) for (int i=0;i<w;i++) {
+                uint32_t p=image[j*w+i];
+                if ((p>>24)>127) s.p[(y+j-20)*s.stride+x+i-20]=p|0xff000000;
+            }
+            return;
+        }
+    }
+    box(s,x-18,y-16,3,35,white);
+    for (int j=0;j<3;j++) for (int i=0;i<5;i++)
+        box(s,x-15+6*i,y-16+6*j,6,6,(i+j)%2 ? white : navy);
+}
+
+static void mode_picker(Surface s,const OnlineView *v)
+{
+    static const char *const rules[4][2]={
+        {"Race to the finish","on 16 courses."},
+        {"Pop rival balloons.","Keep one to win."},
+        {"Hold the Shine until","your timer hits zero."},
+        {"Hit rivals with bombs","to fill your stars."}
+    };
+    text(s,70,248,46,white,"Choose a mode");
+    for (unsigned i=0;i<4;i++) {
+        unsigned mode=online_mode_at(i);
+        int x=70+662*(i%2),y=282+284*(i/2),w=0,h=0;
+        int focus=i==v->cursor;
+        uint32_t fore=focus ? ink : white;
+        box(s,x,y+7,638,260,0xff020d2e);
+        box(s,x,y,638,260,focus ? white : 0xff217ddb);
+        box(s,x+5,y+5,628,250,focus ? gold : 0xff104696);
+        const uint32_t *shot=i ? battle_scene(i-1,&w,&h) : NULL;
+        if (shot && w==272 && h==160) {
+            box(s,x+20,y+46,280,168,ink);
+            for (int j=0;j<160;j++)
+                memcpy(s.p+(y+50+j)*s.stride+x+24,shot+272*j,272*sizeof *shot);
+        } else course(s,x+160,y+130,i ? i : 6,0,mode);
+        const char *title=mode_name(mode);
+        text(s,x+320,y+69,fit(title,38,298),fore,title);
+        for (int j=0;j<2;j++) {
+            const char *line=rules[i][j];
+            text(s,x+320,y+119+33*j,fit(line,25,300),focus ? navy : ice,line);
+        }
+        panel(s,x+320,y+178,287,55,ink);
+        mode_symbol(s,x+353,y+206,mode);
+        centered(s,x+484,y+215,24,white,i ? "2 to 4 players" : "2 to 8 racers");
+    }
+    centered(s,W/2,889,25,ice,"Choose your team next. Matchmaking starts after you confirm your kart.");
+}
+
 static void quick_match(Surface s,const OnlineView *v)
 {
+    int battle=battle_mode(v->mode);
     text(s,74,262,43,white,"Quick Match");
     panel(s,76,318,693,220,white);
     panel(s,80,322,685,212,gold);
-    for (int i=0;i<3;++i) {
-        chevron(s,136+i*28,373,68,16,ink);
-        chevron(s,595+i*28,373,68,16,ink);
+    for (int i=0;i<(battle ? 2 : 3);++i) {
+        chevron(s,(battle ? 118 : 136)+i*28,373,68,16,ink);
+        chevron(s,(battle ? 634 : 595)+i*28,373,68,16,ink);
     }
-    centered(s,422,438,86,ink,"100cc");
-    centered(s,422,500,31,ink,"2 to 8 racers");
+    const char *title=battle ? mode_name(v->mode) : "100cc";
+    centered(s,422,battle ? 421 : 438,fit(title,86,376),ink,title);
+    centered(s,422,500,31,ink,battle ? "2 to 4 players" : "2 to 8 racers");
     panel(s,76,560,693,270,0xff175eb9);
     panel(s,81,565,683,260,navy);
-    centered(s,422,620,35,white,"4 random picks from 16 courses");
-    for (int i=0;i<COURSE_COUNT;++i)
-        course(s,159+75*(i%8),670+58*(i/8),i+1,1);
+    centered(s,422,620,35,white,battle ? "4 random picks from 6 arenas" : "4 random picks from 16 courses");
+    for (int i=0;i<(battle ? ARENA_COUNT : COURSE_COUNT);++i)
+        course(s,battle ? 172+100*i : 159+75*(i%8),battle ? 700 : 670+58*(i/8),i+1,1,v->mode);
     centered(s,422,798,25,ice,"Vote as soon as you join. Most votes win!");
     team_summary(s,v->players[0].team,3);
 }
@@ -373,7 +446,8 @@ static void roster(Surface s,const OnlineView *v,unsigned size)
 {
     int local=v->phase==NET_CONNECT;
     char buf[48];
-    text(s,852,262,41,white,v->phase==NET_RESULTS ? "Racer levels" : "Starting grid");
+    text(s,852,262,41,white,v->phase==NET_RESULTS ? "Racer levels" :
+         battle_mode(v->mode) ? "Players" : "Starting grid");
     snprintf(buf,sizeof buf,"%u / %u",local ? 1 : v->count,size);
     centered(s,1300,261,34,ice,buf);
     int compact=size>4, gap=compact ? 7 : 20;
@@ -429,7 +503,7 @@ static void roster(Surface s,const OnlineView *v,unsigned size)
         centered(s,1312,baseline,fit(buf,compact ? 22 : 24,86),gold,buf);
         if (v->phase==NET_VOTE || v->phase==NET_LOAD) {
             const char *choice=player->vote && player->vote<=4 ?
-                course_name(v->choices[player->vote-1]) :
+                course_name(v->choices[player->vote-1],v->mode) :
                 v->phase==NET_LOAD ? "No vote" : "Deciding...";
             text(s,label,lower,fit(choice,detail,1151-label),ice,choice);
         }
@@ -447,12 +521,13 @@ static void roster(Surface s,const OnlineView *v,unsigned size)
 
 static void choices(Surface s,const OnlineView *v)
 {
-    text(s,74,262,43,white,"Vote for a course");
+    int battle=battle_mode(v->mode);
+    text(s,74,262,43,white,battle ? "Vote for an arena" : "Vote for a course");
     if (v->count>=2) {
         char left[18];
         snprintf(left,sizeof left,"%u s",v->seconds);
         panel(s,620,197,152,94,gold);
-        centered(s,696,228,20,ink,"RACE IN");
+        centered(s,696,228,20,ink,battle ? "BATTLE IN" : "RACE IN");
         centered(s,696,273,fit(left,40,126),ink,left);
     }
     for (unsigned i=0;i<4;++i) {
@@ -462,8 +537,8 @@ static void choices(Surface s,const OnlineView *v)
         box(s,x,y+6,348,248,0xff030e33);
         box(s,x,y,348,248,selected ? white : 0xff217ddb);
         box(s,x+4,y+4,340,240,selected ? gold : 0xff104696);
-        course(s,x+142,y+105,v->choices[i],0);
-        const char *name=course_name(v->choices[i]);
+        course(s,x+142,y+105,v->choices[i],0,v->mode);
+        const char *name=course_name(v->choices[i],v->mode);
         centered(s,x+174,y+232,fit(name,31,322),color,name);
         unsigned votes=0;
         for (unsigned j=0;j<CAPACITY && j<v->count;++j)
@@ -483,14 +558,16 @@ static void status(Surface s,const OnlineView *v,unsigned size)
 {
     int results=v->phase==NET_RESULTS;
     int loading=v->phase==NET_LOAD;
-    text(s,74,262,43,white,results ? "Race results" : loading ? "Course selected" :
+    int battle=battle_mode(v->mode);
+    text(s,74,262,43,white,results ? (battle ? "Battle results" : "Race results") :
+         loading ? (battle ? "Arena selected" : "Course selected") :
          "Connecting...");
     panel(s,76,318,693,512,0xff175eb9);
     panel(s,81,323,683,502,navy);
     char value[44];
     if (loading || results) {
-        const char *name=course_name(v->track);
-        course(s,422,469,v->track,0);
+        const char *name=course_name(v->track,v->mode);
+        course(s,422,469,v->track,0,v->mode);
         centered(s,422,635,fit(name,47,545),white,name);
         if (results) {
             if (v->winner<size && v->winner<v->count) {
@@ -498,11 +575,11 @@ static void status(Surface s,const OnlineView *v,unsigned size)
                 if (v->winner==v->seat) strcpy(value,"You win!");
                 centered(s,422,726,fit(value,39,562),gold,value);
             }
-        } else centered(s,422,726,36,gold,"Preparing the race...");
+        } else centered(s,422,726,36,gold,battle ? "Preparing the battle..." : "Preparing the race...");
     } else {
         panel(s,134,425,574,120,ink);
-        for (int i=0;i<CAPACITY;++i) {
-            int x=420+(2*i+1-CAPACITY)*33;
+        for (int i=0;i<(int)size;++i) {
+            int x=420+(2*i+1-(int)size)*33;
             dot(s,x,485,24,0xff345493);
             dot(s,x,485,20,i==0 ? gold : 0xff153262);
         }
@@ -527,9 +604,43 @@ static void message(Surface s,const OnlineView *v)
     if (rest) centered(s,720,630,fit(rest,31,1000),white,rest);
 }
 
+/* Single-camera battle layouts don't have the split-screen scoreboards.
+ * Keep all seats visible below the debug strip and clear of the map. */
+static UiRect battle_scores(Surface s,const OnlineView *v)
+{
+    if (v->count<2 || v->count>4) return (UiRect){0};
+    enum { CELL=178, TOP=40, HEIGHT=58 };
+    int width=CELL*(int)v->count, left=(W-width)/2;
+    box(s,left,TOP,width,HEIGHT,ink);
+    for (unsigned i=0;i<v->count;i++) {
+        int x=left+i*CELL, me=i==v->seat;
+        int holding=v->mode==MODE_SHINE && v->holder==(int)i;
+        unsigned score=v->scores[i];
+        int out=v->mode==MODE_BALLOON && !score;
+        uint32_t face=holding ? gold : out ? ink : navy;
+        box(s,x+2,TOP+2,CELL-4,HEIGHT-4,face);
+        box(s,x+2,TOP+HEIGHT-5,CELL-4,4,me ? white : seats[i]);
+        dot(s,x+31,TOP+27,21,seats[i]);
+        char label[32];
+        snprintf(label,sizeof label,"P%u",i+1);
+        int small=me || (v->cpu_mask&(1u<<i));
+        centered(s,x+31,TOP+(small ? 26 : 34),small ? 17 : 21,white,label);
+        if (small) centered(s,x+31,TOP+40,13,white,me ? "YOU" : "CPU");
+        mode_symbol(s,x+81,TOP+27,v->mode);
+        if (out) strcpy(label,"Out");
+        else if (v->mode==MODE_SHINE) snprintf(label,sizeof label,"%us",score);
+        else if (v->mode==MODE_BOMB) snprintf(label,sizeof label,"%u/%u",score,v->target);
+        else snprintf(label,sizeof label,"%u",score);
+        centered(s,x+136,TOP+37,fit(label,29,68),holding ? ink : out ? ice : white,label);
+    }
+    return (UiRect){LEFT+left,TOP,width,HEIGHT};
+}
+
 UiRect online_draw(const OnlineView *v,uint32_t *pixels,int stride)
 {
     Surface s={pixels+LEFT,stride};
+    if (v->phase==NET_RACE && battle_mode(v->mode) && v->scores_ready)
+        return battle_scores(s,v);
     if (v->phase==NET_RACE && v->finish_seconds) {
         char label[24];
         snprintf(label,sizeof label,"%u s",v->finish_seconds);
@@ -550,13 +661,15 @@ UiRect online_draw(const OnlineView *v,uint32_t *pixels,int stride)
         chevron(s,1339,188,30,8,gold);
         return (UiRect){LEFT+1040,172,348,64};
     }
-    if (v->phase==NET_OFF || v->phase==NET_RACE || v->phase>NET_KART) return (UiRect){0};
+    if (v->phase==NET_OFF || v->phase==NET_RACE || v->phase>NET_MODE) return (UiRect){0};
     header(s,v);
     if (v->phase==NET_ERROR) message(s,v);
+    else if (v->phase==NET_MODE) mode_picker(s,v);
     else if (v->phase>=NET_DRIVER && v->phase<=NET_KART) picker(s,v);
     else {
-        unsigned size=v->phase==NET_VOTE || v->phase==NET_CONNECT ? CAPACITY : v->size;
-        if (size<2 || size>CAPACITY) size=CAPACITY;
+        unsigned capacity=battle_mode(v->mode) ? 4 : CAPACITY;
+        unsigned size=v->phase==NET_VOTE || v->phase==NET_CONNECT ? capacity : v->size;
+        if (size<2 || size>capacity) size=capacity;
         if (v->phase==NET_SELECT) quick_match(s,v);
         else {
             roster(s,v,size);
@@ -565,8 +678,9 @@ UiRect online_draw(const OnlineView *v,uint32_t *pixels,int stride)
         }
         const char *tip="Finish for 25 XP. Win for 25 more.";
         if (v->phase==NET_SELECT) tip="The second racer starts a 60-second countdown. A full grid can start earlier.";
-        if (v->phase==NET_LOAD) tip="Hold the touchpad during the race to leave.";
+        if (v->phase==NET_LOAD) tip="Hold the touchpad during the match to leave.";
         if (v->phase==NET_VOTE) tip=v->count<2 ? "Waiting for racers. You can vote now." :
+            battle_mode(v->mode) ? "The arena with the most votes wins. Ties are broken at random." :
             "The course with the most votes wins. Ties are broken at random.";
         if (v->phase==NET_RESULTS) tip="Every 100 XP earns a level, up to level 100.";
         centered(s,W/2,890,26,ice,tip);

@@ -123,6 +123,40 @@ int main(int argc,char **argv)
                   {"Redline",17,1650,2,{1,13,1}},{"Burnout",23,2250,1,{11,12,2}},
                   {"Apex",3,225,4,{16,4,3}},{"Skyline",9,875,3,{9,19,18}}}};
     check_profile(view,out);
+    OnlineView battle=view;
+    battle.phase=NET_MODE;
+    battle.cursor=1;
+    draw(&battle,out,"modes");
+    battle.cursor=2;
+    assert(changed(&battle,70,566,300,200));
+    battle.mode=MODE_SHINE;
+    battle.phase=NET_SELECT;
+    draw(&battle,out,"battle-select");
+    battle.phase=NET_VOTE;
+    battle.choices[0]=1; battle.choices[1]=3; battle.choices[2]=5; battle.choices[3]=6;
+    draw(&battle,out,"battle-vote");
+    battle.phase=NET_LOAD;
+    battle.track=5;
+    draw(&battle,out,"battle-load");
+    battle.phase=NET_RESULTS;
+    draw(&battle,out,"battle-results");
+    battle.phase=NET_RACE;
+    battle.scores_ready=1;
+    battle.holder=1;
+    battle.scores[0]=60;
+    battle.scores[1]=38;
+    UiRect score=draw(&battle,out,"shine-hud");
+    assert(score.x+score.w/2==960 && score.y>32);
+    battle.mode=MODE_BOMB;
+    battle.scores[0]=1;
+    battle.scores[1]=2;
+    battle.target=4;
+    draw(&battle,out,"bomb-hud");
+    battle.mode=MODE_BALLOON;
+    battle.count=3;
+    assert(draw(&battle,out,"balloon-hud").w<score.w);
+    battle.count=5;
+    assert(!draw(&battle,NULL,NULL).w);
     assert(!draw(&view,NULL,NULL).w);
     view.phase=NET_RACE;
     assert(!draw(&view,NULL,NULL).w);
@@ -229,7 +263,7 @@ int main(int argc,char **argv)
     draw(&view,out,"error");
     /* Check bounded fields even if a caller supplies an invalid snapshot. */
     memset(&view,255,sizeof view);
-    for (unsigned i=NET_SEARCH;i<=NET_KART;++i) {
+    for (unsigned i=NET_SEARCH;i<=NET_MODE;++i) {
         view.phase=i;
         draw(&view,NULL,NULL);
     }

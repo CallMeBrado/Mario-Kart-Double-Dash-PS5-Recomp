@@ -152,15 +152,21 @@ static bool message(char *line) {
         linkup.received++;
         return true;
     }
-    OnlineView s={0};
+    OnlineView s={.mode=old->mode};
+    const unsigned battle=battle_mode(s.mode);
+    const unsigned maps=battle ? 6 : 16;
     if (strcmp(v[0],"STATE") || n<19 || !number(v[1],5,&s.phase) || !s.phase ||
         !number(v[2],121,&s.seconds) || !number(v[3],7,&s.seat) ||
         !number(v[4],8,&s.size) || s.size<2 || !number(v[5],s.size,&s.count) ||
-        s.seat>=s.count || n!=12+7*s.count || !number(v[6],16,&s.track) ||
+        s.seat>=s.count || n!=12+7*s.count+battle || !number(v[6],maps,&s.track) ||
         !number(v[7],UINT32_MAX,&s.seed)) return false;
+    if (battle) {
+        unsigned mode;
+        if (!number(v[n-1],MODE_SHINE,&mode) || mode!=s.mode) return false;
+    }
     unsigned ballot=0;
     for (unsigned i=0;i<4;i++) {
-        if (!number(v[8+i],16,&s.choices[i]) || !s.choices[i] ||
+        if (!number(v[8+i],maps,&s.choices[i]) || !s.choices[i] ||
             (ballot&(1u<<s.choices[i])) ||
             (old->phase!=NET_CONNECT && old->choices[i]!=s.choices[i])) return false;
         ballot|=1u<<s.choices[i];
@@ -197,6 +203,12 @@ static bool message(char *line) {
     s.winner=old->winner;
     s.cpu_mask=old->cpu_mask;
     if (s.phase==NET_RACE) s.finish_seconds=old->finish_seconds;
+    if (s.phase==NET_RACE || s.phase==NET_RESULTS) {
+        memcpy(s.scores,old->scores,sizeof s.scores);
+        s.scores_ready=old->scores_ready;
+        s.holder=old->holder;
+        s.target=old->target;
+    }
     *old=s;
     ports=(s.phase==NET_LOAD || s.phase==NET_RACE) ? s.size : 0;
     return true;
@@ -346,6 +358,8 @@ void net_close(void) {
 
 int net_open(const NetProfile *p,unsigned size) {
     net_close();
+    const unsigned mode=p->mode ? p->mode : MODE_VS;
+    if (mode!=MODE_VS && (!battle_mode(mode) || size!=4)) return 0;
     if (!valid_team(p->team) || size<2 || size>8 || !p->port || p->port>65535 || !net_valid_name(p->name) ||
         strlen(p->key)!=32 || strspn(p->key,"abcdef0123456789")!=32) return 0;
     pthread_mutex_lock(&lock);
@@ -371,9 +385,17 @@ int net_open(const NetProfile *p,unsigned size) {
             encoded[2*i]=hex_digits[ch>>4];
             encoded[2*i+1]=hex_digits[ch&15];
         }
-        linkup.length=snprintf(linkup.sends,sizeof linkup.sends,
-                               "HELLO 5 %s %s %u %u %u %u\n",p->key,encoded,size,
-                               p->team.front,p->team.rear,p->team.kart);
+        // VS stays on protocol 5. Battle clients also verify the echoed
+        // rule set on each roster update.
+        if (battle_mode(mode))
+            linkup.length=snprintf(linkup.sends,sizeof linkup.sends,
+                                   "HELLO 6 %s %s %u %u %u %u %u\n",p->key,encoded,size,
+                                   p->team.front,p->team.rear,p->team.kart,mode);
+        else
+            linkup.length=snprintf(linkup.sends,sizeof linkup.sends,
+                                   "HELLO 5 %s %s %u %u %u %u\n",p->key,encoded,size,
+                                   p->team.front,p->team.rear,p->team.kart);
+        linkup.view.mode=mode;
         linkup.selected=p->team;
         linkup.view.players[0].team=p->team;
         linkup.view.phase=NET_CONNECT;
@@ -406,7 +428,7 @@ int net_plan(NetPlan *plan) {
     OnlineView *v=&linkup.view;
     bool loading=v->phase==NET_LOAD;
     if (loading) {
-        *plan=(NetPlan){.size=v->size,.track=v->track,.seed=v->seed,.seat=v->seat};
+        *plan=(NetPlan){.size=v->size,.track=v->track,.seed=v->seed,.seat=v->seat,.mode=v->mode};
         for (unsigned i=0;i<v->size;i++) plan->teams[i]=v->players[i].team;
     }
     pthread_mutex_unlock(&lock);
@@ -468,6 +490,18 @@ void net_check(unsigned state) {
 void net_countdown(unsigned seconds) {
     pthread_mutex_lock(&lock);
     if (linkup.view.phase==NET_RACE) linkup.view.finish_seconds=seconds;
+    pthread_mutex_unlock(&lock);
+}
+
+void net_battle_scores(const unsigned *scores,unsigned target,int holder) {
+    pthread_mutex_lock(&lock);
+    OnlineView *v=&linkup.view;
+    if (v->phase==NET_RACE && battle_mode(v->mode) && v->size<=4) {
+        memcpy(v->scores,scores,v->size*sizeof *scores);
+        v->target=target;
+        v->holder=holder;
+        v->scores_ready=1;
+    }
     pthread_mutex_unlock(&lock);
 }
 

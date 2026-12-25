@@ -4,10 +4,11 @@
 
 [Browser setup](docs/setup.md) / [Controls](docs/controls.md) / [Anonymous reports](docs/reports.md)
 
-**[Online Play](docs/online.md)** supports 2-8 racers with a Docker relay.
-Press Triangle at **How many players?** to choose a driver, partner and
-kart before matchmaking. Confirm the team on Quick Match to join and
-vote for a course. Each console renders its own camera.
+**[Online Play](docs/online.md)** supports 2–8 players in **VS Race** and
+2–4 in **Balloon Battle**, **Shine Thief** or **Bob-omb Blast**.
+Press Triangle at **How many players?** to pick a mode, driver, partner and
+kart. Confirm your team on **Quick Match** to join a lobby and vote for
+a course or arena. Each console has one player and a full-screen camera.
 The PS5 uses secure WebSockets through a reverse proxy. Direct LAN play
 is still available with a local address override.
 

@@ -13,14 +13,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from online.server import Relay
 
 
-async def run_clients(root, handler, racers, done):
+async def run_clients(root, handler, racers, done, mode=3):
     async with await asyncio.start_server(handler, "127.0.0.1", 0, limit=128) as listener:
         port = listener.sockets[0].getsockname()[1]
         peers = []
         try:
             for racer in racers:
                 peers.append(await asyncio.create_subprocess_exec(
-                    root / "client", str(port), str(racer), str(done), cwd=root))
+                    root / "client", str(port), str(racer), str(done), str(mode), cwd=root))
             codes = await asyncio.wait_for(asyncio.gather(*(p.wait() for p in peers)), 15)
             if any(codes):
                 raise RuntimeError(f"Client exit codes {codes}")
@@ -67,6 +67,9 @@ async def test(root):
     for done, racers in enumerate((range(1, 9), range(8, 0, -1), [8])):
         with closing(sqlite3.connect(root / "relay.sqlite3")) as db:
             await run_clients(root, Relay(db).client, racers, done)
+    for mode in (4, 7, 6):  # Balloon Battle, Shine Thief, Bob-omb Blast
+        with closing(sqlite3.connect(":memory:")) as db:
+            await run_clients(root, Relay(db).client, range(1, 5), 0, mode)
     with closing(sqlite3.connect(":memory:")) as db:
         await asyncio.wait_for(handoff(root, Relay(db)), 15)
 
@@ -83,7 +86,17 @@ async def test(root):
 
     await run_clients(root, invalid, [0], 0)
     await run_clients(root, timeout, [0], 1)
-    print("Native relay tests passed for eight racers, XP reload, partial grid, CPU handoff and errors.")
+
+    # V6 requires arena IDs in 1–6 and a matching mode suffix.
+    for last, suffix in [(7, " 4"), (6, " 7"), (6, "")]:
+        async def invalid_battle(reader, writer):
+            hello = (await reader.readline()).split()
+            writer.write(b"STATE 2 0 0 4 1 0 0 1 3 5 %d %s 1 0 0 7 8 0%s\n"
+                         % (last, hello[3], suffix.encode()))
+            writer.close()
+
+        await run_clients(root, invalid_battle, [0], 0, 4)
+    print("Native relay tests passed for eight racers, all three battles, XP reload, partial grid, CPU handoff and errors.")
 
 
 if __name__ == "__main__":

@@ -483,7 +483,7 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
     const OnlineView *online=online_view();
     if (app.stage==RUNNING) {
         unsigned menu_buttons=buttons;
-        if ((online->phase==NET_DRIVER || online->phase==NET_PARTNER ||
+        if ((online->phase==NET_MODE || online->phase==NET_DRIVER || online->phase==NET_PARTNER ||
              online->phase==NET_KART || online->phase==NET_VOTE) &&
             pads[0].connected && !(buttons&0xf0)) {
             int x=(int)pads[0].lx-128, y=(int)pads[0].ly-128;
@@ -493,7 +493,7 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
         consume=online_update(menu_buttons,now,app.data,app.save_user,
                               !app.ui.open && !app.ui.wait_release && !app.menu.active);
     }
-    if (online->phase==NET_DRIVER && !app.previews) {
+    if (online->phase==NET_MODE && !app.previews) {
         course_previews_load(app.image);
         team_art_load(app.image);
         app.previews=true;
@@ -615,7 +615,7 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
     app.ui.watching=images && reports_watching();
     UiPanels panels=ui_draw(&app.ui,dst,stride,&app.stats);
 #ifdef MKDD_GUEST
-    if (online->phase!=NET_OFF && (online->phase!=NET_RACE || online->finish_seconds) && !app.ui.open) {
+    if (online->phase!=NET_OFF && !app.ui.open) {
         UiRect net=online_draw(online,dst,stride);
         if (net.w && panels.count<5) panels.rects[panels.count++]=net;
     }

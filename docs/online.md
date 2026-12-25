@@ -5,51 +5,67 @@ defaults to `wss://kart.callmebrado.xyz/race`. Each console needs its own suppor
 disc image and runs the full game locally. A match uses one controller and
 one full-screen camera per console. Local split screen stays separate.
 
-## Join a race
+## Choose a mode
 
-1. At **How many players?** press **Triangle** to open Online Play.
-2. Use the D-pad or left stick to choose your driver, partner and kart.
+At **How many players?** press **Triangle** to open Online Play. Pick the
+same mode as your friends. Each mode has its own matchmaking queue.
+
+| Mode | Players | Goal |
+| --- | --- | --- |
+| VS Race | 2–8 | Finish first in a 100cc race with standard items and laps. |
+| Balloon Battle | 2–4 | Start with three balloons. Be the last kart with a balloon left. |
+| Shine Thief | 2–4 | Hold the Shine until the timer reaches zero. |
+| Bob-omb Blast | 2–4 | Hit rivals with bombs to reach the star target first. |
+
+In Battle Mode, the strip at the top shows everyone's balloons, time or
+stars. **YOU** marks your kart. A gold background marks the Shine holder.
+
+## Join a match
+
+1. Use the D-pad or left stick to choose your mode, driver, partner and kart.
    Press **Cross** to confirm each pick or **Circle** to go back one step.
    The two characters must be different. Other racers can pick the same team.
    A padlock marks a character or kart you haven't unlocked on this profile.
    The heavier driver sets the kart class. The Parade Kart fits any team.
-3. On **Quick Match**, check the lineup and the public name under
+2. On **Quick Match**, check the lineup and the public name under
    **Racing as**. **Triangle** switches between your PS5 name and an
    alias. **Square** swaps the starting driver and partner.
    **Circle** returns to kart selection.
-   Press **Cross** on **Find a race** to enter matchmaking. Selection is
-   offline until this step. The port remembers the last submitted choices
-   in `profiles/<user>/online-team.txt` and rechecks them against the active
+   Press **Cross** on **Find a race** or **Find a battle** to enter matchmaking.
+   Selection is offline until this step. The port remembers the last team
+   in `profiles/<user>/online-team.txt` and rechecks it against the active
    save on each visit. The memory card is unchanged.
-4. Choose one of the four pictures with the D-pad or left stick. Cross casts or changes
+3. Choose one of the four pictures with the D-pad or left stick. Cross casts or changes
    your vote. The yellow frame marks the cursor. **YOU** marks the saved vote.
-5. The first racer can vote immediately. A second racer starts the 60-second
-   countdown. More arrivals keep that deadline. If only one racer remains,
-   the countdown resets until another joins. With eight racers the room
-   allows up to five more seconds and starts sooner if everyone has voted.
-6. Each room draws four different courses from the sixteen in cup order.
+4. The first player can vote immediately. A second player starts the 60-second
+   countdown. More arrivals keep that deadline. If only one player remains,
+   the countdown resets until another joins. A full room (four players in a
+   battle or eight in VS) starts within five seconds, or as soon as everyone votes.
+5. Each room draws four different options at random from all sixteen VS courses
+   or all six battle arenas. Everyone sees the same ballot.
    The largest vote total wins. The server draws among tied leaders, or
-   among all four choices when nobody votes. Everyone sees the same ballot.
-   The console reads the photos from the local course selection archive.
-7. Race in 100cc VS with standard items and laps. Press **R1** to switch
-   drivers during play. Hold the touchpad for one second to leave the race.
+   among all four choices when nobody votes. The console reads the previews
+   from the local game disc.
+6. Press **R1** to switch drivers. Hold the touchpad for one second to leave a match.
    Circle backs out of the lobby or dismisses results.
 
-The first finisher starts a 45-second race clock. When the third racer
+In VS, the first finisher starts a 45-second race clock. When the third racer
 finishes, at most 30 seconds remain. The timer counts simulation ticks so
 all consoles end on the same update. The usual finish still ends the race
 sooner if only one kart remains. The countdown is independent of the
-60-second lobby timer. Leaving before results forfeits that race's XP.
+60-second lobby timer. Battles end when a player meets the mode's goal.
 
-Before loading, empty seats are removed. After the ballot closes, the native
-computer driver takes over disconnected karts. A room can continue with one
-human driver. A replacement CPU keeps the original drivers and kart.
+Before loading, empty seats are removed. After voting closes, a CPU takes
+over a disconnected player's team and kart. VS uses the game's computer
+driver. Battle bots chase the nearest rival or the Shine and try to evade
+pursuers while carrying it. A match can continue with one human player.
 A relay outage or a detected simulation mismatch ends online
-play. A frozen client can briefly stall the race until the relay detects it.
+play. A frozen client can briefly stall the match until the relay detects it.
 
-The relay waits for all remaining clients to agree on first place. Each
-connected racer earns 25 XP and the winner earns 25 more. Each 100 XP adds
-a level up to level 100. The server awards nothing to disconnected seats.
+The relay waits for all remaining clients to agree on the winner. VS and
+battles share the same level and XP. Each connected player earns 25 XP and
+the winner earns 25 more. Every 100 XP adds a level up to level 100.
+Leaving before results forfeits the match's XP.
 The separate Grand Prix card and unlocks do not supply or store online XP.
 
 ## Your PS5 profile
@@ -75,14 +91,13 @@ the value from the relay, which remains the authority for XP.
 
 ## Host with Docker and Nginx Proxy Manager
 
-Update the relay before distributing a new client. Version 5 supports
-both current profiles and version 4 team-selection clients in one room.
+Update the relay before distributing a new client. Relay version 6 adds
+Battle Mode. VS keeps protocol 5 and can share a room with protocol 4 clients.
 Older clients see names shortened to 12 characters with unsupported
 characters replaced by underscores. Version 3 clients with fixed teams
 remain in separate rooms. All versions use the same profile database.
-The relay validates IDs
-and kart classes. The console checks unlocks locally and sends only the
-chosen driver, partner and kart IDs alongside its normal join request.
+The relay validates the mode, team IDs and kart classes. The console checks
+unlocks locally and sends the chosen team IDs when joining.
 
 The `online` directory contains the entire server. From that directory,
 set the Docker host's private interface in `.env` when the proxy is on
@@ -160,8 +175,8 @@ This legacy connection is unencrypted. Use it only on a trusted network.
 ```
 
 The game reads this file on entering Online Play. It connects only after
-**Find a race**. It creates `profiles/<user>/online.key` separately for each
-local user. Keep this file private and back it up with that profile. Deleting
+**Find a race** or **Find a battle**. It creates `profiles/<user>/online.key`
+for each local user. Keep it private and back it up with that profile. Deleting
 it creates a new identity on the next visit. The relay stores a digest of
 the key and cumulative XP in `build/online-server/profiles.sqlite3` by default.
 Moving to a new host requires moving that database with both services stopped.
@@ -192,7 +207,8 @@ checks that both wrong-host and untrusted certificates are rejected.
 The relay sends frame inputs in slot order. The game schedules two neutral
 ticks initially and waits for missing input on the simulation thread.
 Display interpolation and the rendering resolution are independent. The
-client compares kart positions, lap and order every 30 simulation steps.
+client checks kart positions and ranks every 30 simulation steps, along
+with laps in VS or scores in Battle Mode.
 
 Run `sh tools/test.sh` for the offline and loopback checks. After staging a
 disc and running `python3 -B tools/guest.py host`, run the following in WSL
@@ -201,8 +217,11 @@ for independent game processes with disposable profiles.
 ```sh
 python3 -B tests/net_race.py --racers 2 --ticks 1150 --drop
 python3 -B tests/net_race.py --racers 8 --ticks 1260 --drop
+for mode in balloon shine bomb; do
+    python3 -B tests/net_race.py --mode "$mode" --players 4 --ticks 1050 --drop
+done
 ```
 
-The first test waits the real minute. The second fills the lobby. Both
-use the normal menu controls, join the ballot, vote and leave a moving
-kart to the CPU. These short tests do not cover a full race on each course.
+The first test waits the full minute. The others fill the lobby. Each test
+uses the normal menu controls, votes and disconnects one player mid-match
+to check CPU takeover. These short tests cover match starts and handoffs.

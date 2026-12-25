@@ -10,6 +10,7 @@ extern "C" {
 typedef struct {
     unsigned size, track, seed, seat;
     RaceTeam teams[8];
+    unsigned mode; /* Native RaceInfo mode: 3 VS, 4 Balloon, 7 Shine, 6 Bob-omb. */
 } NetPlan;
 void net_menu(int here);
 unsigned net_ports(void);
@@ -21,6 +22,7 @@ int net_input(uint16_t local, uint16_t frame[8]);
 unsigned net_cpus(void);
 void net_check(unsigned state);
 void net_countdown(unsigned seconds);
+void net_battle_scores(const unsigned *scores,unsigned target,int holder);
 void net_finish(unsigned winner);
 
 #ifdef __cplusplus

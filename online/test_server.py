@@ -86,13 +86,26 @@ class MatchTest(unittest.IsolatedAsyncioTestCase):
             self.assertIn(fields[6], ballot)
         return fields
 
+    def check_vote_timer(self, fields, remaining):
+        seconds, size, count = map(int, (fields[2], fields[4], fields[5]))
+        if count == size:
+            self.assertEqual(seconds, min(5, remaining) if remaining else 5)
+        elif count <= 2:
+            self.assertEqual(seconds, 60 if count == 2 else 0)
+        else:
+            # Further arrivals must not reset the original one-minute timer.
+            self.assertLessEqual(seconds, remaining)
+            self.assertGreater(seconds, 0)
+        return seconds
+
     async def lobby(self, size=2):
         group = []
+        remaining = 0
         for i in range(size):
             group.append(await self.join(i, size))
             for j, peer in enumerate(group):
                 fields = await self.state(peer, 2)
-                self.assertEqual(fields[2], "5" if len(group) == size else "60" if i else "0")
+                remaining = self.check_vote_timer(fields, remaining)
                 self.assertEqual(fields[3:8], [str(j), str(size), str(i+1), "0", "0"])
                 self.assertEqual(fields[8:12], self.ballots[group[0]])
                 self.assertEqual(fields[12::4], [f"Kart{k:08d}" for k in range(i+1)])
@@ -351,6 +364,75 @@ class MatchTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await self.read(peer), "ERROR TEAM", str(data))
         self.assertFalse(self.relay.rooms or self.relay.keys)
         self.assertFalse(self.db.execute("SELECT * FROM profiles").fetchall())
+
+    async def battle(self, index, mode, size=4):
+        return await self.join(index, size, 6, (7, 8, 0, mode), f"Battle{index}".encode().hex())
+
+    async def battle_state(self, peer, mode, phase, count):
+        fields = (await self.read(peer)).split()
+        self.assertEqual(fields[:2], ["STATE", str(phase)])
+        self.assertEqual(fields[4:6], [str(4 if phase == 2 else count), str(count)])
+        self.assertEqual(len(fields), 13+7*count)
+        self.assertEqual(fields[-1], str(mode))
+        choices = fields[8:12]
+        self.assertEqual(len(set(choices)), 4)
+        self.assertTrue(all(1 <= int(arena) <= 6 for arena in choices))
+        self.assertEqual(choices, self.ballots.setdefault(peer, choices))
+        if phase != 2:
+            self.assertIn(fields[6], choices)
+        return fields
+
+    async def test_battle_types_and_vs_never_share_rooms(self):
+        vs = await self.join(10, 4, 5, (7,8,0), b"Versus".hex())
+        await self.state(vs, 2, [(7,8,0)])
+        for mode in (4, 7, 6):
+            p1 = await self.battle(mode, mode)
+            self.assertEqual((await self.battle_state(p1, mode, 2, 1))[2], "0")
+            p2 = await self.battle(mode+10, mode)
+            for p in (p1, p2):
+                self.assertEqual((await self.battle_state(p, mode, 2, 2))[2], "60")
+            room, = [r for r in self.relay.rooms if r.mode == mode]
+            room.deadline = -1
+            room.heartbeat()
+            for p in (p1, p2):
+                await self.battle_state(p, mode, 3, 2)
+        self.assertEqual(len(self.relay.rooms), 4)
+
+    async def test_four_player_battle_and_cpu_slot(self):
+        for mode in (4, 7, 6):
+            group = []
+            remaining = 0
+            for i in range(4):
+                group.append(await self.battle(mode*10+i, mode))
+                for p in group:
+                    state = await self.battle_state(p, mode, 2, i+1)
+                    remaining = self.check_vote_timer(state, remaining)
+            for i, p in enumerate(group):
+                self.send(p, f"VOTE {2 if i else 3}")
+                for r in group:
+                    state = await self.battle_state(r, mode, 3 if i==3 else 2, 4)
+            self.assertEqual(state[6], state[9])
+            for p in group:
+                self.send(p, "READY")
+            for p in group:
+                await self.battle_state(p, mode, 4, 4)
+            group.pop(1)[1].close()
+            for p in group:
+                self.assertEqual(await self.read(p), "BOT 0 1")
+                await self.battle_state(p, mode, 4, 4)
+                self.send(p, "PAD 0 1")
+            for p in group:
+                self.assertEqual(await self.read(p), "FRAME 0 1 0 1 1")
+                self.send(p, "FINISH 2")
+            for p in group:
+                state = await self.battle_state(p, mode, 5, 4)
+                self.assertEqual(state[14:-1:7], ["25", "0", "50", "25"])
+
+    async def test_invalid_battle_rules_and_capacity(self):
+        for mode, size in ((3, 4), (5, 4), (8, 4), (4, 8), (7, 2), ("04", 4)):
+            peer = await self.battle(1, mode, size)
+            self.assertEqual(await self.read(peer), "ERROR MODE")
+        self.assertFalse(self.relay.rooms or self.relay.keys)
 
     def test_weight_classes(self):
         for pair, allowed in (

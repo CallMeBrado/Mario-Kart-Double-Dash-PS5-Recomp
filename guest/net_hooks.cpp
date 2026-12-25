@@ -3,10 +3,11 @@
 #include "online_unlocks.h"
 #include "finish_clock.h"
 #include "runtime.h"
+#include "battle_rules.h"
 #include <initializer_list>
 
-// Only the GM4E01 game thread touches guest memory. The normal VS mode
-// still owns the entire race, including collision, item and finish logic.
+// Only the GM4E01 game thread touches guest memory. Native VS and battle
+// logic still handle every kart, collision, item and score.
 namespace {
 constexpr uint32_t info=0x803b145c;
 bool valid(uint32_t p) { return !(p&3) && p>=0x80000000u && p<0x817fc000u; }
@@ -15,10 +16,14 @@ struct Run {
     bool course=false, seeded=false, grid=false;
     unsigned steps=0;
     FinishClock finish{};
+    battle::Rules rules{};
     uint16_t frame[8]{};
 } run;
-bool versus() {
-    return mem_r32(info+8)==3 && !mem_r32(info+0x28) &&
+bool arena(const NetPlan &p) {
+    return p.mode==4 || p.mode==7 || p.mode==6;
+}
+bool matches_plan() {
+    return mem_r32(info+8)==run.plan.mode && !mem_r32(info+0x28) &&
            mem_r16(info+0x1c)==run.plan.size && mem_r16(info+0x1e)==run.plan.size &&
            mem_r16(info+0x20)==1 && mem_r16(info+0x22)==1 &&
            mem_r16(info+0x114)==run.plan.seat;
@@ -43,6 +48,8 @@ void confirm(CPU *c, void (*calc)(CPU *), unsigned ports) {
 extern "C" {
 void __real_fn_801598DC(CPU *);
 void __real_fn_8016A470(CPU *);
+void __real_fn_80174014(CPU *);
+void __real_fn_801781D8(CPU *);
 void __real_fn_801CEC6C(CPU *);
 void __real_fn_80187980(CPU *);
 void __real_fn_801CCEE0(CPU *);
@@ -71,6 +78,10 @@ void __wrap_fn_801598DC(CPU *c) {
         wait=0;
         return __real_fn_801598DC(c);
     }
+    if (plan.mode!=3 && (!arena(plan) || plan.size<2 || plan.size>4 || plan.track<1 || plan.track>6)) {
+        net_fail("Invalid battle setup.");
+        return __real_fn_801598DC(c);
+    }
     if (state==1 && (!run.plan.seed || run.plan.seed!=plan.seed)) {
         run=Run{plan};
         wait=18; // SI needs time to connect the other ports.
@@ -80,13 +91,17 @@ void __wrap_fn_801598DC(CPU *c) {
         return __real_fn_801598DC(c);
     }
     switch (state) {
-    // Enter the standard two-pad VS route. RaceApp configures the complete
+    // Enter the standard two-pad menu. RaceApp configures the complete
     // network field after the game has finalized local menu choices.
     case 1: mem_w32(scene+0x20f4,1); break;
     case 4: mem_w32(scene+0x20f8,0); break;
     case 7:
-        mem_w32(scene+0x2100,1); // VS, 100cc
-        mem_w32(scene+0x2104,1);
+        mem_w32(scene+0x2100,arena(plan) ? 3 : 1);
+        mem_w32(scene+0x2104,arena(plan) ? 0 : 1);
+        break;
+    case 10:
+        // Balloon Battle, Shine Thief and Bob-omb Blast in menu order.
+        mem_w32(scene+0x2118,plan.mode==4 ? 0 : plan.mode==7 ? 1 : 2);
         break;
     case 13:
         for (unsigned i=0;i<2;i++) {
@@ -104,7 +119,7 @@ void __wrap_fn_801598DC(CPU *c) {
 void __wrap_fn_8016A470(CPU *c) {
     static unsigned wait;
     NetPlan plan;
-    if (net_plan(&plan) && run.plan.seed==plan.seed && !run.course &&
+    if (net_plan(&plan) && plan.mode==3 && run.plan.seed==plan.seed && !run.course &&
         mem_r32(c->r[3]+0x338)==1) {
         if (!wait) {
             wait=15;
@@ -115,9 +130,26 @@ void __wrap_fn_8016A470(CPU *c) {
     __real_fn_8016A470(c);
 }
 
+void __wrap_fn_80174014(CPU *c) {
+    // Let the arena menu run its own confirmation and loading sequence.
+    NetPlan plan;
+    if (net_plan(&plan) && arena(plan) && run.plan.seed==plan.seed && !run.course &&
+        mem_r32(c->r[3]+0x24c)==1)
+        return confirm(c,__real_fn_80174014,1);
+    __real_fn_80174014(c);
+}
+
 void __wrap_fn_801CEC6C(CPU *c) {
     NetPlan plan;
-    if (c->lr==0x8016b2f4 && net_plan(&plan) && run.plan.seed==plan.seed &&
+    if ((c->lr==0x8017470c || c->lr==0x801746ec) && net_plan(&plan) && arena(plan) &&
+        run.plan.seed==plan.seed && !run.course && plan.track>=1 && plan.track<=6) {
+        // GM4E01's arena menu can hide locked rows. Read the full table
+        // without moving the remembered local cursor onto a hidden row.
+        const unsigned row=plan.track-1;
+        c->r[3]=mem_r32(0x80332aa8+12*row);
+        c->r[4]=2;
+        run.course=true;
+    } else if (c->lr==0x8016b2f4 && net_plan(&plan) && plan.mode==3 && run.plan.seed==plan.seed &&
         !run.course && plan.track>=1 && plan.track<=16) {
         const unsigned row=plan.track-1;
         c->r[3]=mem_r32(0x803322e8+12*row);
@@ -133,8 +165,9 @@ void __wrap_fn_801CCEE0(CPU *c) {
     // RaceApp::call sees the final shuffled grid and a copy of local
     // preferences. Normalize only this race, leaving both cards alone.
     NetPlan plan;
-    if (c->lr==0x8016b6cc && net_plan(&plan) && plan.seed==run.plan.seed &&
-        run.course && mem_r32(info+8)==3 && mem_r16(info+0x1c)==2 &&
+    if (net_plan(&plan) && c->lr==(arena(plan) ? 0x80174abcu : 0x8016b6ccu) &&
+        plan.seed==run.plan.seed &&
+        run.course && mem_r32(info+8)==plan.mode && mem_r16(info+0x1c)==2 &&
         mem_r16(info+0x22)==2 && !mem_r32(info+0x28)) {
         // Load the same confirmed, seat-ordered field on every console.
         // Unlocks gate local choices only. Never modify another profile.
@@ -146,7 +179,7 @@ void __wrap_fn_801CCEE0(CPU *c) {
         mem_w16(info+0x114,plan.seat);
         mem_w8(info+0x11c,0);
         mem_w32(info+4,plan.seed);
-        mem_w32(info+0x10,1);
+        mem_w32(info+0x10,arena(plan) ? 0 : 1);
         mem_w32(info+0x14,0);
         mem_w16(info+0x18,0);
         mem_w8(info+0x2c,0);
@@ -171,7 +204,7 @@ void __wrap_fn_801CCEE0(CPU *c) {
 void __wrap_fn_80187980(CPU *c) {
     NetPlan plan;
     if (net_plan(&plan) && run.plan.seed==plan.seed && run.course && !run.seeded) {
-        if (c->r[4]!=info || !versus()) net_fail("Could not prepare a matching VS grid.");
+        if (c->r[4]!=info || !matches_plan()) net_fail("Could not prepare a matching grid.");
         else {
             mem_w32(info+4,plan.seed);
             run.seeded=true;
@@ -180,16 +213,43 @@ void __wrap_fn_80187980(CPU *c) {
     __real_fn_80187980(c);
 }
 
+void __wrap_fn_801781D8(CPU *c) {
+    // BombStart has only 2P and 4P animation resources. A one-view
+    // constructor otherwise reads three uninitialized animation pointers.
+    if (!run.seeded || run.plan.mode!=6 || c->lr!=0x80141488 || !matches_plan())
+        return __real_fn_801781D8(c);
+    mem_w16(info+0x20,2);
+    __real_fn_801781D8(c);
+    mem_w16(info+0x20,1);
+}
+
 void __wrap_fn_8019F74C(CPU *c) {
     if (run.seeded && net_ports()) {
         const auto mgr=mem_r32(0x803cb7e8);
         const auto phase=mem_r32(c->r[3]+12);
         if (!valid(mgr) || mem_r32(mgr+0x18)!=c->r[3] || mem_r32(mgr+0x38)!=info ||
-            !versus()) {
+            !matches_plan()) {
             run={};
             net_fail("Race setup changed. Return to player selection.");
         } else if (phase==17) {
             if (!run.grid) run.grid=net_grid();
+            if (arena(run.plan)) {
+                if (run.grid) {
+                    unsigned check=0;
+                    const int winner=run.rules.update(c,mgr,run.plan.mode,run.plan.size,net_cpus(),check);
+                    if (winner>=-1) {
+                        net_battle_scores(run.rules.scores,run.rules.target,run.rules.owner);
+                        if (!(run.steps++%30)) net_check(check);
+                    }
+                    if (winner!=-1) {
+                        if (winner<0) net_fail("Could not verify the battle score.");
+                        else net_finish(unsigned(winner));
+                        leave_race(c);
+                        run={};
+                    }
+                }
+                return __real_fn_8019F74C(c);
+            }
             unsigned done=0,ranks=0,first=0,check=0;
             for (unsigned i=0;i<run.plan.size;i++) {
                 const auto k=mem_r32(mgr+0x48+4*i);
@@ -223,7 +283,7 @@ void __wrap_fn_8019F74C(CPU *c) {
         // Only the machine that left the session takes this path. Use
         // the game's own quit-to-player-select fade rather than leaving
         // a one-camera VS race running without its input stream.
-        if (mem_r32(c->r[3]+12)==17 && versus()) leave_race(c);
+        if (mem_r32(c->r[3]+12)==17 && matches_plan()) leave_race(c);
         run={};
     }
     __real_fn_8019F74C(c);
@@ -240,7 +300,9 @@ void __wrap_fn_801D1410(CPU *c) {
             const unsigned cpus=net_cpus();
             // The game creates a RivalKart for each racer. Switch the
             // body's control flags before any pad for this tick expands.
-            for (unsigned j=0;run.grid && cpus && j<run.plan.size;j++) if (cpus&(1u<<j)) {
+            if (run.grid && cpus && arena(run.plan))
+                run.rules.drive(run.plan.size,cpus,run.frame);
+            else for (unsigned j=0;run.grid && cpus && j<run.plan.size;j++) if (cpus&(1u<<j)) {
                 auto ctrl=mem_r32(0x803cc588);
                 auto body=valid(ctrl) ? mem_r32(ctrl+0xa0+4*j) : 0;
                 if (!valid(body)) { net_fail("CPU driver unavailable."); break; }

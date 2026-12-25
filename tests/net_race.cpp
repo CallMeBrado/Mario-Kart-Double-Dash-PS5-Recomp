@@ -22,7 +22,13 @@ static const RaceTeam picks[8]={{1,2,3},{9,14,1},{5,6,4},{11,12,2},
 extern "C" int __real_net_grid(void);
 extern "C" int __wrap_net_grid(void) {
     NetPlan plan;
-    if (!net_plan(&plan)) std::_Exit(3);
+    if (!net_plan(&plan) || mem_r32(0x803b1464)!=plan.mode ||
+        mem_r16(0x803b147c)!=1 || mem_r16(0x803b1570)!=plan.seat) std::_Exit(3);
+    const unsigned table=battle_mode(plan.mode) ? 0x80332aa8 : 0x803322e8;
+    if (mem_r32(0x803cbd4c)!=mem_r32(table+12*(plan.track-1))) {
+        std::fprintf(stderr,"Native course mismatch for mode %u choice %u\n",plan.mode,plan.track);
+        std::_Exit(3);
+    }
     for (unsigned i=0;i<plan.size;i++) {
         unsigned k=0x803b145c+0x30+24*i;
         RaceTeam actual={mem_r16(mem_r32(k+8)),mem_r16(mem_r32(k+16)),mem_r32(mem_r32(k))};
@@ -46,7 +52,10 @@ static unsigned move_to(unsigned pos,unsigned target,unsigned columns) {
 
 int main(int argc,char **argv) {
     using namespace std::chrono;
-    if (argc!=7) return 2;
+    if (argc!=7 && argc!=8) return 2;
+    const unsigned mode_cursor=argc==8 ? std::atoi(argv[7]) : 0;
+    if (mode_cursor>3) return 2;
+    const unsigned mode=online_mode_at(mode_cursor);
     const char *name=argv[2];
     unsigned index;
     if (std::sscanf(name,"Racer%u",&index)!=1 || index<1 || index>8) return 2;
@@ -98,6 +107,7 @@ int main(int argc,char **argv) {
                     triangle=true;
                 }
             }
+            if (v.phase==NET_MODE) pad.buttons=move_to(v.cursor,mode_cursor,2);
             if (v.phase==NET_DRIVER || v.phase==NET_PARTNER) {
                 if (!triangle) {
                     std::fprintf(stderr,"%s opened Online Play with Square\n",name);
@@ -122,7 +132,7 @@ int main(int argc,char **argv) {
             if (pad.buttons) next=now+milliseconds(220);
         }
         if (v.phase==NET_RACE) {
-            bool valid=voted && v.count==size && v.seat<size && v.seed &&
+            bool valid=voted && v.mode==mode && v.count==size && v.seat<size && v.seed &&
                        !std::strcmp(v.players[v.seat].name,name) && same_team(v.players[v.seat].team,pick)
                        && (peer || v.track==v.choices[2]);
             for (unsigned i=0;i<size;i++)
@@ -139,9 +149,11 @@ int main(int argc,char **argv) {
                 progress+=300;
             }
             // Stagger acceleration, steering and item use by seat.
-            if (tick>=410+18*v.seat) {
-                unsigned elapsed=tick-410-18*v.seat;
+            unsigned delay=(battle_mode(mode) ? 190 : 410)+18*v.seat;
+            if (tick>=delay) {
+                unsigned elapsed=tick-delay;
                 pad.buttons=0x4000;
+                if (battle_mode(mode) && elapsed%90<12) pad.buttons|=0x8000;
                 if (elapsed>80 && elapsed%160<45) pad.lx=(v.seat%2 ? 64 : 168)+3*v.seat;
                 if (elapsed>150 && elapsed%240<12) pad.buttons|=v.seat%2 ? 0x800 : 0x8000;
             }

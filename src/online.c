@@ -156,7 +156,7 @@ static void setup(const char *data,int32_t user) {
         error("Could not open the online profile for this user.");
         return;
     }
-    screen=(OnlineView){.phase=NET_DRIVER,.size=8,
+    screen=(OnlineView){.phase=NET_MODE,.mode=MODE_VS,.size=8,
                        .drivers=net_driver_mask(),.karts=net_kart_mask()};
     strcpy(player.alias,profile.name);
     load_preview();
@@ -175,7 +175,6 @@ static void setup(const char *data,int32_t user) {
         fclose(f);
     }
     screen.players[0].team=team;
-    screen.cursor=driver_index(team.front);
 }
 
 static void save_team(RaceTeam t) {
@@ -289,8 +288,25 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
             screen.cursor=driver_index(t->front);
             return 1;
         }
+        if (screen.phase==NET_DRIVER) {
+            screen.phase=NET_MODE;
+            screen.cursor=0;
+            while (screen.cursor<3 && online_mode_at(screen.cursor)!=screen.mode) screen.cursor++;
+            return 1;
+        }
         online_stop();
         release=true;
+        return 1;
+    }
+    if (screen.phase==NET_MODE) {
+        if (press&(ORBIS_PAD_BUTTON_UP|ORBIS_PAD_BUTTON_DOWN)) screen.cursor^=2;
+        else if (press&(ORBIS_PAD_BUTTON_LEFT|ORBIS_PAD_BUTTON_RIGHT)) screen.cursor^=1;
+        else if (press&ORBIS_PAD_BUTTON_CROSS) {
+            screen.mode=online_mode_at(screen.cursor);
+            screen.size=battle_mode(screen.mode) ? 4 : 8;
+            screen.cursor=driver_index(screen.players[0].team.front);
+            screen.phase=NET_DRIVER;
+        }
         return 1;
     }
     if (screen.phase==NET_DRIVER || screen.phase==NET_PARTNER || screen.phase==NET_KART) {
@@ -320,7 +336,8 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
                 update_name();
                 if (strcmp(shown,profile.name)) return 1;
                 profile.team=screen.players[0].team;
-                if (net_open(&profile,8)) {
+                profile.mode=screen.mode;
+                if (net_open(&profile,screen.size)) {
                     save_team(profile.team);
                     poll_profile();
                 } else error("Check your race server address and try again.");

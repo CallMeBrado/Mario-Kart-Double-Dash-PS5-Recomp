@@ -4,9 +4,17 @@
 #include "team.h"
 
 enum { RACER_NAME_MAX=16 };
+enum { MODE_VS=3, MODE_BALLOON=4, MODE_SHINE=7, MODE_BOMB=6 };
+static inline int battle_mode(unsigned mode) {
+    return mode==MODE_BALLOON || mode==MODE_SHINE || mode==MODE_BOMB;
+}
+static inline unsigned online_mode_at(unsigned cursor) {
+    const unsigned modes[4]={MODE_VS,MODE_BALLOON,MODE_SHINE,MODE_BOMB};
+    return modes[cursor%4];
+}
 enum {
     NET_OFF, NET_SEARCH, NET_VOTE, NET_LOAD, NET_RACE, NET_RESULTS,
-    NET_HINT, NET_SELECT, NET_CONNECT, NET_ERROR, NET_DRIVER, NET_PARTNER, NET_KART
+    NET_HINT, NET_SELECT, NET_CONNECT, NET_ERROR, NET_DRIVER, NET_PARTNER, NET_KART, NET_MODE
 };
 typedef struct {
     char name[RACER_NAME_MAX+1];
@@ -14,13 +22,15 @@ typedef struct {
     RaceTeam team;
 } Racer;
 typedef struct {
-    unsigned phase, seconds, seat, size, count, track, seed;
+    unsigned phase, seconds, seat, size, count, track, seed, mode;
     Racer players[8];
     unsigned cursor, winner, cpu_mask;
     unsigned choices[4]; /* One-based course IDs, in ballot order. */
     unsigned finish_seconds;
     unsigned drivers, karts;
     unsigned last_level, last_xp, can_switch_name, use_alias;
+    unsigned scores[4], target, scores_ready;
+    int holder;
     char error[80];
 } OnlineView;
 

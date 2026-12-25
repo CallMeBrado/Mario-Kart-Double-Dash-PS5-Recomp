@@ -133,6 +133,28 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
             state = await self.read(ws, b"STATE 3 ")
             self.assertEqual(state[12:], b"Racer1 1 0 4 8 7 0 Racer2 1 0 4 20 19 18".split())
 
+    async def test_battle_roster(self):
+        # Exercise v6 with four maximum-length display names and a mode suffix.
+        peers = [await self.open() for _ in range(4)]
+        names = [f"Battle Player {i:02d}".encode().hex() for i in range(4)]
+        for i, ws in enumerate(peers):
+            await ws.send(f"HELLO 6 {i:032x} {names[i]} 4 8 7 0 7\n".encode())
+            for peer in peers[:i+1]:
+                state = await self.read(peer, b"STATE 2 ")
+                self.assertEqual(state[12:-1:7], [name.encode() for name in names[:i+1]])
+                self.assertEqual(state[-1], b"7")
+        arenas = state[8:12]
+        self.assertEqual(len(set(arenas)), 4)
+        self.assertTrue(all(1 <= int(a) <= 6 for a in arenas))
+        for i, ws in enumerate(peers):
+            await ws.send(b"VOTE 1\n")
+            for peer in peers:
+                state = await self.read(peer, b"STATE 3 " if i == 3 else b"STATE 2 ")
+                self.assertEqual(state[8:12], arenas)
+                self.assertEqual(state[-1], b"7")
+                if i == 3:
+                    self.assertEqual(state[6], arenas[0])
+
     async def test_heartbeat_and_errors(self):
         ws = await self.open()
         await ws.send(self.hello(1))

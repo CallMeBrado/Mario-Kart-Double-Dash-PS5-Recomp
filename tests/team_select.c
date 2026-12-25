@@ -34,7 +34,7 @@ unsigned net_driver_mask(void) { return drivers; }
 unsigned net_kart_mask(void) { return karts; }
 int net_at_menu(void) { return 1; }
 int net_open(const NetProfile *profile,unsigned size) {
-    assert(size==8 && valid_team(profile->team));
+    assert(size==(battle_mode(profile->mode) ? 4 : 8) && valid_team(profile->team));
     submitted=*profile;
     ++opens;
     return 1;
@@ -71,6 +71,8 @@ static void start(void) {
     input(0);
     assert(online_view()->phase==NET_HINT);
     tap(ORBIS_PAD_BUTTON_TRIANGLE);
+    assert(online_view()->phase==NET_MODE && !online_view()->cursor);
+    tap(OK);
     assert(online_view()->phase==NET_DRIVER && online_view()->drivers==drivers &&
            online_view()->karts==karts && online_view()->cursor==driver_index(team().front));
 }
@@ -98,7 +100,7 @@ int main(void) {
     // Moving onto the old partner cannot select the same character twice.
     tap(RIGHT); tap(OK);
     assert(v->phase==NET_PARTNER && team().front==8 && team().rear!=8);
-    tap(BACK); tap(BACK);
+    tap(BACK); tap(BACK); tap(BACK);
     assert(v->phase==NET_HINT && !opens && access(one,F_OK));
     start();
 
@@ -138,6 +140,7 @@ int main(void) {
     start();
     assert(same_team(team(),swapped) && !strcmp(generated,v->players[0].name));
     tap(OK); tap(BACK); assert(v->phase==NET_DRIVER && driver_at(v->cursor)==9);
+    tap(BACK); assert(v->phase==NET_MODE);
     tap(BACK); assert(v->phase==NET_HINT && opens==1);
 
     // A second profile can pick secret drivers and the all-weight Parade Kart.
@@ -211,6 +214,20 @@ int main(void) {
     account="";
     start();
     assert(!v->can_switch_name && !strcmp(v->players[0].name,generated));
+    for (unsigned i=1;i<=3;i++) {
+        start();
+        tap(BACK);
+        if (i&1) tap(RIGHT);
+        if (i&2) tap(DOWN);
+        tap(OK);
+        assert(v->phase==NET_DRIVER && v->size==4 && v->mode==online_mode_at(i));
+        tap(BACK);
+        assert(v->phase==NET_MODE && v->cursor==i);
+        tap(OK); tap(OK); tap(OK); tap(OK);
+        assert(v->phase==NET_SELECT && opens==i+2);
+        tap(OK);
+        assert(submitted.mode==online_mode_at(i) && opens==i+3 && !strcmp(key,submitted.key));
+    }
     online_stop();
     assert(!unlink(one) && !unlink(two));
     assert(!unlink("profiles/00000001/online-profile.txt"));

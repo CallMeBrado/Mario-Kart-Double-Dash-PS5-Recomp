@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Matchmaking and ordered controller relay for fixed (3) and selected (4/5) teams."""
+"""Matchmaking and ordered controller relay for VS racing and Battle Mode."""
 import argparse
 import asyncio
 import hashlib
@@ -16,6 +16,8 @@ MAX_CLIENTS = 64
 MAX_AHEAD = 8
 MAX_XP = 9999
 STALL_SECONDS = 1.3
+VS, BALLOON, SHINE, BOMB = 3, 4, 7, 6
+BATTLES = (BALLOON, SHINE, BOMB)
 
 # Native GM4E01 driver and kart IDs. The heavier driver sets the class
 # (0 light, 1 medium, 2 heavy). Parade Kart can carry any pair.
@@ -90,14 +92,15 @@ class Player:
 
 
 class Room:
-    def __init__(self, size, db, protocol):
+    def __init__(self, size, db, protocol, mode=VS):
         self.size = size
         self.db = db
         self.protocol = protocol
+        self.mode = mode
         self.players = []
         self.phase = VOTE
         # Clients vote by one-based slot. Course IDs follow cup order.
-        self.choices = secrets.SystemRandom().sample(range(1, 17), 4)
+        self.choices = secrets.SystemRandom().sample(range(1, 17 if mode == VS else 7), 4)
         self.vote_deadline = self.blocked_since = 0
         self.deadline = self.course = self.seed = self.tick = 0
         self.checks = {}
@@ -114,6 +117,7 @@ class Room:
     def state(self):
         left = max(0, math.ceil(self.deadline - time.monotonic()))
         choices = " ".join(map(str, self.choices))
+        suffix = "" if self.mode == VS else f" {self.mode}"
         # Protocol 5 changes the name encoding only. Send each client its
         # own rendition of the same seats, including any CPU replacements.
         rosters = {}
@@ -121,7 +125,7 @@ class Room:
             if p.hex_names not in rosters:
                 rosters[p.hex_names] = " ".join(q.status(p.hex_names) for q in self.players)
             p.send(f"STATE {self.phase} {left} {i} {self.size} {len(self.players)} "
-                   f"{self.course} {self.seed} {choices} {rosters[p.hex_names]}")
+                   f"{self.course} {self.seed} {choices} {rosters[p.hex_names]}{suffix}")
 
     def close(self, code=None):
         self.phase = 0
@@ -307,15 +311,20 @@ class Relay:
         self.clients = 0
 
     def join(self, player, words):
-        if (len(words) < 5 or words[0] != "HELLO" or len(words) != {"3": 5, "4": 8, "5": 8}.get(words[1])
+        if (len(words) < 5 or words[0] != "HELLO" or len(words) != {"3": 5, "4": 8, "5": 8, "6": 9}.get(words[1])
                 or not re.fullmatch("[0-9a-f]{32}", words[2])
                 or not re.fullmatch("[2-8]", words[4])):
             raise Invalid("HELLO")
-        player.hex_names = words[1] == "5"
+        mode = VS
+        if words[1] == "6":
+            if words[4] != "4" or words[8] not in tuple(map(str, BATTLES)):
+                raise Invalid("MODE")
+            mode = int(words[8])
+        player.hex_names = words[1] in ("5", "6")
         player.name = display_name(words[3], player.hex_names)
         protocol = 3 if words[1] == "3" else 4
         if protocol == 4:
-            player.team = selected_team(words[5:])
+            player.team = selected_team(words[5:8])
         key = hashlib.sha256(words[2].encode("ascii")).digest()
         if key in self.keys:
             raise Invalid("DUPLICATE")
@@ -326,10 +335,11 @@ class Relay:
         size = int(words[4])
         # An older client always uses fixed teams. Mixing the two layouts
         # would give peers different karts before the first input arrives.
-        room = next((r for r in self.rooms if r.protocol == protocol and r.size == size and r.phase == VOTE
+        room = next((r for r in self.rooms if r.protocol == protocol and r.mode == mode
+                     and r.size == size and r.phase == VOTE
                      and len(r.players) < size and (not r.deadline or time.monotonic() < r.deadline)), None)
         if room is None:
-            room = Room(size, self.db, protocol)
+            room = Room(size, self.db, protocol, mode)
             self.rooms.add(room)
         room.add(player)
         return room

@@ -22,7 +22,7 @@ static void wait_for(unsigned phase, unsigned count)
             if (phase == NET_VOTE) {
                 for (unsigned j = 0; j < 4; ++j) {
                     ballot[j] = view.choices[j];
-                    assert(ballot[j] >= 1 && ballot[j] <= 16);
+                    assert(ballot[j] >= 1 && ballot[j] <= (battle_mode(view.mode) ? 6 : 16));
                     for (unsigned k = 0; k < j; ++k) assert(ballot[k] != ballot[j]);
                 }
             } else if (phase == NET_LOAD || phase == NET_RESULTS) {
@@ -38,23 +38,23 @@ static void wait_for(unsigned phase, unsigned count)
     exit(1);
 }
 
-/* Arrival order may change between races. Profile eight should keep its XP. */
-static unsigned roster(unsigned done)
+/* Arrival order can change, so choose the winner by profile, not seat. */
+static unsigned roster(unsigned done, unsigned size)
 {
-    unsigned seen = 0, winner = 8;
-    assert(view.count == 8 && view.size == 8 && view.seat < 8);
-    for (unsigned i = 0; i < 8; i++) {
+    unsigned seen = 0, winner = size;
+    assert(view.count == size && view.size == size && view.seat < size);
+    for (unsigned i = 0; i < size; i++) {
         const Racer *p = &view.players[i];
         unsigned id = 0;
-        assert(sscanf(p->name, "Racer%7u", &id) == 1 && id >= 1 && id <= 8);
+        assert(sscanf(p->name, "Racer%7u", &id) == 1 && id >= 1 && id <= size);
         seen |= 1u << id;
-        if (id == 8) winner = i;
-        assert(p->xp == done * (id == 8 ? 50 : 25));
+        if (id == size) winner = i;
+        assert(p->xp == done * (id == size ? 50 : 25));
         assert(p->level == 1 + p->xp / 100);
         assert(same_team(p->team,picks[id-1]));
         if (view.phase != NET_VOTE) assert(p->vote == (id == 1 ? 2 : 4));
     }
-    assert(seen == 0x1fe);
+    assert(seen == (2u << size) - 2);
     return winner;
 }
 
@@ -84,7 +84,7 @@ static void handoff(void)
 
 int main(int argc, char **argv)
 {
-    assert(argc == 4);
+    assert(argc == 5);
     NetProfile cfg={0};
     assert(net_valid_name("Long Player-1234"));
     assert(!net_valid_name("Long Player-12345"));
@@ -110,7 +110,10 @@ int main(int argc, char **argv)
     snprintf(profile.name, sizeof profile.name, "Racer%07u", id);
     if (done==2) strcpy(profile.name,"Long Player-1234");
     snprintf(profile.key, sizeof profile.key, "%032x", id);
-    assert(net_open(&profile, 8));
+    profile.mode = atoi(argv[4]);
+    unsigned size = battle_mode(profile.mode) ? 4 : 8;
+    if (size == 4) assert(!net_open(&profile, 8));
+    assert(net_open(&profile, size));
     if (!id) {
         wait_for(NET_ERROR, 0);
         assert(!net_ports() && !view.count);
@@ -128,15 +131,17 @@ int main(int argc, char **argv)
     } else if (done == 3) {
         handoff();
     } else {
-        wait_for(NET_VOTE, 8);
-        unsigned winner = roster(done);
+        wait_for(NET_VOTE, size);
+        assert(view.mode == profile.mode && !view.scores_ready);
+        unsigned winner = roster(done, size);
         assert(!strcmp(view.players[view.seat].name, profile.name));
         net_vote(id == 1 ? 2 : 4);
-        wait_for(NET_LOAD, 8);
+        wait_for(NET_LOAD, size);
         NetPlan plan;
-        assert(net_plan(&plan) && plan.size == 8 && net_ports() == 8);
-        assert(plan.seed && plan.track == ballot[3] && plan.seat == view.seat && roster(done) == winner);
-        for (unsigned i=0;i<8;i++) assert(same_team(plan.teams[i],view.players[i].team));
+        assert(net_plan(&plan) && plan.size == size && net_ports() == size);
+        assert(plan.mode == profile.mode && plan.seed && plan.track == ballot[3]);
+        assert(plan.seat == view.seat && roster(done, size) == winner);
+        for (unsigned i=0;i<size;i++) assert(same_team(plan.teams[i],view.players[i].team));
         assert(net_grid());
         net_check(plan.seed);
         /* Two neutral ticks, then wrap the eight-frame queue several times.
@@ -145,12 +150,20 @@ int main(int argc, char **argv)
             uint16_t inputs[8];
             assert(net_input(0x8080 | (plan.seat << 8) | t, inputs));
             assert(net_ticks() == t + 1);
-            for (unsigned i = 0; i < 8; ++i)
+            for (unsigned i = 0; i < size; ++i)
                 assert(inputs[i] == (t < 2 ? 0 : (0x8000 | (i << 8) | (t - 2))));
         }
+        const unsigned scores[4] = {3, 2, 1, 0};
+        int holder = plan.mode == MODE_SHINE ? (int)winner : -1;
+        net_battle_scores(scores, 4, holder);
         net_finish(winner);
-        wait_for(NET_RESULTS, 8);
-        assert(!net_ports() && view.winner == winner && roster(done + 1) == winner);
+        wait_for(NET_RESULTS, size);
+        assert(!net_ports() && view.winner == winner && roster(done + 1, size) == winner);
+        assert(view.mode == plan.mode && view.scores_ready == battle_mode(plan.mode));
+        if (view.scores_ready) {
+            assert(view.holder == holder && view.target == 4);
+            assert(!memcmp(view.scores, scores, sizeof scores));
+        }
     }
     net_close();
     net_poll(&view);
