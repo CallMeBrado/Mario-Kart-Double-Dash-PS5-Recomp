@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import shutil
+from tools import launch_art
 
 ROOT = Path(__file__).resolve().parent
 TITLE = Path("build/title/PPSA94042")
@@ -23,7 +24,11 @@ def check(verify_only):
     sdk = Path(cfg["sdk"])
     native = Path(cfg.get("native_tool", sdk.parent / "ps5-native-tool.exe"))
     manifest = json.loads(Path("build/recomp.json").read_text())
-    files = ["eboot.bin", "sce_sys/param.json", "sce_sys/icon0.png", "sce_module/libc.prx", "game/game.iso"]
+    runtime = ["eboot.bin", "sce_sys/param.json", "sce_sys/icon0.png", "sce_module/libc.prx"]
+    if launch_art.SOURCE.is_file() or any((TITLE / f).exists() for f in launch_art.BACKDROPS):
+        launch_art.validate(TITLE)
+        runtime.extend(launch_art.BACKDROPS)
+    files = [*runtime, "game/game.iso"]
     digests = {}
     for name in files:
         path = TITLE / name
@@ -39,7 +44,7 @@ def check(verify_only):
             with target.open("rb") as f:
                 if hashlib.file_digest(f, "sha256").hexdigest() != digests[name]:
                     raise SystemExit(f"Setup build differs from the full build at {name}")
-    if any(path.is_file() and path.relative_to(SETUP).as_posix() not in files[:4]
+    if any(path.is_file() and path.relative_to(SETUP).as_posix() not in runtime
            for path in SETUP.rglob("*")):
         raise SystemExit("Unexpected file in the ISO-free setup folder")
     if digests["game/game.iso"] != manifest["sha256"]:
@@ -85,6 +90,8 @@ if __name__ == "__main__":
         print("PS5 graphics:", "OpenGL + software fallback" if graphics else "software only", flush=True)
         python("tools/guest.py", "prepare", *(["--iso", args.iso] if args.iso else []))
         python("tools/icon.py")
+        if launch_art.SOURCE.is_file():
+            python("tools/launch_art.py")
         python("tools/embed_setup.py")
         python("tools/guest.py", "ps5", "-j", args.j, *graphics)
         python("tools/ps5.py", "--guest", "build/ps5/guest.a", *graphics)

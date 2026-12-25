@@ -8,6 +8,9 @@ script does not create tags, publish GitHub releases or submit a listing.
 1. Use the [local toolchain instructions](../../README.md#rebuild-and-verify).
    Supply an approved 512 × 512 PNG at `.local/icon0.png`. The release
    guard requires the custom tile to avoid shipping a disc-derived fallback.
+   Supply a 16:9 JPEG at `.local/mkdd-launch-source.jpg`. Install FFmpeg
+   and the Python package `etcpak` (tested with 0.9.15). The build creates
+   matching 3840 × 2160 BC7 textures for `sce_sys/pic0.dds` and `pic1.dds`.
 2. Match `contentVersion` in `platform/param.json` to `REPORT_VERSION` in
    `src/reports/wire.h`. For example, `01.000.000` maps to `1.0.0`.
    Keep `PPSA94042` stable for updates.
@@ -20,7 +23,7 @@ script does not create tags, publish GitHub releases or submit a listing.
 The version folder under `build/release/` contains the installable ZIP,
 `SHA256SUMS`, release notes and a submission draft. Keep optional screenshot
 assets outside the ZIP and out of Git. The ZIP has a single title folder
-with the executable, runtime, metadata, custom tile, player guide,
+with the executable, runtime, metadata, custom tile, both backdrops, player guide,
 license and third-party notices.
 
 The ISO, optional packs, saves and settings belong to the player. Never

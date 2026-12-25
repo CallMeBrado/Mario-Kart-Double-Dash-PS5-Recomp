@@ -197,6 +197,9 @@ void app_save_user(int32_t user) {
 }
 
 int app_target_fps(void) { return app.ui.target_fps; }
+int app_launch_ready(void) {
+    return app.stage==RUNNING || app.stage==FAILED || app.setup_active || app.pack_setup;
+}
 #ifdef MKDD_OPENGL
 /* The one-shot test height is never persisted to port-settings.ini. */
 void app_test_height(int height) { app.stats.active_height=height; }

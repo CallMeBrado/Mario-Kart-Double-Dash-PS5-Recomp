@@ -12,10 +12,11 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+from launch_art import BACKDROPS
 
 ROOT = Path(__file__).resolve().parents[1]
 TITLE = "PPSA94042"
-RUNTIME = ("eboot.bin", "sce_module/libc.prx", "sce_sys/icon0.png", "sce_sys/param.json")
+RUNTIME = ("eboot.bin", "sce_module/libc.prx", "sce_sys/icon0.png", "sce_sys/param.json", *BACKDROPS)
 TEXT = ("README.txt", "LICENSE.txt", "THIRD-PARTY.txt")
 MEMBERS = tuple(f"{TITLE}/{name}" for name in RUNTIME + TEXT)
 

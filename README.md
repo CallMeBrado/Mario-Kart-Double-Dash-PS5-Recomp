@@ -97,10 +97,16 @@ For a custom PS5 home screen tile, put a 512 × 512, 8-bit RGB or RGBA PNG
 in `.local/icon0.png`. Both builds use that file. Local development builds
 can fall back to the disc banner.
 
+The PS5 fades in a 4K backdrop while the game loads. To include your own
+in a local build, place a 16:9 JPEG at `.local/mkdd-launch-source.jpg`
+before running `build.py`. The builder uses FFmpeg's Lanczos scaler and
+`etcpak` for the PS5 texture format. Local artwork stays outside Git.
+
 ## Build a RecompStore release
 
 After [building with OpenGL](#rebuild-and-verify), run the following commands
-from the project root. Supply your own `.local/icon0.png` for release builds.
+from the project root. Release builds require both the icon and the
+launch backdrop described above.
 
 ```powershell
 python -B tools/store_release.py

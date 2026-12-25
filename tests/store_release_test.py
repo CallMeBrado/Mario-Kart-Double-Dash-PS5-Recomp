@@ -9,6 +9,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import store_release as store
+import launch_art
 
 
 class StoreTest(unittest.TestCase):
@@ -32,10 +33,30 @@ class StoreTest(unittest.TestCase):
         store.write_zip(b, self.files)
         self.assertEqual(store.verify_zip(a, self.files), store.verify_zip(b, self.files))
         with zipfile.ZipFile(a) as z:
-            self.assertEqual(len(z.infolist()), 7)
+            self.assertEqual(len(z.infolist()), 9)
             self.assertIn("PPSA94042/eboot.bin", z.namelist())
+            self.assertIn("PPSA94042/sce_sys/pic0.dds", z.namelist())
+            self.assertIn("PPSA94042/sce_sys/pic1.dds", z.namelist())
         with self.assertRaises(ValueError):
             store.verify_zip(a, {**self.files, "eboot.bin": b"other"})
+
+    def test_backdrops(self):
+        a, b = (self.setup / name for name in launch_art.BACKDROPS)
+        self.assertEqual(len(launch_art.header()), 148)
+        with self.assertRaises(ValueError):
+            launch_art.validate(self.setup)
+        image = launch_art.header() + bytes(3840 * 2160)
+        a.write_bytes(image)
+        b.write_bytes(image)
+        launch_art.validate(self.setup)
+        with b.open("r+b") as f:
+            f.seek(-1, 2)
+            f.write(b"x")
+        with self.assertRaises(ValueError):
+            launch_art.validate(self.setup)
+        b.unlink()
+        with self.assertRaises(ValueError):
+            launch_art.validate(self.setup)
 
     def test_extras(self):
         for name in ("game.iso", "textures.zip", "port-settings.ini", "account.key",

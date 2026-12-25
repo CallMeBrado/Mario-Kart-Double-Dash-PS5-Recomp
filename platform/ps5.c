@@ -543,7 +543,7 @@ int main(void)
     if (measure) record("local frame timing armed", 0);
 #endif
 
-    int outstanding=0;
+    int outstanding=0, splash_visible=1;
     for (int64_t frame = 1; ; ++frame) {
         uint64_t now = time_us();
         AppPad pads[4];
@@ -564,7 +564,6 @@ int main(void)
             submitted=time_us();
             rc=gl_display_swap(pixels);
             if (rc<0) break;
-            if (frame==1) record("first GL swap, hide splash",sceSystemServiceHideSplashScreen());
             if (cap>0 && cap<(int)hz) {
                 uint64_t elapsed=time_us()-now, target=1000000u/(unsigned)cap;
                 if (elapsed+500<target) sceKernelUsleep((uint32_t)(target-elapsed-500));
@@ -577,7 +576,6 @@ int main(void)
             scanout_copy(frames[index].data, pixels);
             rc = sceVideoOutSubmitFlip(video, index, PS5_VIDEO_OUT_FLIP_VSYNC, frame);
             if (rc < 0) break;
-            if (frame == 1) record("first flip, hide splash", sceSystemServiceHideSplashScreen());
             submitted=time_us();
             /* Limit presentation only. Guest retraces have their own time base.
              * Never reuse a scanout buffer before its replacement has flipped. */
@@ -592,6 +590,12 @@ int main(void)
                 } while (time_us() - now < minimum);
                 if (rc<0 || (rc=finish_flip(video))<0) break;
             }
+        }
+        /* A successful swap during loading can still be an empty frame.
+         * Hand off once, as soon as the game, setup or error is visible. */
+        if (splash_visible && app_launch_ready()) {
+            record("first content frame, hide splash",sceSystemServiceHideSplashScreen());
+            splash_visible=0;
         }
 #ifdef MKDD_GUEST
         if (measure && !timing_sample(&timing,pixels,now,input,drawn,submitted,time_us())) {

@@ -7,6 +7,7 @@
 #include <stdio.h>
 
 static unsigned starts;
+static unsigned presented=1;
 unsigned net_driver_mask(void) { return 0x1fffe; }
 unsigned net_kart_mask(void) { return 0xff; }
 static uint32_t screen[1920*1080];
@@ -34,7 +35,7 @@ int guest_options(int volume,int dead,int response,int interp,int filter) {
     return 0;
 }
 unsigned guest_retraces(void) { return 1; }
-unsigned guest_presented(void) { return 1; }
+unsigned guest_presented(void) { return presented; }
 const NetTag *net_display_tags(unsigned seed) { (void)seed; return NULL; }
 unsigned guest_interpolated(void) { return 0; }
 unsigned guest_peak(void) { return 0; }
@@ -56,6 +57,21 @@ static void tap(uint32_t buttons) {
     step(buttons);
     step(0);
 }
+void test_launch_handoff(void) {
+    assert(!app_launch_ready());
+    presented=0;
+    step(0);
+    assert(!app_launch_ready());
+    presented=1;
+    step(0);
+    assert(app_launch_ready());
+}
+void test_launch_failure(void) {
+    assert(!app_launch_ready());
+    app_save_user(-1);
+    step(0);
+    assert(app_launch_ready());
+}
 void open_pack_menu(void) {
     // Hold touchpad, select System, then Upload texture pack.
     step(0x100000);
@@ -74,6 +90,7 @@ void close_pack_menu(void) {
 }
 int boot_tick(void) {
     step(0);
+    assert(app_launch_ready());
     if (!starts) {
         assert(screen[0]==0xff101e3b);
         FILE *out=fopen("build/preview/setup.bgra","wb");

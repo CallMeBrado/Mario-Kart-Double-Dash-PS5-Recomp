@@ -12,7 +12,8 @@ First launch
    six-digit code if prompted. Keep this port off the public internet.
 3. Choose an uncompressed GM4E01 ISO and, optionally, a Dolphin texture
    pack ZIP. Choose Send to PS5. Leave the page open through verification.
-   The game starts automatically. Later launches skip setup.
+   The game starts automatically. Later launches go from the PS5
+   launch artwork straight into the game.
 
 If setup rejects the image, check the region and revision. RVZ, compressed
 images and ZIP files are not supported as game discs. For manual setup,

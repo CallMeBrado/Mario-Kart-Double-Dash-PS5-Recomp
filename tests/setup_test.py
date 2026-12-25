@@ -59,6 +59,7 @@ def test(directory, iso):
     server.app_init.argtypes = [c.c_char_p,c.c_char_p,c.c_uint]
     server.app_init.restype = server.app_shutdown.restype = None
     server.open_pack_menu.restype = server.close_pack_menu.restype = None
+    server.test_launch_handoff.restype = server.test_launch_failure.restype = None
 
     def poll():
         data = Status()
@@ -176,6 +177,7 @@ def test(directory, iso):
         server.app_shutdown()
         assert digest(image) == digest(iso) and not part.exists()
         server.app_init(bytes(directory/"empty"),bytes(directory),60)
+        server.test_launch_handoff()
         assert server.boot_tick() == 2
         marker, capture = directory / "capture.once", directory / "capture.bgra"
         assert not capture.exists()
@@ -236,6 +238,10 @@ def test(directory, iso):
         assert "hd_textures = 1" in (directory/"port-settings.ini").read_text()
         server.app_shutdown()
         print("Optional pack upload, pack-only mode, interrupted and verified replacement passed")
+        server.app_init(bytes(directory/"empty"),bytes(directory),60)
+        server.test_launch_failure()
+        server.app_shutdown()
+        print("Splash handoff to setup, first game frame and save error passed")
     finally:
         server.setup_stop()
 

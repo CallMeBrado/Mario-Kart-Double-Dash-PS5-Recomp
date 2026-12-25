@@ -10,6 +10,7 @@ Race with up to four players locally or eight online. Host a private Grand Prix,
 
 ## Highlights
 
+- A 4K PS5 launch backdrop fades into the game or first-time setup without an extra button press.
 - Widescreen race cameras, adjustable resolution up to 2160p, anti-aliasing, sharpening and optional HD textures.
 - Up to 120 fps with frame interpolation on a 120 Hz display. The original simulation timing is preserved.
 - Remappable DualSense controls and matching pause-menu diagrams.
@@ -22,7 +23,7 @@ New installations start at 448p and 60 fps. Restart after changing resolution, d
 
 Anonymous performance reporting starts on. Game screenshots and Live View start off. Review or disable sharing in **System**. Online play uses separate player and installation identifiers. See the project's setup, controls, reporting and online guides for more detail.
 
-The release includes the native port, its runtime, icon and notices. It contains no disc image, texture pack, save or private settings.
+The release includes the native port, its runtime, icon, launch artwork and notices. It contains no disc image, texture pack, save or private settings.
 
 [Setup](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/blob/v{version}/docs/setup.md) · [Controls](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/blob/v{version}/docs/controls.md) · [Online play](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/blob/v{version}/docs/online.md) · [Reporting](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/blob/v{version}/docs/reports.md) · [SHA-256](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v{version}/SHA256SUMS)
 
