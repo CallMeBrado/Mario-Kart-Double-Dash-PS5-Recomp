@@ -173,18 +173,24 @@ static void test_menu(Ui *ui, const char *path)
     assert(ui->upload_pack);
     ui->upload_pack = 0;
     tap(ui, DOWN);
-    assert(ui->row==4 && ui->screenshots && ui->live_view);
+    assert(ui->row==4 && !ui->screenshots && !ui->live_view);
     tap(ui, CROSS);
-    assert(ui->screenshots && !ui->anonymous_logs);
+    assert(!ui->screenshots && !ui->anonymous_logs);
     tap(ui, UP); tap(ui, UP); tap(ui, CROSS);
     tap(ui, DOWN); tap(ui, DOWN); tap(ui, CROSS);
     ui_init(&saved,path);
-    assert(saved.anonymous_logs && !saved.screenshots && saved.live_view);
+    assert(saved.anonymous_logs && saved.screenshots && !saved.live_view);
     tap(ui, DOWN); tap(ui, LEFT);
     ui_init(&saved,path);
-    assert(saved.anonymous_logs && !saved.screenshots && !saved.live_view);
+    assert(saved.anonymous_logs && saved.screenshots && saved.live_view);
     tap(ui, SQUARE);
-    assert(!ui->live_view);
+    assert(ui->live_view);
+    tap(ui, CROSS);
+    tap(ui, UP);
+    tap(ui, CROSS);
+    ui_init(&saved,path);
+    assert(saved.anonymous_logs && !saved.screenshots && !saved.live_view);
+    tap(ui, DOWN);
     tap(ui, UP); tap(ui, UP); tap(ui, UP); tap(ui, CROSS);
     assert(!ui->anonymous_logs);
     tap(ui, R1);
@@ -228,15 +234,24 @@ static void test_draw(void)
     ui.render_height = stats.active_height;
     UiPanels panels = ui_draw(&ui, p, STRIDE, &stats);
     assert(panels.count == 1 && panels.rects[0].x == 1780);
-    ui.sharing_notice=1;
-    assert(ui_draw(&ui,p,STRIDE,&stats).count==2);
+    // Enabling either sharing option must not add a startup strip.
+    assert(ui.anonymous_logs && !ui.screenshots && !ui.live_view);
+    ui.screenshots=ui.live_view=1;
+    ui.show_fps=0;
+    assert(ui_draw(&ui,p,STRIDE,&stats).count==0);
     ui.watching=1;
     panels=ui_draw(&ui,p,STRIDE,&stats);
-    assert(panels.count==2 && panels.rects[1].x+panels.rects[1].w<1780);
+    assert(panels.count==1);
+    UiRect live=panels.rects[0];
+    assert(live.x>1680 && live.x+live.w==1920-12 && live.y+live.h==1080-12);
+    assert(p[live.y*STRIDE+live.x]==0xffbe1837);
+    ui.live_view=0;
+    assert(ui_draw(&ui,p,STRIDE,&stats).count==0);
+    ui.live_view=1;
     ui.anonymous_logs=0;
-    assert(ui_draw(&ui,p,STRIDE,&stats).count==1);
-    ui.anonymous_logs=1;
-    ui.sharing_notice=ui.watching=0;
+    assert(ui_draw(&ui,p,STRIDE,&stats).count==0);
+    ui.anonymous_logs=ui.show_fps=1;
+    ui.watching=0;
     memset(p,0,STRIDE*180*sizeof *p);
     ui_draw(&ui,p,STRIDE,&stats);
     assert(p[3 * STRIDE + 12] == 0);
@@ -348,7 +363,7 @@ int main(int argc, char **argv)
     }
     Ui ui;
     ui_init(&ui, NULL);
-    assert(ui.screenshots && ui.live_view);
+    assert(!ui.screenshots && !ui.live_view);
     assert(ui.widescreen && ui.anonymous_logs && !ui.anti_aliasing && !ui.sharpness);
     ui_init(&ui, argv[1]);
     assert(ui.widescreen && ui.anonymous_logs);
@@ -363,6 +378,7 @@ int main(int argc, char **argv)
     ui_init(&ui, argv[1]);
     assert(ui.widescreen && ui.render_height == 1440 && ui.target_fps == 60);
     assert(ui.anti_aliasing == 1 && ui.sharpness == 2 && !ui.anonymous_logs);
+    assert(!ui.screenshots && !ui.live_view);
     file = fopen(argv[1], "w");
     assert(file);
     fputs("anisotropy=3\ninterpolation=3\nvolume=101\ndead_zone=33\nsensitivity=151\n"
@@ -370,6 +386,7 @@ int main(int argc, char **argv)
           "widescreen=2\nwidescreen=-1\nwidescreen=0bad\n"
           "render_height=999\nframe_cap=121\nanti_aliasing=3\nsharpness=3\n"
           "anti_aliasing=-1\nsharpness=-2\nanti_aliasing=1bad\nsharpness=2.5\n"
+          "game_screenshots=1\ngame_screenshots=2\nlive_view=1\nlive_view=1bad\n"
           "anonymous_logs=1bad\nanonymous_logs=-1\n"
           "anonymous_logs=100000\nfps_counter=5\ndebug_info=2\n", file);
     assert(!fclose(file));

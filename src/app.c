@@ -28,7 +28,7 @@ static struct {
     bool booted, blocked, first_frame, previews;
     bool test_start, setup_active, pack_setup;
     uint64_t test_time, capture_poll;
-    uint64_t notice_end, readback_start;
+    uint64_t readback_start;
     unsigned ticket;
     int image_w,image_h;
     unsigned char *rgb;
@@ -600,11 +600,7 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
                      app.failure ? app.failure : "Game startup failed. Check the local boot log.");
         return;
     }
-    if (images) {
-        game_images(dst,stride,now);
-        if (!app.notice_end) app.notice_end=now+8000000;
-    }
-    app.ui.sharing_notice=images && now<app.notice_end;
+    if (images) game_images(dst,stride,now);
     app.ui.watching=images && reports_watching();
     UiPanels panels=ui_draw(&app.ui,dst,stride,&app.stats);
 #ifdef MKDD_GUEST

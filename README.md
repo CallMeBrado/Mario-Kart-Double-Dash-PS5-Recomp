@@ -115,10 +115,10 @@ If the game fails to start, check the following files under `/data/mkdd/`. The l
 | `profiles/<user>/memcard_a.raw` | The launch user's virtual memory card. A validated card is backed up at the next launch |
 | `memcard_a.raw` | Original shared card from earlier versions, preserved after one-time import |
 
-**Send anonymous logs**, **Game screenshots** and **Live View** default to On.
-Hold the touchpad and press L1 for **System**. Turning logs off stops all three.
-A saved Off preference stays off. The HTTPS dashboard groups reports by
-installation. See the [reporting guide](docs/reports.md) for details.
+**Send anonymous logs** defaults to On for performance data. **Game screenshots**
+and **Live View** are separate opt-in features. Hold the touchpad and press L1
+for **System**. Turning logs off stops all three. Saved choices persist across
+updates. See the [reporting guide](docs/reports.md) for details.
 
 ## What works on the PC
 

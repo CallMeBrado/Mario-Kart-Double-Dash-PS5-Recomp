@@ -17,7 +17,7 @@ typedef struct {
     Picture picture;
     int anisotropy, interpolation, volume, dead_zone, sensitivity;
     int max_anisotropy, stick_x, stick_y, gpu;
-    int screenshots, live_view, watching, sharing_notice;
+    int screenshots, live_view, watching;
 } Ui;
 
 typedef struct {

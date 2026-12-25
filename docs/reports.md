@@ -1,8 +1,9 @@
 # Game reports and Live View
 
 Hold the touchpad for a second and press L1 for **System**. The PS5 port
-has three reporting settings. All three default to **On**. A saved Off
-preference stays off. Turning off **Send anonymous logs** disables all
+has three reporting settings. Only performance reports start on. Players
+can enable each image feature independently. Saved choices persist across
+updates. Turning off **Send anonymous logs** disables all
 three. To start offline, set `anonymous_logs = 0` in
 `/data/mkdd/port-settings.ini` before launch.
 
@@ -12,9 +13,10 @@ three. To start offline, set `anonymous_logs = 0` in
 | Game screenshots | A 480×270 game image around ten seconds after launch, then every five minutes by default. |
 | Live View | A temporary stream of game images when a signed-in dashboard viewer requests it. |
 
-The game displays an image sharing notice at startup. A red **LIVE** badge
-marks an active viewing request. Text inside the game, including initials,
-can appear. The capture excludes audio, other apps, the console interface,
+System settings show the sharing preferences and Live View status. A red
+**LIVE** badge at the bottom right marks an active viewing request.
+Text inside the game, including initials, can appear.
+The capture excludes audio, other apps, the console interface,
 browser setup and port overlays. Disabling a feature cancels pending
 work. A request in transit might already have reached the collector.
 

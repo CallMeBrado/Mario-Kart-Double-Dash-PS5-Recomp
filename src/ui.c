@@ -52,7 +52,7 @@ void ui_init(Ui *ui, const char *ini_path)
     *ui = (Ui){.ini_path = ini_path, .show_fps = 1, .target_fps = 60, .render_height = 448,
                .widescreen = 1, .anonymous_logs = 1, .hd_textures = 1,
                .picture = {100,100,100}, .anisotropy = 1, .max_anisotropy = 1, .interpolation = 1,
-               .volume = 100, .dead_zone = 15, .sensitivity = 100, .screenshots = 1, .live_view = 1};
+               .volume = 100, .dead_zone = 15, .sensitivity = 100};
     if (!ini_path) return;
     FILE *file = fopen(ini_path, "r");
     if (!file) return;
@@ -537,7 +537,7 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
             : selected==CLOSE_MENU ? "Return to the game."
             : !ui->anonymous_logs ? "Reporting is off. Enable anonymous logs to share game images."
             : selected==SHOTS ? "Saves periodic game images with your reports for the maintainer."
-            : selected==LIVE_VIEW ? "Lets the maintainer watch game images. A red LIVE badge appears."
+            : selected==LIVE_VIEW ? "A red LIVE badge at the bottom right shows when the maintainer is watching."
             : "Shares performance data. Turning this off stops all picture sharing.";
         center(c,WIDTH/2,TOP+481,21,band,status);
         center(c,WIDTH/2,TOP+509,19,ink,help);
@@ -615,18 +615,11 @@ UiPanels ui_draw(const Ui *ui, uint32_t *pixels, int stride, const UiStats *stat
         }
     }
     if (ui->watching && ui->anonymous_logs && ui->live_view) {
-        UiRect r={WIDTH-EDGE-224,TOP,84,BAR};
+        // Keep the in-use indicator below the race HUD and outside the lobby.
+        UiRect r={WIDTH-EDGE-84,HEIGHT-EDGE-BAR,84,BAR};
         panels.rects[panels.count++]=r;
         fill(c,r.x,r.y,r.w,r.h,0xffbe1837);
         center(c,r.x+42,r.y+22,20,white,"LIVE");
-    } else if (ui->sharing_notice && !ui->open && ui->anonymous_logs && (ui->screenshots || ui->live_view)) {
-        UiRect r={820,TOP,860,BAR};
-        panels.rects[panels.count++]=r;
-        hud_panel(c,r);
-        const char *notice=ui->screenshots && ui->live_view ? "Game screenshots and Live View enabled"
-            : ui->screenshots ? "Game screenshots enabled" : "Live View enabled";
-        label(c,r.x+14,r.y+21,18,white,notice);
-        label(c,r.x+420,r.y+21,18,0xffbee1ff,"Hold the touchpad for System settings");
     }
     return panels;
 }
