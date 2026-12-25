@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "gl_render.h"
 #include "gl_gx.h"
+#include "gl_display.h"
+#include "tag_depth.h"
 #include "gx/render_gl.h"
 #include "gx/gl.h"
 #include "shader_keys.h"
@@ -26,6 +28,8 @@ static int original_w;
 
 static View camera;
 static GLuint front, output;
+static GLuint scene_depth;
+static const NetTag *frame_tags;
 static bool front_wide, front_results;
 static bool check_first_frame;
 static unsigned errors;
@@ -138,6 +142,7 @@ bool unused_probe(const EfbCopyCmd &cc) {
 // Both framebuffer objects share the depth attachment. Only the color
 // texture goes to the platform compositor, so depth stays with GX.
 void share_depth(unsigned depth) {
+    scene_depth=depth;
     glBindFramebuffer(GL_FRAMEBUFFER,output);
     glFramebufferTexture2D(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_TEXTURE_2D,depth,0);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE)
@@ -149,6 +154,16 @@ void share_depth(unsigned depth) {
 // full-frame blit. A partial clear needs the old contents preserved.
 void capture(unsigned &source_fbo, unsigned &source_color, const EfbCopyCmd &cc) {
     glDisable(GL_SCISSOR_TEST);
+    // The next EFB copy clears the shared depth texture. Resolve just
+    // eight visibility flags here and keep them with the displayed frame.
+    if (frame_tags) {
+        float probes[16][4]{};
+        for (int i=0;i<8;i++) if (frame_tags[i].depth>0) {
+            tags::probe(frame_tags[i].body,w,original_w,probes[i]);
+            tags::probe(frame_tags[i].head,w,original_w,probes[i+8]);
+        }
+        gl_display_tag_depth(scene_depth,probes);
+    } else gl_display_tag_depth(0,nullptr);
     if (cc.to_xfb && cc.clear && cc.clear_color && cc.clear_alpha &&
         !cc.src_x && !cc.src_y && cc.src_w==W && cc.src_h==H) {
         std::swap(output,source_fbo);
@@ -260,7 +275,7 @@ bool replayable(const Batch &batch) {
     return race;
 }
 
-bool submit(Batch &batch, const uint8_t *vertices, bool endpoint) {
+bool submit(Batch &batch, const uint8_t *vertices, bool endpoint, const NetTag *labels) {
     work={};
     scene_wide=wide_scene(batch);
     panel_start=scene_wide ? results_start(batch) : batch.cmds.size();
@@ -275,7 +290,9 @@ bool submit(Batch &batch, const uint8_t *vertices, bool endpoint) {
     glPixelStorei(GL_UNPACK_ROW_LENGTH,0);
     mid_vertices=vertices;
     replay=endpoint;
+    frame_tags=labels;
     const bool presented=render_execute(batch);
+    frame_tags=nullptr;
     mid_vertices=nullptr;
     replay=false;
     end_gx();
@@ -299,7 +316,7 @@ void shutdown() {
     // until the platform destroys its context on quit.
     if (output) glDeleteFramebuffers(1,&output);
     if (front) glDeleteTextures(1,&front);
-    output=front=0;
+    output=front=scene_depth=0;
     front_wide=front_results=false;
     max_anisotropy=anisotropy=1;
 }

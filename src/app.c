@@ -405,8 +405,16 @@ static void save_frame(const uint32_t *pixels,int stride,const char *name) {
             if (app.ui.open) ui_draw(&app.ui,capture,1920,&app.stats);
             else {
                 const OnlineView *view=online_view();
-                if (view->phase==NET_RACE)
-                    nameplates_draw(view,net_display_tags(view->seed),capture,1920,app.stats.active_widescreen,0);
+                const NetTag *tags=view->phase==NET_RACE ? net_display_tags(view->seed) : NULL;
+                if (tags) {
+                    // Only this explicit local capture needs visibility on
+                    // the CPU. Normal gameplay keeps the mask on the GPU.
+                    NetTag visible[8];
+                    memcpy(visible,tags,sizeof visible);
+                    unsigned mask=gl_display_tag_mask();
+                    for (unsigned i=0;i<8;i++) if (!(mask&(1u<<i))) visible[i].depth=0;
+                    nameplates_draw(view,visible,capture,1920,app.stats.active_widescreen,0);
+                }
                 online_draw(view,capture,1920);
             }
             pixels=capture;

@@ -2,6 +2,7 @@
 #pragma once
 #include "netplay.h"
 #include "runtime.h"
+#include <algorithm>
 #include <cmath>
 
 namespace tags {
@@ -23,7 +24,9 @@ inline void project(CPU *,unsigned director,unsigned seat,unsigned count,unsigne
     // KartCam uses a GX 3x4 view matrix. KartMtxPerspective uses the
     // live vertical FOV in degrees and the native viewport aspect.
     const float fov=LDF32(camera+0x148),aspect=LDF32(camera+0x168);
-    if (!(fov>1 && fov<179 && aspect>.5f && aspect<3)) return;
+    const float near_plane=LDF32(camera+0x150),far_plane=LDF32(camera+0x154);
+    if (!(fov>1 && fov<179 && aspect>.5f && aspect<3 &&
+          near_plane>0 && far_plane>near_plane)) return;
     const float cot=1.f/std::tan(fov*(3.14159265f/360.f));
     float view[3][4];
     for (unsigned r=0;r<3;r++) for (unsigned j=0;j<4;j++)
@@ -47,7 +50,27 @@ inline void project(CPU *,unsigned director,unsigned seat,unsigned count,unsigne
         // the focal length of the centered 1440x1080 play area.
         const float sx=960.f+720.f*cot*p[0]/(aspect*depth);
         const float sy=540.f-540.f*cot*p[1]/depth;
-        if (sx>=0 && sx<1920 && sy>=0 && sy<1080) out[i]={sx,sy,depth};
+        if (!(sx>=0 && sx<1920 && sy>=0 && sy<1080)) continue;
+
+        // Test the driver, not the floating label: a barrier can hide
+        // the entire kart even when the label would be above its top.
+        auto sample=[&](float y_offset) -> NetProbe {
+            const float dy=y_offset-height;
+            const float d=depth-dy*view[2][1];
+            if (!(d>near_plane && d<far_plane)) return {};
+            const float scale=540.f*cot/d;
+            const float tx=960.f+720.f*cot*(p[0]+dy*view[0][1])/(aspect*d);
+            const float ty=540.f-scale*(p[1]+dy*view[1][1]);
+            if (!(tx>=0 && tx<1920 && ty>=0 && ty<1080)) return {};
+            // Allow for the kart's own depth-writing surfaces in front
+            // of its center. Apply the tolerance before projecting Z.
+            const float front=std::max(near_plane+0.01f,d-155.f);
+            const float limit=(far_plane/(far_plane-near_plane))*(1.f-near_plane/front);
+            return {tx,ty,limit,std::clamp(scale*18.f,2.f,12.f)};
+        };
+        // Low barriers can cover the body while overhead beams hide
+        // only the head. Either visible region should keep the label.
+        out[i]={sx,sy,depth,sample(110.f),sample(180.f)};
     }
 }
 

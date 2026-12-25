@@ -24,7 +24,7 @@ static unsigned draw(OnlineView *v,NetTag *tags,int wide)
 int main(void)
 {
     OnlineView v={.phase=NET_RACE,.count=4,.mode=MODE_VS,.seat=1};
-    NetTag tags[8]={{960,540,1100},{960,540,300}};
+    NetTag tags[8]={{.x=960,.y=540,.depth=1100},{.x=960,.y=540,.depth=300}};
     for (unsigned i=0;i<8;i++) {
         v.players[i].level=1;
         snprintf(v.players[i].name,sizeof v.players[i].name,"Player %u",i+1);

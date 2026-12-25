@@ -288,12 +288,23 @@ int main(int argc,char **argv) {
     auto halfway=b.packed;
     edge(.5f);
     const auto original=b.packed;
-    assert(gl_render::submit(b,halfway.data()) && read()==255);
+    // The left side is a wall at Z=.5. Put two drivers behind it and
+    // one in front. Their elevated labels point elsewhere deliberately.
+    NetTag tags[8]{};
+    tags[1]={1500,300,800,{840,540,.75f,4},{}};
+    tags[3]={1500,300,800,{840,540,.25f,4},{}};
+    tags[7]={300,300,800,{840,540,.75f,4},{1080,540,.75f,4}};
+    assert(gl_render::submit(b,halfway.data(),false,tags) && read()==255);
+    // The midpoint only blocks the left-hand driver. The final EFB clear
+    // must leave the result available for all repeats of this image.
+    assert(gl_display_tag_mask()==0x88 && gl_display_tag_mask()==0x88);
     assert((pixels[w*h/2+w*9/16]&255)==0);
-    assert(gl_render::submit(b,nullptr,true) && read()==255);
+    assert(gl_render::submit(b,nullptr,true,tags) && read()==255);
+    assert(gl_display_tag_mask()==0x08);
     assert((pixels[w*h/2+w*9/16]&255)==255 && b.packed==original);
     auto expected=pixels;
     assert(gl_render::submit(b) && read()==255 && pixels==expected);
+    assert(gl_display_tag_mask()==255);
     // Copy red at depth 0.5 into the paired targets, then sample Z16.
     // Change formats on the same IDs and follow a single copy with a pair.
     {

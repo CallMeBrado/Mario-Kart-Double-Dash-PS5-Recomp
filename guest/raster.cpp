@@ -2,6 +2,7 @@
 // First-load GX backend. Accepts already transformed GameCube batches from
 // gcn-recomp. Keep EFB pixels in the runtime's RGBA byte order until scanout.
 #include "raster.h"
+#include "tag_depth.h"
 #include "tev.h"
 #include <algorithm>
 #include <deque>
@@ -951,7 +952,26 @@ static void plan_samples(const Batch &b) {
     columns.finish();
     rows.finish();
 }
-bool submit(const Batch& b, bool render, const Prepared *plan) {
+// Match the five GL depth probes. A single stray pixel at a fence edge
+// must not toggle the whole label. The compact renderer stores only the
+// rows and columns needed by scanout and intermediate copies.
+static bool driver_visible(const NetProbe &tag) {
+    float p[4];
+    if (!tags::probe(tag,w,original_w,p)) return false;
+    auto visible=[&](float dx,float dy) {
+        int x=clamp(int(p[0]*w+dx),0,w-1);
+        int y=clamp(h-1-int(p[1]*h+dy),0,h-1);
+        if (visible_only) {
+            x=min(columns.lower[x],columns.lower.back()-1);
+            y=min(rows.lower[y],rows.lower.back()-1);
+        }
+        return depth[y*w+x]>=p[2]*16777215.f;
+    };
+    float r=p[3]*w;
+    return visible(0,0)+visible(-r,0)+visible(r,0)+visible(0,-r)+visible(0,r)>=3;
+}
+
+bool submit(const Batch& b, bool render, const Prepared *plan, NetTag *labels) {
     for (auto &texture:b.new_textures) textures[texture->id]=texture;
     bool shown=false;
     scene_wide=wide_scene(b);
@@ -977,6 +997,9 @@ bool submit(const Batch& b, bool render, const Prepared *plan) {
                 break;
             }
             case CmdType::Present:
+                if (labels) for (int j=0;j<8;++j)
+                    if (labels[j].depth>0 && !driver_visible(labels[j].body) &&
+                        !driver_visible(labels[j].head)) labels[j].depth=0;
                 front_visible=visible_only;
                 front_wide=scene_wide;
                 front_panel=panel_start<i;

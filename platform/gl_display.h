@@ -13,6 +13,11 @@ int gl_display_refresh(void);
 void gl_display_picture(Picture picture);
 void gl_display_game(unsigned texture, int widescreen, int aa, int sharpness);
 void gl_display_overlay(const uint32_t *pixels, int x, int y, int w, int h);
+/* At GX present, before the EFB clear. Eight body probes then eight head
+ * probes (u, v, minimum depth, radius), bottom-up, radius in units of width.
+ * Pass NULL to disable occlusion. Only local captures read the bitmask. */
+void gl_display_tag_depth(unsigned depth_tex, const float probes[16][4]);
+unsigned gl_display_tag_mask(void);
 /* Top-down straight-alpha BGRA at stride 320, up to 320x64 pixels.
  * Place in 1920x1080 HUD coordinates after gl_display_game. */
 void gl_display_tag(const uint32_t *pixels, unsigned seat, int x, int y, int w, int h, int opacity);

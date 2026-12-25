@@ -268,6 +268,23 @@ static void test_readback(int height,bool widescreen) {
     assert(present(out.data(),1920)==widescreen);
     if (widescreen) assert(out.front()==0xff112233 && out.back()==0xff112233);
     assert(columns.lower.back()>output_w && rows.lower.back()>output_h);
+    // A wall in the upper left. Address the original depth samples even
+    // when texture copies add extra compact rows and columns. Check the
+    // centered play area separately from the widescreen extension.
+    for (int y=0;y<rows.lower[h/2];++y)
+        std::fill_n(depth.data()+y*w,columns.lower[w/2],8388608.f);
+    NetProbe tag{600,320,.75f,5};
+    assert(!driver_visible(tag));
+    tag.limit=.25f;
+    assert(driver_visible(tag));
+    tag.x=120;
+    assert(driver_visible(tag)==widescreen);
+    tag.x=600;
+    tag.y=860;
+    tag.limit=.002f;
+    assert(driver_visible(tag));
+    tag.limit=.75f;
+    assert(!driver_visible(tag));
     for (uint32_t p:textures.at(23)->levels[0]) assert(p==0x44332211);
     assert(textures.at(24)->id==24 && textures.at(23)->id==23);
     assert(textures.at(24)->levels==textures.at(23)->levels);

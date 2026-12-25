@@ -14,7 +14,12 @@ typedef struct {
 } NetPlan;
 /* Local camera data only. Pair it with the displayed GX frame, never
  * with the network input or simulation checksum. */
-typedef struct { float x,y,depth; } NetTag;
+/* HUD pixels, minimum visible GX depth and sampling radius. */
+typedef struct { float x,y,limit,radius; } NetProbe;
+typedef struct {
+    float x,y,depth;
+    NetProbe body,head;
+} NetTag;
 void net_tags(unsigned seed,const NetTag *tags);
 const NetTag *net_display_tags(unsigned seed);
 void net_menu(int here);

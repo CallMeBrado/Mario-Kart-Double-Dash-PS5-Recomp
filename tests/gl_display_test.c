@@ -3,6 +3,7 @@
 #include "ui.h"
 #include <glad/gl.h>
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -81,6 +82,79 @@ static void check_tags(GLuint tex,uint32_t *pixels,int h)
     }
     glReadPixels(90*h/1080,h-1-51*h/1080,1,1,GL_RGBA,GL_UNSIGNED_BYTE,&pixel);
     assert(pixel==0xff0000ff && glGetError()==GL_NO_ERROR);
+}
+
+static void check_tag_depth(GLuint tex,uint32_t *pixels,int h)
+{
+    const float depth[8][16]={[1][3]=.75f,[3][1]=.875f,[3][3]=.5f,[7][15]=1.f};
+    const float probes[16][4]={
+        {3.5f/16,3.5f/8,.5f,2.f/16}, // Center, left and down pass.
+        {3.5f/16,3.5f/8,.7f,2.f/16}, // Only left and down pass.
+        {3.5f/16,3.5f/8,.5f,0},
+        {1,1,0,0}, {0,0,.5f,0}, {NAN,1,.5f,0}, {1,1,.5f,INFINITY},
+        {1,1,1,2.f/16}, // Exactly three samples clamp to the top-right corner.
+        [8+4]={3.5f/16,3.5f/8,.5f,0} // Only the head clears the wall.
+    };
+    GLuint z,fbo,vao,sampler;
+    glGenTextures(1,&z);
+    glBindTexture(GL_TEXTURE_2D,z);
+    glTexImage2D(GL_TEXTURE_2D,0,GL_DEPTH_COMPONENT32F,16,8,0,GL_DEPTH_COMPONENT,GL_FLOAT,depth);
+    glGenFramebuffers(1,&fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER,fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_TEXTURE_2D,z,0);
+    glDrawBuffer(GL_NONE);
+    glReadBuffer(GL_NONE);
+    assert(glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE);
+    glGenVertexArrays(1,&vao);
+    glBindVertexArray(vao);
+    glGenSamplers(1,&sampler);
+    glBindSampler(0,sampler);
+    glBindTexture(GL_TEXTURE_2D,tex);
+    glActiveTexture(GL_TEXTURE1);
+    glEnable(GL_CLIP_DISTANCE4);
+    glEnable(GL_CLIP_DISTANCE5);
+    glColorMask(GL_FALSE,GL_FALSE,GL_FALSE,GL_TRUE);
+    PFNGLREADPIXELSPROC read=glReadPixels;
+    glReadPixels=NULL; // No readback in the normal draw path.
+    gl_display_tag_depth(z,probes);
+    GLint v;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&v);
+    assert((GLuint)v==fbo);
+    glGetIntegerv(GL_VERTEX_ARRAY_BINDING,&v);
+    assert((GLuint)v==vao);
+    glGetIntegerv(GL_ACTIVE_TEXTURE,&v);
+    assert(v==GL_TEXTURE1 && glIsEnabled(GL_CLIP_DISTANCE4) && glIsEnabled(GL_CLIP_DISTANCE5));
+    glActiveTexture(GL_TEXTURE0);
+    glGetIntegerv(GL_SAMPLER_BINDING,&v);
+    assert((GLuint)v==sampler);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D,&v);
+    assert((GLuint)v==tex);
+    glClearDepth(0.);
+    glClear(GL_DEPTH_BUFFER_BIT); // The visibility result must survive this.
+    glClearDepth(1.);
+    gl_display_game(tex,1,0,0);
+    for (int i=0;i<320*16;i++) pixels[i]=0xffff0000;
+    gl_display_tag(pixels,0,60,30,16,16,255);
+    gl_display_tag(pixels,1,90,30,16,16,255);
+    glReadPixels=read;
+    glPixelStorei(GL_PACK_SKIP_ROWS,5);
+    assert(gl_display_tag_mask()==0x95);
+    glGetIntegerv(GL_PACK_SKIP_ROWS,&v);
+    assert(v==5);
+    glPixelStorei(GL_PACK_SKIP_ROWS,0);
+    uint32_t pixel;
+    glReadPixels(66*h/1080,h-1-36*h/1080,1,1,GL_RGBA,GL_UNSIGNED_BYTE,&pixel);
+    assert(pixel==0xff0000ff);
+    glReadPixels(96*h/1080,h-1-36*h/1080,1,1,GL_RGBA,GL_UNSIGNED_BYTE,&pixel);
+    assert(pixel==0xffff0000);
+    gl_display_tag_depth(z,probes);
+    assert(!gl_display_tag_mask());
+    gl_display_tag_depth(0,NULL);
+    assert(gl_display_tag_mask()==255 && glGetError()==GL_NO_ERROR);
+    glDeleteSamplers(1,&sampler);
+    glDeleteVertexArrays(1,&vao);
+    glDeleteFramebuffers(1,&fbo);
+    glDeleteTextures(1,&z);
 }
 
 static void check_game_readback(GLuint tex,uint32_t *pixels)
@@ -189,6 +263,7 @@ int main(void)
         glBindTexture(GL_TEXTURE_2D,tex);
         const uint32_t rows[]={0xff0000ff,0xff0000ff,0xffff0000,0xffff0000};
         glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,2,2,0,GL_RGBA,GL_UNSIGNED_BYTE,rows);
+        check_tag_depth(tex,pixels,h);
         gl_display_game(tex,1,0,0);
         assert(gl_display_capture(pixels,1920,0));
         assert(pixels[0]==0xff0000ff && pixels[1920*1080-1]==0xffff0000);

@@ -29,6 +29,11 @@ static struct {
     GLuint tag_program,tag_texture;
     GLint tag_rect;
     TagAtlas *tags;
+    struct {
+        GLuint program,fbo,texture;
+        GLint probes,seat;
+        int active;
+    } visibility;
     void (GLAD_API_PTR *storage)(GLenum,GLsizei,GLenum,GLsizei,GLsizei);
     GLint mode,filter,picture;
     PictureFactors factors;
@@ -77,6 +82,35 @@ static const char fragment[] =
     "}"
     "color=vec4(mode==2?c.bgr:c,1);}";
 
+/* One fragment per seat, directly from the EFB before the game clears it.
+ * Work in texels so the vertical and horizontal samples have equal radii. */
+static const char depth_fragment[] =
+    "#version 330 core\n"
+    "uniform sampler2D img; uniform vec4 probes[16]; out float visible;"
+    "int passAt(vec2 pos,ivec2 size,float z){"
+    "ivec2 q=ivec2(clamp(pos,vec2(0.),vec2(size)-1.));"
+    "return int(texelFetch(img,q,0).r>=z);}"
+    "bool exposed(vec4 p){"
+    "if(any(isnan(p))||any(isinf(p))||p.z<=0.||p.z>1.||p.w<0.)return false;"
+    "ivec2 size=textureSize(img,0);"
+    "vec2 center=clamp(p.xy,0.,1.)*vec2(size);"
+    "vec2 r=vec2(min(p.w,1.)*float(size.x),0.);"
+    "int count=passAt(center,size,p.z)+passAt(center-r,size,p.z)+passAt(center+r,size,p.z)"
+    "+passAt(center-r.yx,size,p.z)+passAt(center+r.yx,size,p.z);"
+    "return count>=3;}"
+    "void main(){int seat=int(gl_FragCoord.x);"
+    "visible=float(exposed(probes[seat])||exposed(probes[seat+8]));}";
+
+/* Collapse an occluded label before rasterization. No frame readback. */
+static const char tag_vertex[] =
+    "#version 330 core\n"
+    "uniform sampler2D visibility; uniform int seat; out vec2 uv;"
+    "void main(){"
+    "uv=vec2((gl_VertexID<<1)&2,gl_VertexID&2);"
+    "gl_Position=vec4(2.*uv-1.,0.,1.);"
+    "if(seat>=0 && texelFetch(visibility,ivec2(seat,0),0).r<.5)"
+    "gl_Position=vec4(2.,2.,0.,1.);}";
+
 /* Restrict linear filtering to texel centers inside the occupied portion
  * of this seat's slot. Adjacent slots and stale text must never bleed in. */
 static const char tag_fragment[] =
@@ -87,10 +121,10 @@ static const char tag_fragment[] =
     "p.y+=tag.z;"
     "color=texture(img,p/vec2(textureSize(img,0))).bgra*tag.w;}";
 
-static int link_program(GLuint *out,const char *source)
+static int link_program(GLuint *out,const char *vs,const char *fs)
 {
     *out=glCreateProgram();
-    const char *code[]={vertex,source};
+    const char *code[]={vs,fs};
     GLint ok=0;
     for (int i=0;i<2;++i) {
         GLuint sh=glCreateShader(i ? GL_FRAGMENT_SHADER : GL_VERTEX_SHADER);
@@ -114,7 +148,24 @@ static int link_program(GLuint *out,const char *source)
 
 static int program(void)
 {
-    if (!link_program(&g.program,fragment) || !link_program(&g.tag_program,tag_fragment)) return 0;
+    if (!link_program(&g.program,vertex,fragment) ||
+        !link_program(&g.tag_program,tag_vertex,tag_fragment) ||
+        !link_program(&g.visibility.program,vertex,depth_fragment)) return 0;
+    g.visibility.probes=glGetUniformLocation(g.visibility.program,"probes[0]");
+    g.visibility.seat=glGetUniformLocation(g.tag_program,"seat");
+    glUseProgram(g.tag_program);
+    glUniform1i(glGetUniformLocation(g.tag_program,"visibility"),1);
+    glUseProgram(0);
+    glGenTextures(1,&g.visibility.texture);
+    glBindTexture(GL_TEXTURE_2D,g.visibility.texture);
+    glTexImage2D(GL_TEXTURE_2D,0,GL_R8,TAG_SEATS,1,0,GL_RED,GL_UNSIGNED_BYTE,NULL);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+    glGenFramebuffers(1,&g.visibility.fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER,g.visibility.fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,g.visibility.texture,0);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE) return 0;
+    glBindFramebuffer(GL_FRAMEBUFFER,0);
     g.tag_rect=glGetUniformLocation(g.tag_program,"tag");
     g.tags=calloc(1,sizeof *g.tags);
     if (g.tags) {
@@ -319,6 +370,79 @@ void gl_display_overlay(const uint32_t *pixels,int x,int y,int w,int h)
     glBindSampler(0,0);
 }
 
+void gl_display_tag_depth(unsigned depth_tex,const float probes[16][4])
+{
+    g.visibility.active=0;
+    if (!g.ready || !probes || !depth_tex) return;
+
+    /* GX still owns the context at present. In particular its vertex array,
+     * clip distances and color mask must survive the visibility pass. */
+    static const GLenum caps[]={GL_SCISSOR_TEST,GL_DEPTH_TEST,GL_CULL_FACE,GL_BLEND,
+                                GL_COLOR_LOGIC_OP,GL_CLIP_DISTANCE4,GL_CLIP_DISTANCE5};
+    enum { N=sizeof caps/sizeof *caps };
+    GLboolean enabled[N],color[4];
+    GLint fbo,viewport[4],shader,vao,active,texture,sampler;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&fbo);
+    glGetIntegerv(GL_VIEWPORT,viewport);
+    glGetIntegerv(GL_CURRENT_PROGRAM,&shader);
+    glGetIntegerv(GL_VERTEX_ARRAY_BINDING,&vao);
+    glGetIntegerv(GL_ACTIVE_TEXTURE,&active);
+    glActiveTexture(GL_TEXTURE0);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D,&texture);
+    glGetIntegerv(GL_SAMPLER_BINDING,&sampler);
+    glGetBooleanv(GL_COLOR_WRITEMASK,color);
+    for (int i=0;i<N;i++) {
+        enabled[i]=glIsEnabled(caps[i]);
+        if (enabled[i]) glDisable(caps[i]);
+    }
+    glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER,g.visibility.fbo);
+    glViewport(0,0,TAG_SEATS,1);
+    glUseProgram(g.visibility.program);
+    glBindVertexArray(g.vao);
+    glBindTexture(GL_TEXTURE_2D,depth_tex);
+    glBindSampler(0,g.linear);
+    glUniform4fv(g.visibility.probes,TAG_SEATS*2,probes[0]);
+    glDrawArrays(GL_TRIANGLES,0,3);
+    g.visibility.active=1;
+
+    glBindSampler(0,sampler);
+    glBindTexture(GL_TEXTURE_2D,texture);
+    glActiveTexture(active);
+    glBindVertexArray(vao);
+    glUseProgram(shader);
+    glViewport(viewport[0],viewport[1],viewport[2],viewport[3]);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER,fbo);
+    glColorMask(color[0],color[1],color[2],color[3]);
+    for (int i=0;i<N;i++) if (enabled[i]) glEnable(caps[i]);
+}
+
+unsigned gl_display_tag_mask(void)
+{
+    if (!g.visibility.active) return 255;
+    GLint fbo,pack,row,skip_x,skip_y;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&fbo);
+    glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING,&pack);
+    glGetIntegerv(GL_PACK_ROW_LENGTH,&row);
+    glGetIntegerv(GL_PACK_SKIP_PIXELS,&skip_x);
+    glGetIntegerv(GL_PACK_SKIP_ROWS,&skip_y);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,g.visibility.fbo);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER,0);
+    glPixelStorei(GL_PACK_ROW_LENGTH,0);
+    glPixelStorei(GL_PACK_SKIP_PIXELS,0);
+    glPixelStorei(GL_PACK_SKIP_ROWS,0);
+    uint8_t pixels[TAG_SEATS]={0};
+    glReadPixels(0,0,TAG_SEATS,1,GL_RED,GL_UNSIGNED_BYTE,pixels);
+    glPixelStorei(GL_PACK_ROW_LENGTH,row);
+    glPixelStorei(GL_PACK_SKIP_PIXELS,skip_x);
+    glPixelStorei(GL_PACK_SKIP_ROWS,skip_y);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER,pack);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,fbo);
+    unsigned mask=0;
+    for (int i=0;i<TAG_SEATS;i++) if (pixels[i]) mask|=1u<<i;
+    return mask;
+}
+
 static void upload_tag(const uint32_t *pixels,unsigned seat,int w,int h)
 {
     TagAtlas *a=g.tags;
@@ -381,7 +505,14 @@ void gl_display_tag(const uint32_t *pixels,unsigned seat,int x,int y,int w,int h
     glBindTexture(GL_TEXTURE_2D,g.tag_texture);
     upload_tag(pixels,seat,w,h);
     glBindSampler(0,g.linear);
+    GLint visibility_tex,visibility_sampler;
+    glActiveTexture(GL_TEXTURE1);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D,&visibility_tex);
+    glGetIntegerv(GL_SAMPLER_BINDING,&visibility_sampler);
+    glBindTexture(GL_TEXTURE_2D,g.visibility.texture);
+    glBindSampler(1,0);
     glUseProgram(g.tag_program);
+    glUniform1i(g.visibility.seat,g.visibility.active ? (int)seat : -1);
     glUniform4f(g.tag_rect,w,h,seat*TAG_H,opacity/255.f);
     glEnable(GL_BLEND);
     glBlendEquation(GL_FUNC_ADD);
@@ -396,6 +527,9 @@ void gl_display_tag(const uint32_t *pixels,unsigned seat,int x,int y,int w,int h
     glBlendEquationSeparate(eq_rgb,eq_a);
     if (!blend) glDisable(GL_BLEND);
     glUseProgram(shader);
+    glBindSampler(1,visibility_sampler);
+    glBindTexture(GL_TEXTURE_2D,visibility_tex);
+    glActiveTexture(GL_TEXTURE0);
     glBindSampler(0,sampler);
     glBindTexture(GL_TEXTURE_2D,texture);
     glActiveTexture(active);

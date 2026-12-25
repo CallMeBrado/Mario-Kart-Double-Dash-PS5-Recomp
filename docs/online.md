@@ -22,8 +22,9 @@ stars. **YOU** marks your kart. A gold background marks the Shine holder.
 
 In races and battles, nearby opponents have a translucent nameplate with
 their display name and level. Labels fade with distance and prioritize the
-nearest drivers when karts bunch up. Your own kart and CPU replacements
-have no label. Each console places the labels using its own camera.
+nearest drivers when karts bunch up. Each console checks the view from
+its own camera. A wall hides a nameplate when it blocks both the driver's
+head and body. Your own kart and CPU replacements have no label.
 
 ## Join a match
 

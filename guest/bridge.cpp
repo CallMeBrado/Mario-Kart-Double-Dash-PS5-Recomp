@@ -75,6 +75,34 @@ const NetTag *net_display_tags(unsigned seed) {
     return seed && display_tags.seed==seed ? display_tags.points : nullptr;
 }
 
+// Compute the label and its depth probe before the matching GX submission.
+// Repeated images retain both the previous positions and visibility.
+static TagFrame for_display(TagFrame next,bool midpoint) {
+    if (midpoint && next.seed && next.seed==display_tags.seed) {
+        for (int i=0;i<8;i++) {
+            const auto &a=display_tags.points[i];
+            auto &b=next.points[i];
+            float dx=b.x-a.x,dy=b.y-a.y;
+            // Never sweep an old label across a camera cut or respawn.
+            if (a.depth>0 && b.depth>0 && dx*dx+dy*dy<200*200) {
+                b.x=(a.x+b.x)*.5f;
+                b.y=(a.y+b.y)*.5f;
+                b.depth=(a.depth+b.depth)*.5f;
+                auto blend=[](NetProbe old,NetProbe &now) {
+                    if (old.limit<=0 || now.limit<=0) return;
+                    now.x=(old.x+now.x)*.5f;
+                    now.y=(old.y+now.y)*.5f;
+                    now.limit=(old.limit+now.limit)*.5f;
+                    now.radius=(old.radius+now.radius)*.5f;
+                };
+                blend(a.body,b.body);
+                blend(a.head,b.head);
+            }
+        }
+    }
+    return next;
+}
+
 // The GX queue has a one-frame bound. Drain it independently of the
 // software renderer, retaining only the most recent set of geometry and
 // coalescing texture creation/deletion by id. A slow frame must never
@@ -318,6 +346,8 @@ FrameLayout guest_update(const AppPad pads[4], uint32_t *pixels, int stride, int
     const auto ready=now ? now() : 0;
     last_work.hd_bytes=0;
     bool submitted=false;
+    TagFrame labels=for_display(feed.draw_tags,midpoint);
+    NetTag *points=labels.seed ? labels.points : nullptr;
 #ifdef MKDD_OPENGL
     if (gpu) {
         // Drip new blocks on each display refresh. The endpoint samples
@@ -332,7 +362,7 @@ FrameLayout guest_update(const AppPad pads[4], uint32_t *pixels, int stride, int
             last_work.hd_failed=stats.failed;
             last_work.hd_us=unsigned(now()-ready);
         }
-        submitted=batch && gl_render::submit(*batch,midpoint ? feed.draw_mid.packed.data() : nullptr,endpoint);
+        submitted=batch && gl_render::submit(*batch,midpoint ? feed.draw_mid.packed.data() : nullptr,endpoint,points);
         if (now) {
             auto stats=batch ? gl_render::stats() : gl_render::FrameStats{};
             last_work.gl_draws=stats.draws;
@@ -349,22 +379,10 @@ FrameLayout guest_update(const AppPad pads[4], uint32_t *pixels, int stride, int
 #endif
     if (batch) {
         last_work.hd_bytes=unsigned(hd::apply(*batch,last_work.wide));
-        submitted=raster::submit(*batch,true,feed.render_plan.get());
+        submitted=raster::submit(*batch,true,feed.render_plan.get(),points);
     }
     if (submitted) {
-        const auto &next=feed.draw_tags;
-        if (midpoint && next.seed && next.seed==display_tags.seed) {
-            for (int i=0;i<8;i++) {
-                auto &p=display_tags.points[i];
-                const auto &q=next.points[i];
-                float dx=q.x-p.x,dy=q.y-p.y;
-                // Never sweep an old label across a camera cut or respawn.
-                if (p.depth>0 && q.depth>0 && dx*dx+dy*dy<200*200) {
-                    p.x+=dx*.5f; p.y+=dy*.5f;
-                    p.depth=(p.depth+q.depth)*.5f;
-                } else p=q;
-            }
-        } else display_tags=next;
+        display_tags=labels;
         if (midpoint) ++interpolated;
         else ++frames;
         last_work.commands=unsigned(batch->cmds.size());
