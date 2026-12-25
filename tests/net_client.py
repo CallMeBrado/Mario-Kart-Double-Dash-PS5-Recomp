@@ -35,14 +35,14 @@ async def handoff(root, relay):
     async with await asyncio.start_server(relay.client, "127.0.0.1", 0, limit=128) as listener:
         peer, writer = await asyncio.open_connection(*listener.sockets[0].getsockname())
         try:
-            writer.write(b"HELLO 4 00000000000000000000000000000000 First 8 1 2 3\n")
+            writer.write(b"HELLO 7 00000000000000000000000000000000 4669727374 8 1 2 3 3\n")
             state = await peer.readline()
             assert state.startswith(b"STATE 2 0 0 8 1 ")
             fourth = state.split()[11]
             client = asyncio.create_task(run_clients(root, relay.client, [1], 3))
             try:
                 assert (await peer.readline()).startswith(b"STATE 2 60 0 8 2 ")
-                assert (await peer.readline()).endswith(b"Racer0000001 1 0 4 7 8 0\n")
+                assert (await peer.readline()).endswith(b"526163657230303030303031 1 0 4 7 8 0\n")
                 room, = relay.rooms
                 room.deadline = -1
                 room.heartbeat()

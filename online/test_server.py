@@ -8,7 +8,38 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from server import Invalid, Relay, selected_team
+from server import HOLD_TICKS, MAX_AHEAD, MAX_RESERVE, STALL_SECONDS, Invalid, Player, Relay, selected_team
+
+
+class BufferTest(unittest.TestCase):
+    def test_underflow_and_recovery(self):
+        p = Player(None)
+        p.pads.append(51)
+        self.assertEqual(p.sample(29), 51)
+        for tick in range(30, 30+HOLD_TICKS):
+            self.assertEqual(p.sample(tick), 51)
+        self.assertEqual(p.sample(30+HOLD_TICKS), 0)
+        self.assertEqual(p.reserve, 1)
+        p.pads.append(22)
+        self.assertEqual(p.sample(37), 0)
+        p.pads.append(23)
+        self.assertEqual(p.sample(38), 22)
+        for tick in range(39, 160):
+            p.pads.append(3)
+            p.sample(tick)
+        self.assertEqual(p.reserve, 0)
+
+    def test_bounded_reserve_and_button_edges(self):
+        p = Player(None)
+        for tick in range(60, 450, 30):
+            p.pads.clear()
+            p.sample(tick)
+            p.pads.extend([42] * (MAX_RESERVE+1))
+            self.assertEqual(p.sample(tick+1), 42)
+        self.assertEqual(p.reserve, MAX_RESERVE)
+        p.pads.clear()
+        p.pads.extend([1, 5, 1, 1, 1, 1, 1, 1])
+        self.assertEqual([p.sample(t) for t in (451, 452, 453)], [1, 5, 1])
 
 
 class MatchTest(unittest.IsolatedAsyncioTestCase):
@@ -592,6 +623,69 @@ class MatchTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(room.tick, 2)
         a[1].close()
         await self.until(lambda: not self.relay.rooms)
+        self.assertFalse(self.db.execute("SELECT * FROM profiles").fetchall())
+
+    async def paced_pair(self):
+        peers = []
+        for i in range(2):
+            peers.append(await self.join(i, 2, 7, (7, 8, 0, 3), f"P{i}".encode().hex()))
+            for p in peers:
+                await self.state(p, 2, [(7, 8, 0)]*len(peers))
+        for i in range(2):
+            self.send(peers[i], "VOTE 2")
+            for p in peers:
+                await self.state(p, 2+i, [(7, 8, 0)]*2)
+        for p in peers:
+            self.send(p, "READY")
+        for p in peers:
+            await self.state(p, 4, [(7, 8, 0)]*2)
+        room, = self.relay.rooms
+        self.assertEqual(room.protocol, 7)
+        return *peers, room
+
+    async def test_paced_gap_is_authoritative(self):
+        a, b, room = await self.paced_pair()
+        # Freeze just this clock and drive it manually for precise boundary checks.
+        room.stop_clock()
+        room.pad(room.players[0], 0, 11)
+        room.pad(room.players[1], 0, 12)
+        for tick in range(4):
+            if tick:
+                room.pad(room.players[0], tick, tick+11)
+            if tick == 3:
+                room.pad(room.players[1], 1, 22)
+            room.advance()
+            room.stop_clock()
+            for p in (a, b):
+                self.assertEqual(await self.read(p), f"FRAME {tick} {tick+11} {22 if tick == 3 else 12}")
+        with self.assertRaises(Invalid):
+            room.pad(room.players[1], 1, 99)
+        with self.assertRaises(Invalid):
+            room.pad(room.players[1], room.tick+MAX_AHEAD, 99)
+        room.players[1].last_input -= STALL_SECONDS+0.1
+        room.pad(room.players[0], 4, 18)
+        room.advance()
+        room.stop_clock()
+        self.assertEqual(await self.read(a), "BOT 4 1")
+        await self.state(a, 4, [(7, 8, 0)]*2)
+        self.assertEqual(await self.read(a), "FRAME 4 18 0")
+        self.assertEqual(await self.read(b), "")
+        self.send(a, "FINISH 0")
+        await self.state(a, 5, [(7, 8, 0)]*2)
+        self.assertIsNone(room.timer)
+
+    async def test_one_silent_peer_does_not_block_clock(self):
+        a, b, room = await self.paced_pair()
+        for i in range(8):
+            self.send(a, f"PAD {i} 10")
+            first, second = await asyncio.gather(self.read(a), self.read(b))
+            self.assertEqual(first, second)
+            self.assertTrue(first.startswith(f"FRAME {i} "))
+        self.assertFalse(room.players[1].cpu)
+        self.send(a, "SYNC 6 101")
+        self.send(b, "SYNC 6 102")
+        await self.until(lambda: not room.phase)
+        self.assertIsNone(room.timer)
         self.assertFalse(self.db.execute("SELECT * FROM profiles").fetchall())
 
     async def test_timeout_vote_then_loading_timeout(self):

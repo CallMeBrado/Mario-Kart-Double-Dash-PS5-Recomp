@@ -66,7 +66,11 @@ over a disconnected player's team and kart. VS uses the game's computer
 driver. Battle bots chase the nearest rival or the Shine and try to evade
 pursuers while carrying it. A match can continue with one human player.
 A relay outage or a detected simulation mismatch ends online
-play. A frozen client can briefly stall the match until the relay detects it.
+play. A clean disconnect triggers immediate CPU takeover. On a short
+interruption, the relay holds the player's last controls for up to six
+ticks, then lets the kart coast. After 950 ms without controller samples,
+the relay assigns that seat to a CPU on the next tick. All consoles use
+the same cutover tick. The disconnected player must join another match.
 
 The relay waits for all remaining clients to agree on the winner. VS and
 battles share the same level and XP. Each connected player earns 25 XP and
@@ -97,11 +101,10 @@ the value from the relay, which remains the authority for XP.
 
 ## Host with Docker and Nginx Proxy Manager
 
-Update the relay before distributing a new client. Relay version 6 adds
-Battle Mode. VS keeps protocol 5 and can share a room with protocol 4 clients.
-Older clients see names shortened to 12 characters with unsupported
-characters replaced by underscores. Version 3 clients with fixed teams
-remain in separate rooms. All versions use the same profile database.
+Update the relay before distributing a new client. Version 7 uses a
+server clock for both VS and Battle Mode. Friends should all use the
+updated build. The server still accepts versions 3–6 in separate legacy
+rooms that wait for each player's inputs. All versions share the XP database.
 The relay validates the mode, team IDs and kart classes. The console checks
 unlocks locally and sends the chosen team IDs when joining.
 
@@ -210,9 +213,19 @@ test environment and run `python3 -B online/test_gateway.py` and
 second test uses OpenSSL to create short-lived local certificates and
 checks that both wrong-host and untrusted certificates are rejected.
 
-The relay sends frame inputs in slot order. The game schedules two neutral
-ticks initially and waits for missing input on the simulation thread.
-Display interpolation and the rendering resolution are independent. The
+The relay starts when each player sends their first sample, allowing up
+to 150 ms after the grid is ready. It sends one common set of controls in
+seat order at 59.94 ticks per second. Late samples cannot rewrite frames
+that have already been sent. Each seat buffers recent controls separately.
+After repeated gaps, the relay builds a reserve of up to three samples for
+that player, then trims it as delivery stabilizes.
+
+Clients start with two neutral inputs and buffer incoming frames to
+absorb jitter. A console that falls behind can shorten its own sleeps by
+up to 2 ms per tick to catch up without dropping physics steps. The local
+view can still pause during a long interruption. A client that exhausts
+the 96-frame history leaves the match. Display interpolation and the
+rendering resolution are independent. The
 client checks kart positions and ranks every 30 simulation steps, along
 with laps in VS or scores in Battle Mode.
 
@@ -236,9 +249,9 @@ to check CPU takeover. These short tests cover match starts and handoffs.
 
 Run `python3 -B tests/relay_load.py --soak 120` with the gateway dependencies
 installed. It starts a separate gateway on loopback with a temporary database.
-It fills 1, 4, 6 and 8 simultaneous VS rooms, verifies that the 65th client
+It fills 1, 4, 6, 8 and 16 simultaneous VS rooms, verifies that the 129th client
 gets HTTP 503 and checks frame order, room isolation and XP at the finish.
-The 64-client limit includes clients in voting, loading and results.
+The 128-client limit includes clients in voting, loading and results.
 
 To run on a Docker host without exposing a port or touching the live database,
 use the local server image and pass the script over stdin from the project root.
@@ -247,13 +260,14 @@ use the local server image and pass the script over stdin from the project root.
 docker run --rm --pull never --network none --read-only --cap-drop ALL \
   --security-opt no-new-privileges --memory 512m --cpus 3 \
   --tmpfs /data:rw,uid=10001,gid=10001,size=16m \
-  --entrypoint python -i kart-server:6 -B - --soak 120 < tests/relay_load.py
+  --entrypoint python -i kart-server:7 -B - --soak 120 < tests/relay_load.py
 ```
 
 Use `--headroom` for a 16–40 room sweep or `--headroom --hold 24 --soak 120`
 for one longer run. These options raise the limit to 320 only in a temporary
 copy. Each room uses eight simulated clients sending 60 inputs per second.
-The JSON reports input-to-frame latency, gaps between frames, simulation
+The JSON reports input-to-frame latency including the scheduled wait for
+the input's turn, gaps between frames, simulation
 throughput and gateway CPU as a percentage of one core. CPU and memory
 readings require Linux. The test excludes game rendering, internet transit,
 TLS and reverse proxy overhead.

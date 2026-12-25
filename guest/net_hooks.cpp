@@ -7,6 +7,8 @@
 #include "nameplates.h"
 #include <initializer_list>
 
+void online_trim_sleep(unsigned us);
+
 // Only the GM4E01 game thread touches guest memory. Native VS and battle
 // logic still handle every kart, collision, item and score.
 namespace {
@@ -303,6 +305,7 @@ void __wrap_fn_801D1410(CPU *c) {
         mem_r32(0x80352808+4*i)==c->r[3]) {
         if (!i) {
             if (!net_input(mem_r16(c->r[4]) & 0xff7f,run.frame)) run.grid=false;
+            if (run.grid) online_trim_sleep(net_trim_us());
             const unsigned cpus=net_cpus();
             // The game creates a RivalKart for each racer. Switch the
             // body's control flags before any pad for this tick expands.

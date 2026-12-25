@@ -29,6 +29,7 @@ int net_plan(NetPlan *plan);
 void net_fail(const char *reason);
 int net_grid(void);
 int net_input(uint16_t local, uint16_t frame[8]);
+unsigned net_trim_us(void);
 unsigned net_cpus(void);
 void net_check(unsigned state);
 void net_countdown(unsigned seconds);

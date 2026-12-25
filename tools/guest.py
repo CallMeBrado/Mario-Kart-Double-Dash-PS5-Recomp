@@ -158,6 +158,24 @@ def card_device(out):
     return path
 
 
+def paced_runtime(out):
+    # Give the game thread a way to shorten real-time sleeps while draining
+    # confirmed network frames. Leave virtual time and event order alone.
+    source = (RT / "cpu.cpp").read_text(encoding="utf-8")
+    if "static int64_t g_pace_offset_ns;" not in source:
+        raise SystemExit("Unexpected pacer in pinned runtime")
+    source += """
+void online_trim_sleep(unsigned us) {
+    if (g_virtual_clock && g_time_scale == 1.0 && us > 0 && us <= 2000)
+        g_pace_offset_ns += int64_t(us)*1000;
+}
+"""
+    path = out / "cpu.cpp"
+    if not path.exists() or path.read_bytes() != source.encode():
+        path.write_bytes(source.encode())
+    return path
+
+
 def compile_guest(target, jobs, config, opengl=False):
     import embed_controller
     controller = embed_controller.prepare()
@@ -189,7 +207,8 @@ def compile_guest(target, jobs, config, opengl=False):
         raise SystemExit("Run prepare first")
     texture = out / "gx" / "texture.cpp"
     run(sys.executable, "-B", "tools/texture_patch.py", texture)
-    overrides = {RT / "gx/texture.cpp": texture, RT / "hw/memcard.cpp": card_device(out)}
+    overrides = {RT / "gx/texture.cpp": texture, RT / "hw/memcard.cpp": card_device(out),
+                 RT / "cpu.cpp": paced_runtime(out)}
     units += [overrides.get(p,p) for p in sorted(RT.rglob("*.cpp")) if p.stem not in skip]
     units += sorted(p for p in Path("guest").glob("*.cpp") if not p.name.startswith("gl_"))
     graphics = []

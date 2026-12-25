@@ -16,8 +16,9 @@
 #include <time.h>
 #include <unistd.h>
 
-/* One TCP worker per match. No socket work or display clock in the
- * simulation. At most two future controller samples are in flight. */
+/* One TCP worker per match. Keep enough ordered history for recovery
+ * after a short transport stall, independent of the normal input delay. */
+enum { HISTORY=96, MAX_RESERVE=3 };
 static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
 static _Atomic unsigned ports,at_menu,cpus;
 static _Atomic bool cancelled;
@@ -30,7 +31,8 @@ static struct {
     char hostname[128];
     char sends[1024];
     unsigned length,received,consumed,sent;
-    uint16_t frames[8][8];
+    unsigned reserve,last_starved,trim_us;
+    uint16_t frames[HISTORY][8];
     unsigned cpu_tick[8];
     bool ready,finished;
 } linkup;
@@ -143,11 +145,15 @@ static bool message(char *line) {
     if (!strcmp(v[0],"FRAME")) {
         unsigned tick;
         if (old->phase!=NET_RACE || n!=old->size+2 || !number(v[1],UINT32_MAX,&tick) ||
-            tick!=linkup.received || tick>=linkup.sent || tick-linkup.consumed>=8) return false;
+            tick!=linkup.received) return false;
+        if (!linkup.finished && tick-linkup.consumed>=HISTORY) {
+            fail("This console fell too far behind the race.");
+            return true;
+        }
         for (unsigned i=0;i<old->size;i++) {
             unsigned packed;
             if (!number(v[2+i],65535,&packed)) return false;
-            linkup.frames[tick%8][i]=(uint16_t)(packed & 0xff7f);
+            if (!linkup.finished) linkup.frames[tick%HISTORY][i]=(uint16_t)(packed & 0xff7f);
         }
         linkup.received++;
         return true;
@@ -385,16 +391,11 @@ int net_open(const NetProfile *p,unsigned size) {
             encoded[2*i]=hex_digits[ch>>4];
             encoded[2*i+1]=hex_digits[ch&15];
         }
-        // VS stays on protocol 5. Battle clients also verify the echoed
-        // rule set on each roster update.
-        if (battle_mode(mode))
-            linkup.length=snprintf(linkup.sends,sizeof linkup.sends,
-                                   "HELLO 6 %s %s %u %u %u %u %u\n",p->key,encoded,size,
-                                   p->team.front,p->team.rear,p->team.kart,mode);
-        else
-            linkup.length=snprintf(linkup.sends,sizeof linkup.sends,
-                                   "HELLO 5 %s %s %u %u %u %u\n",p->key,encoded,size,
-                                   p->team.front,p->team.rear,p->team.kart);
+        // Protocol 7 receives authoritative frames even when this player's
+        // own control samples arrive too late for their original tick.
+        linkup.length=snprintf(linkup.sends,sizeof linkup.sends,
+                               "HELLO 7 %s %s %u %u %u %u %u\n",p->key,encoded,size,
+                               p->team.front,p->team.rear,p->team.kart,mode);
         linkup.view.mode=mode;
         linkup.selected=p->team;
         linkup.view.players[0].team=p->team;
@@ -438,10 +439,10 @@ int net_plan(NetPlan *plan) {
 
 // Only the guest thread waits, at the grid or when its input buffer runs dry.
 // The display thread remains available for disconnect and timeout messages.
-static bool await_frame(bool grid) {
+static bool await_frame(bool grid,unsigned needed) {
     uint64_t until=millis()+(grid ? 10000 : 3000);
     while ((grid && linkup.view.phase==NET_LOAD) ||
-           (!grid && linkup.view.phase==NET_RACE && linkup.received==linkup.consumed)) {
+           (!grid && linkup.view.phase==NET_RACE && linkup.received-linkup.consumed<needed)) {
         if (millis()>=until) {
             fail("Timed out waiting for the other racers.");
             return false;
@@ -460,23 +461,45 @@ int net_grid(void) {
     if (linkup.view.phase==NET_LOAD && !linkup.ready) {
         linkup.ready=true;
         enqueue("READY\n",0,0);
-        ready=await_frame(true);
+        ready=await_frame(true,0);
+        linkup.reserve=1;
         if (ready) for (int i=0;i<2;i++) enqueue("PAD %u 0\n",linkup.sent++,0);
     }
     pthread_mutex_unlock(&lock);
     return ready;
 }
 
+unsigned net_trim_us(void) {
+    pthread_mutex_lock(&lock);
+    unsigned trim=linkup.trim_us;
+    pthread_mutex_unlock(&lock);
+    return trim;
+}
+
 int net_input(uint16_t local,uint16_t frame[8]) {
     pthread_mutex_lock(&lock);
     if (linkup.view.phase==NET_RACE) enqueue("PAD %u %u\n",linkup.sent++,local);
-    bool ok=await_frame(false);
+    // Bank a spare frame on entry. If the queue drains, refill with a
+    // little more protection against jitter. Ease back after two calm seconds.
+    bool empty=linkup.received==linkup.consumed;
+    unsigned calm=linkup.consumed-linkup.last_starved;
+    if (empty && linkup.consumed) {
+        if (calm>=15 && linkup.reserve<MAX_RESERVE) ++linkup.reserve;
+        linkup.last_starved=linkup.consumed;
+    } else if (calm>=120 && linkup.reserve>1) {
+        --linkup.reserve;
+        linkup.last_starved=linkup.consumed;
+    }
+    bool ok=await_frame(false,empty || !linkup.consumed ? 1+linkup.reserve : 1);
     if (ok) {
         unsigned mask=linkup.view.cpu_mask;
         for (unsigned i=0;i<linkup.view.size;i++)
             if (linkup.cpu_tick[i]>linkup.consumed) mask&=~(1u<<i);
         cpus=mask;
-        memcpy(frame,linkup.frames[linkup.consumed++%8],sizeof linkup.frames[0]);
+        memcpy(frame,linkup.frames[linkup.consumed++%HISTORY],sizeof linkup.frames[0]);
+        unsigned queued=linkup.received-linkup.consumed;
+        linkup.trim_us=queued>linkup.reserve+4 ? 2000 :
+                       queued>linkup.reserve+1 ? 750 : 0;
     }
     pthread_mutex_unlock(&lock);
     return ok;

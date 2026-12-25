@@ -144,7 +144,7 @@ int main(int argc, char **argv)
         for (unsigned i=0;i<size;i++) assert(same_team(plan.teams[i],view.players[i].team));
         assert(net_grid());
         net_check(plan.seed);
-        /* Two neutral ticks, then wrap the eight-frame queue several times.
+        /* Two neutral ticks, then advance through the buffered stream.
          * Set the forbidden pause bit on every input and check it is stripped. */
         for (unsigned t = 0; t < 32; ++t) {
             uint16_t inputs[8];

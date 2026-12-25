@@ -27,11 +27,16 @@ def percent(values, fraction):
     return round(sorted(values)[math.ceil(len(values)*fraction)-1], 2)
 
 
-async def message(ws, keyword, phase=None):
+async def message(ws, keyword, phase=None, next_frame=None):
     while True:
         line = (await asyncio.wait_for(ws.recv(), 4)).decode().strip().split()
         if line[0] == keyword and (phase is None or int(line[1]) == phase):
             return line
+        # The room clock continues until the last FINISH arrives. Still
+        # enforce ordering for frames crossing the results broadcast.
+        if next_frame is not None and line[:2] == ["FRAME", str(next_frame)] and len(line) == 10:
+            next_frame += 1
+            continue
         if line[0] != "STATE" or (phase is not None and int(line[1]) > phase):
             raise RuntimeError(f"Unexpected {line[0]} while waiting for {keyword} {phase}")
 
@@ -41,7 +46,7 @@ async def join(stack, address, group):
         ws = await stack.enter_async_context(connect(address, proxy=None, compression=None,
                                                      open_timeout=3, close_timeout=1))
         name = f"Test{group:02d}{i}".encode().hex()
-        await ws.send(f"HELLO 5 {secrets.token_hex(16)} {name} 8 7 8 0\n".encode())
+        await ws.send(f"HELLO 7 {secrets.token_hex(16)} {name} 8 7 8 0 3\n".encode())
         await message(ws, "STATE", 2)
         await ws.send(b"VOTE 1\n")
         load = await message(ws, "STATE", 3)
@@ -59,10 +64,10 @@ async def run_player(ws, group, seat, start, ticks, expected):
     pending = []
     window = asyncio.Semaphore(3)
     latency, gaps = [], []
-    received, previous = 0, None
+    received, first, previous = 0, None, None
 
     async def drain():
-        nonlocal previous, received
+        nonlocal previous, first, received
         while True:
             data = await ws.recv()
             if data.startswith(b"STATE 4 "):
@@ -73,6 +78,8 @@ async def run_player(ws, group, seat, start, ticks, expected):
         now = monotonic()
         latency.append((now-pending[received])*1000)
         window.release()
+        if first is None:
+            first = now
         if previous is not None:
             gaps.append((now-previous)*1000)
         previous = now
@@ -92,15 +99,15 @@ async def run_player(ws, group, seat, start, ticks, expected):
             if when > monotonic():
                 await asyncio.sleep(when-monotonic())
             await window.acquire()
-            value = 0 if tick < 2 else (tick*257+group*97+seat*13) & 65535
+            value = 0 if tick < 2 else (tick*257+group*97+seat*13) & 0xff7f
             payload = f"PAD {tick} {value}\n"
             if tick % 30 == 0:
                 payload += f"SYNC {tick} {group*100000+tick}\n"
             pending.append(monotonic())
             await ws.send(payload.encode())
-    elapsed = previous - start
+    elapsed = previous - first
     await ws.send(b"FINISH 0\n")
-    result = await message(ws, "STATE", 5)
+    result = await message(ws, "STATE", 5, next_frame=ticks)
     if [int(v) for v in result[14::7]] != [50]+[25]*7:
         raise RuntimeError("Unexpected XP after finish")
     return elapsed, latency, gaps
@@ -134,7 +141,7 @@ async def stage(count, seconds, address, pid, limit):
         for g in range(count):
             room = []
             for t in range(ticks):
-                values = " ".join(str(0 if t < 2 else (t*257+g*97+i*13) & 65535) for i in range(8))
+                values = " ".join(str(0 if t < 2 else (t*257+g*97+i*13) & 0xff7f) for i in range(8))
                 room.append(f"FRAME {t} {values}\n".encode())
             expected.append(room)
 
@@ -153,7 +160,7 @@ async def stage(count, seconds, address, pid, limit):
         after, peak = usage(pid)
         latencies = [v for _, values, _ in data for v in values[6:]]
         gaps = [v for _, _, values in data for v in values[6:]]
-        rates = [round((ticks-3)/max(row[0] for row in data[i:i+8]), 2)
+        rates = [round((ticks-1)/max(row[0] for row in data[i:i+8]), 2)
                  for i in range(0, len(data), 8)]
         return dict(rooms=count, clients=count*8, seconds=seconds, ticks_per_race=ticks,
                     verified_frames=count*8*ticks, results=len(data), extra_client_http=overflow,
@@ -174,17 +181,17 @@ async def main(soak, headroom, hold):
     else:
         source, scratch = Path("/app/gateway.py"), Path("/data")
     with tempfile.TemporaryDirectory(dir=scratch) as tmp:
-        limit = 64
-        stages = [(1, 12), (4, 15), (6, 15), (8, soak)]
+        limit = 128
+        stages = [(1, 12), (4, 15), (6, 15), (8, 15), (16, soak)]
         if headroom:
             # Hypothetical admission limit in a disposable copy only. The
             # gateway still binds exclusively to this process's loopback.
             limit = 320
             stages = [(hold, soak)] if hold else [(n, 25) for n in (16, 24, 28, 32, 36, 40)]
             relay = source.with_name("server.py").read_text()
-            if relay.count("MAX_CLIENTS = 64\n") != 1:
+            if relay.count("MAX_CLIENTS = 128\n") != 1:
                 raise RuntimeError("Review the relay's client limit before benchmarking")
-            Path(tmp, "server.py").write_text(relay.replace("MAX_CLIENTS = 64\n",
+            Path(tmp, "server.py").write_text(relay.replace("MAX_CLIENTS = 128\n",
                                                           f"MAX_CLIENTS = {limit}\n"))
             copy = Path(tmp, "gateway.py")
             copy.write_bytes(source.read_bytes())

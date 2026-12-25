@@ -12,10 +12,15 @@ from collections import deque
 from pathlib import Path
 
 VOTE, LOAD, RACE, RESULTS = range(2, 6)
-MAX_CLIENTS = 64
+MAX_CLIENTS = 128
 MAX_AHEAD = 8
 MAX_XP = 9999
-STALL_SECONDS = 1.3
+STALL_SECONDS = 0.95
+TICK_SECONDS = 1.0 / 59.94
+GRID_GRACE = 0.15
+HISTORY = 96
+HOLD_TICKS = 6
+MAX_RESERVE = 3
 VS, BALLOON, SHINE, BOMB = 3, 4, 7, 6
 BATTLES = (BALLOON, SHINE, BOMB)
 
@@ -74,6 +79,37 @@ class Player:
         self.finish = None
         self.team = None
         self.hex_names = False
+        self.sequence = 0
+        self.last_input = 0
+        self.last_value = 0
+        self.missed = self.reserve = 0
+        self.last_gap = self.last_growth = -120
+
+    def sample(self, tick):
+        # Only the relay fills gaps. Every console sees the exact same
+        # controls, including the client whose packet was late.
+        if self.cpu or self.finish is not None:
+            return 0
+        if not self.pads or (self.missed and len(self.pads) <= self.reserve):
+            if not self.missed and tick >= 30 and tick-self.last_growth >= 15:
+                self.reserve = min(MAX_RESERVE, self.reserve+1)
+                self.last_growth = tick
+            self.last_gap = tick
+            self.missed += 1
+            return self.last_value if self.missed <= HOLD_TICKS else 0
+        self.missed = 0
+        if self.reserve and tick-self.last_gap >= 120:
+            self.reserve -= 1
+            self.last_gap = tick
+        # Drain bursts without replaying seconds of stale steering. Prefer
+        # merging identical button states so taps survive ordinary jitter.
+        if len(self.pads) > 3+self.reserve:
+            for i in range(len(self.pads)-1):
+                if (self.pads[i] ^ self.pads[i+1]) & 0x7ff == 0:
+                    del self.pads[i]
+                    break
+        self.last_value = self.pads.popleft()
+        return self.last_value
 
     def send(self, line):
         if not self.cpu and not self.writer.is_closing():
@@ -104,6 +140,13 @@ class Room:
         self.vote_deadline = self.blocked_since = 0
         self.deadline = self.course = self.seed = self.tick = 0
         self.checks = {}
+        self.timer = None
+        self.next_frame = 0
+
+    def stop_clock(self):
+        if self.timer is not None:
+            self.timer.cancel()
+            self.timer = None
 
     def add(self, player):
         self.players.append(player)
@@ -128,6 +171,7 @@ class Room:
                    f"{self.course} {self.seed} {choices} {rosters[p.hex_names]}{suffix}")
 
     def close(self, code=None):
+        self.stop_clock()
         self.phase = 0
         for p in self.players:
             if code:
@@ -171,7 +215,7 @@ class Room:
         elif self.award_if_finished():
             return
         self.state()
-        if self.phase == RACE:
+        if self.phase == RACE and self.protocol != 7:
             self.flush_pads()
 
     def start_loading(self):
@@ -187,7 +231,39 @@ class Room:
     def start_if_ready(self):
         if all(p.ready for p in self.players):
             self.phase = RACE
-            self.deadline = time.monotonic() + 10
+            now = time.monotonic()
+            self.deadline = now + 10
+            if self.protocol == 7:
+                for p in self.players:
+                    p.last_input = now
+                # READY can precede delivery of the start message by a
+                # full round trip. Prime each seat before starting the
+                # clock, with a bounded fallback if a client disappears.
+                self.next_frame = now + GRID_GRACE
+                self.timer = asyncio.get_running_loop().call_later(GRID_GRACE, self.advance)
+
+    def advance(self):
+        # Deadlines are relative to the previous target, not the arrival
+        # of the last controller packet. Never drop a simulation tick.
+        self.timer = None
+        if self.phase != RACE:
+            return
+        now = time.monotonic()
+        missing = [p for p in self.players if not p.cpu and p.finish is None
+                   and now-p.last_input >= STALL_SECONDS]
+        if missing:
+            self.replace(missing)
+            if self.phase != RACE:
+                return
+        values = " ".join(str(p.sample(self.tick)) for p in self.players)
+        line = f"FRAME {self.tick} {values}"
+        for p in self.players:
+            p.send(line)
+        self.tick += 1
+        # A suspended server must not run a burst of old timers to catch up.
+        self.next_frame = max(self.next_frame+TICK_SECONDS, now-TICK_SECONDS)
+        delay = max(0, self.next_frame-time.monotonic())
+        self.timer = asyncio.get_running_loop().call_later(delay, self.advance)
 
     def heartbeat(self):
         now = time.monotonic()
@@ -205,6 +281,22 @@ class Room:
         self.state()
 
     def pad(self, player, tick, value):
+        if self.protocol == 7:
+            # Sequence numbers describe this sender's samples. They are not
+            # permission to modify an already broadcast simulation frame.
+            if tick != player.sequence or not self.tick-HISTORY <= tick < self.tick+MAX_AHEAD:
+                raise Invalid("ORDER")
+            player.sequence += 1
+            player.last_input = time.monotonic()
+            self.deadline = player.last_input+10
+            if len(player.pads) >= MAX_AHEAD:
+                player.pads.popleft()
+            player.pads.append(value & 0xff7f)
+            if not self.tick and self.timer and all(p.cpu or p.pads for p in self.players):
+                self.stop_clock()
+                self.next_frame = player.last_input
+                self.advance()
+            return
         if len(player.pads) >= MAX_AHEAD or tick != self.tick + len(player.pads):
             raise Invalid("ORDER")
         player.pads.append(value)
@@ -227,11 +319,12 @@ class Room:
             self.blocked_since = time.monotonic()
 
     def check(self, tick, value):
-        if not self.tick - 64 <= tick <= self.tick + MAX_AHEAD:
+        history = HISTORY if self.protocol == 7 else 64
+        if not self.tick - history <= tick <= self.tick + MAX_AHEAD:
             raise Invalid("ORDER")
         if self.checks.setdefault(tick, value) != value:
             self.close("DESYNC")
-        if len(self.checks) > 65 + MAX_AHEAD:
+        if len(self.checks) > history+1+MAX_AHEAD:
             del self.checks[min(self.checks)]
 
     def finish(self, player, seat):
@@ -258,6 +351,7 @@ class Room:
         except sqlite3.Error:
             self.close("STORAGE")
             return True
+        self.stop_clock()
         self.phase = RESULTS
         self.deadline = time.monotonic() + 60
         self.state()
@@ -311,19 +405,21 @@ class Relay:
         self.clients = 0
 
     def join(self, player, words):
-        if (len(words) < 5 or words[0] != "HELLO" or len(words) != {"3": 5, "4": 8, "5": 8, "6": 9}.get(words[1])
+        if (len(words) < 5 or words[0] != "HELLO" or len(words) != {"3": 5, "4": 8, "5": 8, "6": 9, "7": 9}.get(words[1])
                 or not re.fullmatch("[0-9a-f]{32}", words[2])
                 or not re.fullmatch("[2-8]", words[4])):
             raise Invalid("HELLO")
         mode = VS
-        if words[1] == "6":
-            if words[4] != "4" or words[8] not in tuple(map(str, BATTLES)):
+        if words[1] in ("6", "7"):
+            is_vs = words[1] == "7" and words[8] == str(VS)
+            is_battle = words[4] == "4" and words[8] in tuple(map(str, BATTLES))
+            if not (is_vs or is_battle):
                 raise Invalid("MODE")
             mode = int(words[8])
-        player.hex_names = words[1] in ("5", "6")
+        player.hex_names = words[1] in ("5", "6", "7")
         player.name = display_name(words[3], player.hex_names)
-        protocol = 3 if words[1] == "3" else 4
-        if protocol == 4:
+        protocol = 3 if words[1] == "3" else 7 if words[1] == "7" else 4
+        if protocol != 3:
             player.team = selected_team(words[5:8])
         key = hashlib.sha256(words[2].encode("ascii")).digest()
         if key in self.keys:
@@ -372,11 +468,11 @@ class Relay:
                 await asyncio.wait_for(writer.drain(), timeout=2)
         except Invalid as exc:
             player.send(f"ERROR {exc}")
-            if room and room.phase in (LOAD, RACE):
+            if room and room.protocol != 7 and room.phase in (LOAD, RACE):
                 writer.close()
                 room.close("LEFT")
         except ValueError:  # Line over the stream limit
-            if room and room.phase in (LOAD, RACE):
+            if room and room.protocol != 7 and room.phase in (LOAD, RACE):
                 room.close("FORMAT")
         except (OSError, asyncio.TimeoutError):
             pass
