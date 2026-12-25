@@ -248,6 +248,27 @@ static void check_hud(const uint32_t *p, int x, int y, const char *expected)
             assert((p[(y + j) * STRIDE + x + i] == 0xffe0e0e0) == text[j * STRIDE + i]);
 }
 
+static void test_label_reuse(void)
+{
+    enum { ROWS=142 };
+    static uint32_t first[ROWS][STRIDE], next[ROWS][STRIDE];
+    /* Different sizes, clipped starts, repeated masks and oversized text
+     * that goes through the direct drawing path. */
+    for (int pass=0;pass<2;pass++) {
+        uint32_t *dst=pass ? next[0] : first[0];
+        memset(dst,0x48,sizeof first);
+        ui_label(dst,STRIDE,-5,58,31,0xfff0bc12,"Grid 1 / 8");
+        ui_label(dst,STRIDE,300,58,31,0xffabc480,"Grid 1 / 8");
+        ui_label(dst,STRIDE,650,100,90,0xffffffff,"Results");
+        ui_label(dst,STRIDE,1790,95,45,0xff11aaff,"Cup champion");
+        if (!pass) {
+            for (int size=14;size<70;size++)
+                ui_label(next[0],STRIDE,0,91,size,0xff000000,"0123456789 ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+        }
+    }
+    assert(!memcmp(first,next,sizeof first));
+}
+
 static void test_draw(void)
 {
     static uint32_t fb[H + 2][STRIDE];
@@ -424,6 +445,7 @@ int main(int argc, char **argv)
     assert(ui.render_height==2160 && ui.target_fps==60 && ui.anti_aliasing==2 && ui.anisotropy==16);
     assert(!ui.anonymous_logs && !ui.screenshots && !ui.live_view);
     assert(remove(argv[1]) == 0);
+    test_label_reuse();
     test_draw();
     puts("Port settings, persistence and HUD tests passed.");
     return 0;

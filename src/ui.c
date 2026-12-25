@@ -404,6 +404,53 @@ int ui_label_width(int size, const char *text)
     return units * size / FONT_SIZE;
 }
 
+// The standings and lap overlays draw the same glyphs at several sizes.
+// Retain just the coverage, so colors, alignment and shadow passes still
+// blend against the current background. Collisions only cause a redraw.
+enum { MASK_ROWS=104, MASK_WIDTH=64, MASK_COUNT=192 };
+typedef struct {
+    int size, glyph;
+    uint8_t first[MASK_ROWS], last[MASK_ROWS];
+    uint8_t alpha[MASK_ROWS][MASK_WIDTH];
+} GlyphMask;
+
+static void glyph(Canvas c, int x, int y, int size, uint32_t color, int g)
+{
+    const int w = osk_glyphs[g].width * size / FONT_SIZE;
+    const int h = OSK_FONT_CELL * size / FONT_SIZE;
+    const uint8_t *atlas = osk_font_atlas + osk_glyphs[g].x;
+    static _Thread_local GlyphMask masks[MASK_COUNT];
+    GlyphMask *m = w<=MASK_WIDTH && h<=MASK_ROWS ? &masks[(101u*size+g)%MASK_COUNT] : NULL;
+    if (!m || m->glyph!=g || m->size!=size) {
+        // Average four subpixel samples to preserve thin strokes.
+        for (int j = 0; j < h; ++j) {
+            int top = ((j * FONT_SIZE + FONT_SIZE / 4) / size) * OSK_FONT_ATLAS_WIDTH;
+            int low = ((j * FONT_SIZE + 3 * FONT_SIZE / 4) / size) * OSK_FONT_ATLAS_WIDTH;
+            int first=w, last=0;
+            for (int i = 0; i < w; ++i) {
+                int a = (i * FONT_SIZE + FONT_SIZE / 4) / size;
+                int b = (i * FONT_SIZE + 3 * FONT_SIZE / 4) / size;
+                unsigned alpha = (atlas[top+a]+atlas[top+b]+atlas[low+a]+atlas[low+b]+2)/4;
+                if (!m) blend(c,x+i,y+j,color,alpha);
+                else {
+                    m->alpha[j][i]=(uint8_t)alpha;
+                    if (alpha) {
+                        if (first==w) first=i;
+                        last=i+1;
+                    }
+                }
+            }
+            if (m) { m->first[j]=first; m->last[j]=last; }
+        }
+        if (!m) return;
+        m->size=size;
+        m->glyph=g;
+    }
+    for (int j=0;j<h;++j)
+        for (int i=m->first[j];i<m->last[j];++i)
+            blend(c,x+i,y+j,color,m->alpha[j][i]);
+}
+
 static void label(Canvas c, int x, int y, int size, uint32_t color, const char *text)
 {
     if (size <= 0) return;
@@ -415,22 +462,7 @@ static void label(Canvas c, int x, int y, int size, uint32_t color, const char *
         int left = x + (advance - osk_glyphs[g].origin) * size / FONT_SIZE;
         if (left >= WIDTH) break;
         advance += osk_glyphs[g].advance;
-        int w = osk_glyphs[g].width * size / FONT_SIZE;
-        int h = OSK_FONT_CELL * size / FONT_SIZE;
-        /* Average four subpixel samples when shrinking the 60 px atlas. This
-         * keeps thin strokes legible on a 1080p output. */
-        const uint8_t *atlas = osk_font_atlas + osk_glyphs[g].x;
-        for (int j = 0; j < h; ++j) {
-            int top_row = ((j * FONT_SIZE + FONT_SIZE / 4) / size) * OSK_FONT_ATLAS_WIDTH;
-            int low_row = ((j * FONT_SIZE + 3 * FONT_SIZE / 4) / size) * OSK_FONT_ATLAS_WIDTH;
-            for (int i = 0; i < w; ++i) {
-                int a = (i * FONT_SIZE + FONT_SIZE / 4) / size;
-                int b = (i * FONT_SIZE + 3 * FONT_SIZE / 4) / size;
-                unsigned alpha = atlas[top_row + a] + atlas[top_row + b]
-                               + atlas[low_row + a] + atlas[low_row + b];
-                blend(c, left + i, top + j, color, (alpha + 2) / 4);
-            }
-        }
+        glyph(c,left,top,size,color,g);
     }
 }
 
