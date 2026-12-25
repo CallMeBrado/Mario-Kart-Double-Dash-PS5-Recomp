@@ -4,6 +4,10 @@
 #include "gx/render.h"
 #include "gl_render.h"
 
+namespace gx {
+void prime_programs();
+}
+
 namespace gl_render {
 extern FrameStats work;
 extern int w, h;

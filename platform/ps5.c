@@ -507,8 +507,8 @@ int main(void)
         if (remove(DATA_DIR "/resolution-test.once")) test_height=0;
     }
     if (remove(DATA_DIR "/software.once")!=0) {
-        mkdir(DATA_DIR "/gl-cache",0755);
-        setenv("PS5_SHADER_CACHE_DIR",DATA_DIR "/gl-cache",1);
+        /* The native driver's optional disk cache does synchronous file
+         * I/O on first draw. Prime GX programs in memory during boot. */
         hz=gl_display_init(test_height ? test_height : saved.render_height,saved.target_fps,record);
     }
 #endif

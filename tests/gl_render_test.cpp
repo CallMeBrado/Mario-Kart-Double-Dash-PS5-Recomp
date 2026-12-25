@@ -18,6 +18,19 @@ void copy_writeback_done(uint32_t,std::vector<uint8_t>&&) { assert(false); }
 }
 uint32_t vi_display_height() { return 448; }
 static void note(const char *key,int n) { printf("%s %d\n",key,n); }
+static PFNGLDRAWELEMENTSPROC draw_elements;
+static unsigned primed;
+static void GLAD_API_PTR observe_prime(GLenum mode,GLsizei count,GLenum format,const void *offset) {
+    GLint target=0,program=0,viewport[4]={};
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&target);
+    glGetIntegerv(GL_CURRENT_PROGRAM,&program);
+    glGetIntegerv(GL_VIEWPORT,viewport);
+    assert(target && program && viewport[2]==1 && viewport[3]==1);
+    assert((mode==GL_TRIANGLES && count==3) || (mode==GL_POINTS && count==1));
+    ++primed;
+    draw_elements(mode,count,format,offset);
+}
+
 static void GLAD_API_PTR reject_pair(GLsizei,const GLenum *) {
     glDrawBuffer(GL_TEXTURE_2D); // deliberately invalid for the fallback test
 }
@@ -241,7 +254,15 @@ int main(int argc,char **argv) {
     }
     const int h=atoi(argv[1]), w=h*16/9;
     assert(gl_display_init(h,60,note)==60);
+    draw_elements=glDrawElements;
+    glDrawElements=observe_prime;
     assert(gl_render::configure(h,true,argv[2]));
+    glDrawElements=draw_elements;
+    GLint program=-1,target=-1,active=-1;
+    glGetIntegerv(GL_CURRENT_PROGRAM,&program);
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&target);
+    glGetIntegerv(GL_ACTIVE_TEXTURE,&active);
+    assert(primed && !program && !target && active==GL_TEXTURE0);
     test_anisotropy();
     std::vector<uint32_t> pixels(w*h);
     for (int i=0;i<4;++i) {

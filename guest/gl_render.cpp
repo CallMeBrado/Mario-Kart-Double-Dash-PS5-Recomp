@@ -245,6 +245,7 @@ bool configure(int height, bool widescreen, const char *cache_path) {
     render_init(max(1,(h+H/2)/H));
     int done=0,total=0;
     if (!errors) render_shader_cache_step(1e30,&done,&total);
+    if (!errors && done && done==total) prime_programs();
     end_gx();
     GLenum result=glGetError();
     if (result || !done || done!=total) error("GX init error 0x%x, warmed %d/%d",result,done,total);

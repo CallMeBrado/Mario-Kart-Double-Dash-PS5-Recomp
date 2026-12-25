@@ -324,6 +324,14 @@ longer reserve a tiled render target as well. The hint is local to the
 allocating thread and applies only during the matching storage call.
 EFB copies, depth targets and scanout retain their normal layouts.
 
+The PS5 prepares the known GX programs before starting the game. It
+draws each program into a one-pixel viewport with the matching vertex
+layout, then clears the offscreen framebuffer. This also prepares native
+shader variants that the driver normally builds at first use. The GX
+program list still persists in `gl-shaders.bin`. The port no longer
+enables the driver's separate per-variant disk cache, whose synchronous
+reads and writes can stall a race. Existing cache files are left intact.
+
 During widescreen racing the renderer transfers at most 48 KiB of HD
 data per display update, or 96 KiB during menus. BC7 transfers follow
 4×4 blocks, including partial tiles at image edges. A new texture can

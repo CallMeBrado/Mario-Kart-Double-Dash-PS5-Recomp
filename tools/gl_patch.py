@@ -249,6 +249,8 @@ void bind_hd(uint32_t id,uint64_t hash,unsigned name,unsigned w,unsigned h,unsig
                 cur_state = c.state;''')
     patch('            draw_cmd(b, c);', '''            draw_cmd(b, run);
             ++gl_render::work.draws;''')
+    patch('void render_set_window_size(int w, int h) {',
+          '#include "gl_prime.h"\n\nvoid render_set_window_size(int w, int h) {')
     write_changed(Path(source), code)
 
     data = (DD / "src/shader_keys.bin").read_bytes()
