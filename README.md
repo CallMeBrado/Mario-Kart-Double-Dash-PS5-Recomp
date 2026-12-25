@@ -1,6 +1,25 @@
 # Mario Kart Double Dash!! for PS5
 
-**GM4E01 / PS5 title PPSA94042**
+**GM4E01 / PS5 title PPSA94042 / v1.0.0**
+
+## Play on PS5
+
+Install the port through RecompStore when listed, or extract
+`PPSA94042-1.0.0.zip` into `/data/homebrew/`. You need a homebrew-enabled
+PS5 and your own uncompressed North American GameCube ISO. Never replace
+an unrelated app using this title ID.
+
+1. Launch as the PS5 user who will own the save. Open the address on the TV
+   on a phone or computer connected to the same trusted network.
+2. Enter the code and upload your GM4E01 ISO. You can include a compatible
+   HD texture pack ZIP. The game starts after verification.
+3. Press Options to start. Hold the touchpad for a second outside online
+   matches for graphics and controls. New installs start at 448p and 60 fps.
+
+Keep `/data/mkdd/` when updating. Performance reporting starts on.
+Screenshots and Live View start off. Change these in **System**.
+For a first launch without performance reports, set `anonymous_logs = 0`
+in `/data/mkdd/port-settings.ini` before launching.
 
 [Browser setup](docs/setup.md) / [Controls](docs/controls.md) / [Anonymous reports](docs/reports.md)
 
@@ -22,11 +41,28 @@ When upgrading from the shared save, launch first as the PS5 user who should inh
 
 **PS5 graphics** — The OpenGL build renders widescreen races at 2560×1440 or 3840×2160 on the console GPU. Hold the touchpad for a second, choose **Graphics → Render resolution**, then restart the title. For race interpolation, select the **120 fps** cap before restarting and check for a 120 Hz display. See [PS5 renderer tests](docs/ps5-rendering.md) for measured frame rates and test limits.
 
-This repository builds a native PS5 test title from a North American disc. Supply a supported ISO locally to build. The source repository excludes disc images, generated game code, binaries, captures, logs and saves.
+This repository builds the native PS5 port from a North American disc. Supply a supported ISO locally to build. The source repository excludes disc images, generated game code, binaries, captures, logs and saves.
 
 For a custom PS5 home screen tile, put a 512 × 512, 8-bit RGB or RGBA PNG in `.local/icon0.png`. Both the full and ISO-free builds use that file. If it is absent, the builder falls back to the disc banner. Local artwork stays outside version control.
 
 **Widescreen is on by default.** Race cameras render additional scenery on both sides, including in split screen. Menus and movies retain their original 4:3 framing. Hold the touchpad for one second, choose **Graphics → Widescreen** and restart the game to change the framing.
+
+## Build a RecompStore release
+
+After [building with OpenGL](#rebuild-and-verify), run the following commands
+from the project root. Supply your own `.local/icon0.png` for release builds.
+
+```powershell
+python -B tools/store_release.py
+python -B tools/store_release.py --check
+python -B tests/store_release_test.py
+```
+
+The [release guide](docs/store/packaging.md) covers the archive, source
+and listing. The release script only writes local files.
+
+<details>
+<summary>Earlier development measurements and installation checks</summary>
 
 ## Earlier software widescreen checks
 
@@ -151,6 +187,8 @@ With a 120 Hz presentation target on the PC, player selection at 1440p averaged 
 
 * **120 fps validation** needs more full laps and split-screen tests. Compare kart trajectories, drift, collisions and items with repeatable inputs at both display rates. A stable VI rate alone cannot prove physics accuracy.
 * **[Online multiplayer](docs/online.md)** uses a separate matchmaking server. Reporting is independent of race traffic.
+
+</details>
 
 ## Rebuild and verify
 

@@ -1,0 +1,74 @@
+Mario Kart: Double Dash!! for PS5
+CallMeBrado  /  PPSA94042  /  Version {version}
+
+This unofficial port needs a homebrew-enabled PS5 and your own North
+American GameCube disc image (GM4E01). No ISO or HD pack is included.
+
+First launch
+------------
+1. Launch as the registered PS5 user who will own the save.
+2. Leave setup open. On a phone or computer connected to the same
+   trusted local network, open the HTTP address on the TV. Enter the
+   six-digit code if prompted. Keep this port off the public internet.
+3. Choose an uncompressed GM4E01 ISO and, optionally, a Dolphin texture
+   pack ZIP. Choose Send to PS5. Leave the page open through verification.
+   The game starts automatically. Later launches skip setup.
+
+If setup rejects the image, check the region and revision. RVZ, compressed
+images and ZIP files are not supported as game discs. For manual setup,
+copy the ISO to /data/mkdd/game.iso while the game is closed.
+
+Controls and display
+--------------------
+Options starts the game and pauses offline races. Use the D-pad or left
+stick in menus, Cross to select and Circle to go back. By default, Cross
+accelerates, Circle brakes, L2 or R2 drifts and R1 switches drivers.
+
+Hold player one's touchpad for one second outside an online race to open
+Port settings. Use L1 and R1 to switch tabs. Start at the default 448p
+and 60 fps or choose a higher resolution in Graphics. For 4K at up to
+120 fps, select 2160p and the 120 fps cap, leave frame interpolation on
+in Picture, then restart. A 120 Hz display is required. Interpolation
+adds race views while physics and inputs keep their normal timing.
+
+For HD textures, choose System > Upload texture pack. Use one compatible
+Dolphin ZIP with BC7 DDS or 8-bit PNG images. Restart after installing.
+
+Multiplayer
+-----------
+Sign additional controllers into separate PS5 users for local play.
+For online play, press Triangle at How many players? Choose a team
+before joining a race. Square creates a room and Triangle joins by code.
+Online racing supports eight consoles and battles support four, with
+one player per console. Hold the touchpad for one second in an online
+match to leave it. Leaving forfeits that match's XP.
+
+Saves and updates
+-----------------
+Keep /data/mkdd/ when updating. It holds the uploaded ISO, shared
+settings and texture pack, and each local user's profile and memory card.
+Close the game before switching users. If upgrading from an old shared
+save, launch first as its intended owner. Back up this folder before
+reinstalling. Allow saving to finish before closing the game.
+
+Network and privacy
+-------------------
+Performance reports are on by default. They include a persistent random
+installation identifier, boot state, frame rate, render resolution and
+controller count. Game screenshots and Live View are separate options
+that start off. Live View permits a maintainer to request a video feed
+of the game without a badge on the play screen. Check System for status.
+Disable Send anonymous logs in System to stop all reporting. To start
+with reports off, set anonymous_logs = 0 in /data/mkdd/port-settings.ini
+before launch. Updates retain existing preferences.
+
+Online play is separate. Your racer name and level are visible to other
+players. The relay uses separate profile and installation identifiers
+and stores match history and replay data for rankings and moderation.
+
+Source and credits
+------------------
+The port builds on Ethan Nicholas's mariokartdd-recomp and gcn-recomp.
+See LICENSE.txt and THIRD-PARTY.txt for software notices. The game's
+names and artwork belong to their respective owners. This community
+project is unaffiliated with Nintendo or Sony.
