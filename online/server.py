@@ -461,6 +461,12 @@ class Relay:
         self.clients = 0
         self.failed_codes = {}
 
+    def population(self):
+        # Count admitted humans once. Handshakes, probes and abandoned
+        # seats aren't players, even while their sockets are closing.
+        return sum(1 for room in self.rooms if room.phase
+                   for p in room.players if not p.cpu and not p.writer.is_closing())
+
     def private_room(self, player, request, size, protocol, mode):
         if protocol != 7:
             raise Invalid("HELLO")
@@ -572,6 +578,10 @@ class Relay:
                     raise Invalid("RATE")
                 words = line[:-1].decode("ascii").split(" ")
                 if room is None:
+                    if words == ["COUNT"]:
+                        player.send(f"ONLINE {self.population()}")
+                        await writer.drain()
+                        return
                     manifest = None
                     invite = None
                     if words[:2] == ["HELLO","8"]:

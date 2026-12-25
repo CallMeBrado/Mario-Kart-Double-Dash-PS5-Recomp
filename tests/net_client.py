@@ -72,6 +72,15 @@ async def test(root):
             await run_clients(root, Relay(db).client, range(1, 5), 0, mode)
     with closing(sqlite3.connect(":memory:")) as db:
         await asyncio.wait_for(handoff(root, Relay(db)), 15)
+    with closing(sqlite3.connect(":memory:")) as db:
+        await run_clients(root, Relay(db).client, [1], 4)
+
+    async def bad_count(reader, writer):
+        assert await reader.readline() == b"COUNT\n"
+        writer.write(b"ONLINE 9999\n")
+        writer.close()
+
+    await run_clients(root, bad_count, [0], 4)
 
     async def invalid(reader, writer):
         await reader.readline()

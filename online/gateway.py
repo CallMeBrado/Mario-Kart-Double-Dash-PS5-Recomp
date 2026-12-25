@@ -60,6 +60,10 @@ async def gateway(relay, host, port):
         def request(ws, req):
             if req.path == "/healthz":
                 return ws.respond(200, "ok\n")
+            if req.path == "/online":
+                response = ws.respond(200, f"ONLINE {relay.population()}\n")
+                response.headers["Cache-Control"] = "no-store"
+                return response
             if req.path != "/race":
                 return ws.respond(404, "Not found\n")
             if relay.clients >= MAX_CLIENTS:

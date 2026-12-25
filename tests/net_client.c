@@ -112,6 +112,16 @@ int main(int argc, char **argv)
     snprintf(profile.key, sizeof profile.key, "%032x", id);
     profile.mode = atoi(argv[4]);
     unsigned size = battle_mode(profile.mode) ? 4 : 8;
+    if (done==4) {
+        int count=-1;
+        for (unsigned i=0;i<500 && count==-1;++i) {
+            count=net_population(&profile,1000*i,0);
+            usleep(1000);
+        }
+        assert(count==(id ? 0 : -2));
+        net_population_stop();
+        return 0;
+    }
     if (size == 4) assert(!net_open(&profile, 8));
     assert(net_open(&profile, size));
     if (!id) {

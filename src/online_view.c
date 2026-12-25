@@ -108,6 +108,21 @@ static void racer_banner(Surface s,const OnlineView *v)
     text(s,973,125,fit(name,38,421),gold,name);
 }
 
+static void population(Surface s,const OnlineView *v)
+{
+    const int vote=v->phase==NET_VOTE;
+    int x=vote ? 1030 : 1132, y=vote ? 214 : 204;
+    int width=vote ? 192 : 223;
+    int available=v->population>=0 && v->population<=128;
+    char label[32];
+    if (available) snprintf(label,sizeof label,"%d online",v->population);
+    else strcpy(label,v->population==-1 ? "Checking..." : "Unavailable");
+    panel(s,x,y,width,64,0xff164482);
+    panel(s,x+3,y+3,width-6,58,navy);
+    dot(s,x+30,y+32,8,available ? 0xff48f5bb : ice);
+    centered(s,x+(width+32)/2,y+41,fit(label,26,width-57),white,label);
+}
+
 static void header(Surface s,const OnlineView *v)
 {
     box(s,0,0,W,1080,ink);
@@ -485,9 +500,10 @@ static void quick_match(Surface s,const OnlineView *v)
          v->room==ROOM_JOIN ? "Join a private room" : "Quick Match");
     panel(s,76,318,693,220,white);
     panel(s,80,322,685,212,gold);
-    for (int i=0;i<(battle ? 2 : 3);++i) {
-        chevron(s,(battle ? 118 : 136)+i*28,373,68,16,ink);
-        chevron(s,(battle ? 634 : 595)+i*28,373,68,16,ink);
+    int wide_title=battle || v->room;
+    for (int i=0;i<(wide_title ? 2 : 3);++i) {
+        chevron(s,(wide_title ? 118 : 136)+i*28,373,68,16,ink);
+        chevron(s,(wide_title ? 640 : 595)+i*28,373,68,16,ink);
     }
     char code[16];
     snprintf(code,sizeof code,"%.4s %.4s",v->code,v->code+4);
@@ -517,7 +533,7 @@ static void roster(Surface s,const OnlineView *v,unsigned size)
     int local=v->phase==NET_CONNECT;
     char buf[48];
     text(s,852,262,41,white,v->phase==NET_RESULTS ? "Racer levels" :
-         v->phase==NET_VOTE && v->room ? "Players" :
+         v->phase==NET_VOTE ? "Players" :
          battle_mode(v->mode) ? "Players" : "Starting grid");
     snprintf(buf,sizeof buf,"%u / %u",local ? 1 : v->count,size);
     centered(s,1300,261,34,ice,buf);
@@ -771,6 +787,8 @@ UiRect online_draw(const OnlineView *v,uint32_t *pixels,int stride)
         if (v->phase==NET_RESULTS) tip="Every 100 XP earns a level, up to level 100.";
         centered(s,W/2,890,26,ice,tip);
     }
+    if (v->phase==NET_SELECT || v->phase==NET_VOTE ||
+        (v->phase>=NET_DRIVER && v->phase<=NET_CODE)) population(s,v);
     footer(s,v);
     return (UiRect){LEFT,0,W,1080};
 }

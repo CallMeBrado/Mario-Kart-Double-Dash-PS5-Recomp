@@ -398,6 +398,25 @@ complete:
     return status;
 }
 
+bool https_population(const char *host,unsigned port,char *reply,size_t capacity,const _Atomic bool *cancel) {
+    if (!host || !*host || !port || port>65535 || !reply || !capacity || !cancel || *cancel ||
+        host[strspn(host,"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.-")]) return false;
+    char request[384];
+    int n=snprintf(request,sizeof request,
+                   "GET /online HTTP/1.1\r\nHost: %s:%u\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",
+                   host,port);
+    if (n<=0 || (size_t)n>=sizeof request) return false;
+    int fd=http_connect(host,port,cancel);
+    if (fd<0) return false;
+    const char *error;
+    RaceWS *w=tls_open(fd,host,cancel,&error);
+    uint64_t end=now_ms()+3000;
+    bool ok=w && transfer(w,true,request,(size_t)n,end) && http_reply(w,reply,capacity,end)==200;
+    ws_free(w);
+    close(fd);
+    return ok && !*cancel;
+}
+
 int https_post(const char *host,unsigned port,const char *path,const char *content_type,
                const void *data,size_t length,char *reply,size_t capacity,const _Atomic bool *cancel) {
     static const _Atomic bool never=false;

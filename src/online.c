@@ -180,7 +180,7 @@ static void setup(const char *data,int32_t user) {
         error("Could not open the online profile for this user.");
         return;
     }
-    screen=(OnlineView){.phase=NET_MODE,.mode=MODE_VS,.size=8,
+    screen=(OnlineView){.phase=NET_MODE,.mode=MODE_VS,.size=8,.population=-1,
                        .drivers=net_driver_mask(),.karts=net_kart_mask()};
     strcpy(player.alias,profile.name);
     load_preview();
@@ -293,6 +293,7 @@ static void pick(unsigned buttons,unsigned press,uint64_t now) {
 }
 
 void online_stop(void) {
+    net_population_stop();
     net_close();
     screen=(OnlineView){0};
     profile=(NetProfile){0};
@@ -320,6 +321,11 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
     }
     if (screen.phase==NET_CONNECT || (screen.phase>=NET_SEARCH && screen.phase<=NET_RACE))
         poll_profile();
+    if (screen.phase==NET_SELECT || screen.phase==NET_VOTE ||
+        (screen.phase>=NET_DRIVER && screen.phase<=NET_CODE))
+        screen.population=net_population(&profile,now,screen.phase==NET_VOTE ? screen.count : 0);
+    else if (screen.phase==NET_LOAD || screen.phase==NET_ERROR)
+        net_population_stop();
     if (screen.phase==NET_RACE) {
         if (!(buttons&ORBIS_PAD_BUTTON_TOUCH_PAD)) touch=0;
         else if (!touch) touch=now;

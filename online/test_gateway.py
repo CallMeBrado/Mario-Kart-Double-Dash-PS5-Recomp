@@ -52,6 +52,33 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
     def hello(i):
         return f"HELLO 3 {i:032x} Kart{i} 2\n"
 
+    async def count_online(self, expected):
+        reader, writer = await asyncio.open_connection("127.0.0.1",self.port)
+        try:
+            writer.write(b"GET /online HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            response = await asyncio.wait_for(reader.read(),2)
+            headers, body = response.split(b"\r\n\r\n",1)
+            self.assertIn(b"Cache-Control: no-store", headers)
+            self.assertEqual(body,f"ONLINE {expected}\n".encode())
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    async def test_population(self):
+        await self.count_online(0)
+        pending = await self.open()
+        await self.count_online(0)
+        one = await self.private(91," HOST",4)
+        await self.read(one,b"ROOM ")
+        await self.read(one,b"STATE 2 ")
+        two = await self.private(92,"")
+        await self.read(two,b"STATE 2 ")
+        with patch("gateway.MAX_CLIENTS",0):
+            await self.count_online(2)
+        await one.close()
+        await pending.close()
+        await self.count_online(1)
+
     async def test_http_and_upgrade(self):
         reader, writer = await asyncio.open_connection("127.0.0.1", self.port)
         try:
@@ -231,6 +258,9 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
         for peer in (guest,friend):
             await self.read(peer,b"FRAME 0 13 13\n")
         self.assertEqual([len(r.players) for r in self.relay.rooms if not r.code], [1])
+        await self.count_online(4)
+        await friend.close()
+        await self.count_online(3)
 
     async def test_private_battle_inherits_mode_and_waits_for_start(self):
         for mode in (4,7,6):

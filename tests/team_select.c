@@ -53,6 +53,10 @@ void net_poll(OnlineView *v) {
 }
 void net_vote(unsigned slot) { (void)slot; abort(); }
 void net_start_room(void) { starts++; }
+int net_population(const NetProfile *p,uint64_t t,unsigned n) {
+    (void)p;(void)t;(void)n; return 17;
+}
+void net_population_stop(void) {}
 void net_fail(const char *reason) { (void)reason; abort(); }
 
 static void input(unsigned keys) {

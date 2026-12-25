@@ -11,6 +11,12 @@ At **How many players?** press **Triangle** to open Online Play.
 Select a mode with **Cross** for public matchmaking or **Square** to host.
 Press **Triangle** again to join a private room by code.
 
+The green **online** count shows connected players across public and private
+lobbies and matches on the selected server. It excludes CPU karts and
+people still choosing a mode or team. The number beside it on the voting
+screen shows seats filled in your room. A failed count lookup displays
+**Unavailable** and doesn't prevent you from joining.
+
 | Mode | Players | Goal |
 | --- | --- | --- |
 | VS Race | 2–8 | Finish first in a 100cc race with standard items and laps. |
@@ -58,7 +64,8 @@ The same integrity checks, XP, voting rules and CPU handoff apply.
    alias. **Square** swaps the starting driver and partner.
    **Circle** returns to kart selection.
    Press **Cross** on **Find a race** or **Find a battle** to enter matchmaking.
-   Selection is offline until this step. The port remembers the last team
+   Before this step the menu only checks the server's player count. The
+   port remembers the last team
    in `profiles/<user>/online-team.txt` and rechecks it against the active
    save on each visit. The memory card is unchanged.
 3. Choose one of the four pictures with the D-pad or left stick. Cross casts or changes
@@ -258,6 +265,12 @@ racers receive roster names, levels, XP, votes and synchronized controls.
 Peers supply results and could collude. The relay does not receive
 game files, screenshots, PS5 user IDs or memory cards.
 
+The menu requests the count in the background about every eight seconds
+and after the room size changes. The HTTPS endpoint `/online` returns an aggregate
+number only. It receives no profile keys or invitation codes. Route it
+to the same gateway as `/race` and `/healthz`. The direct LAN relay uses
+the `COUNT` command.
+
 The PS5 build pins [Mbed TLS](https://github.com/Mbed-TLS/mbedtls/releases/tag/mbedtls-3.6.8)
 and the [Mozilla CA extract](https://curl.se/docs/caextract.html) by SHA-256.
 Only the first build needs to download them. The client verifies the
@@ -321,7 +334,7 @@ use the local server image and pass the script over stdin from the project root.
 docker run --rm --pull never --network none --read-only --cap-drop ALL \
   --security-opt no-new-privileges --memory 512m --cpus 3 \
   --tmpfs /data:rw,uid=10001,gid=10001,size=16m \
-  --entrypoint python -i kart-server:9 -B - --soak 120 < tests/relay_load.py
+  --entrypoint python -i kart-server:10 -B - --soak 120 < tests/relay_load.py
 ```
 
 Use `--headroom` for a 16–40 room sweep or `--headroom --hold 24 --soak 120`

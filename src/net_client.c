@@ -256,7 +256,7 @@ static bool message(char *line) {
     return true;
 }
 
-static int dial(void) {
+static int dial(const struct sockaddr_in *address,const _Atomic bool *stop) {
     int fd=-1;
 #ifdef SOCK_NONBLOCK
     fd=socket(AF_INET,SOCK_STREAM|SOCK_NONBLOCK,0);
@@ -270,24 +270,117 @@ static int dial(void) {
     }
     int yes=1;
     setsockopt(fd,IPPROTO_TCP,TCP_NODELAY,&yes,sizeof yes);
-    if (connect(fd,(struct sockaddr *)&linkup.address,sizeof linkup.address)) {
+    if (connect(fd,(const struct sockaddr *)address,sizeof *address)) {
         struct pollfd p={fd,POLLOUT,0};
         int err=0;
         socklen_t len=sizeof err;
         if (errno!=EINPROGRESS) goto bad;
         uint64_t deadline=millis()+3500;
-        while (!cancelled && millis()<deadline) {
+        while (!*stop && millis()<deadline) {
             int n=poll(&p,1,50);
             if (n>0) break;
             if (n<0 && errno!=EINTR) goto bad;
         }
-        if (cancelled || !(p.revents&POLLOUT) ||
+        if (*stop || !(p.revents&POLLOUT) ||
             getsockopt(fd,SOL_SOCKET,SO_ERROR,&err,&len) || err) goto bad;
     }
     return fd;
 bad:
     close(fd);
     return -1;
+}
+
+/* Menu-only lookup. A separate socket avoids reserving a place in a lobby
+ * or stalling controller input while waiting for DNS and TLS. */
+static struct {
+    pthread_t thread;
+    _Atomic bool stop,done;
+    bool active;
+    unsigned port,secure,last_lobby;
+    char host[128];
+    int value,result;
+    uint64_t next;
+} count_query;
+
+static bool lan_count(char *reply,size_t capacity) {
+    struct sockaddr_in addr={.sin_family=AF_INET,.sin_port=htons(count_query.port)};
+    if (inet_pton(AF_INET,count_query.host,&addr.sin_addr)!=1) return false;
+    int fd=dial(&addr,&count_query.stop);
+    if (fd<0) return false;
+    bool ok=false;
+    size_t used=0;
+    uint64_t deadline=millis()+2500;
+    if (send(fd,"COUNT\n",6,MSG_NOSIGNAL)==6) {
+        while (!count_query.stop && millis()<deadline && used<capacity-1) {
+            struct pollfd p={fd,POLLIN,0};
+            int rc=poll(&p,1,50);
+            if (!rc || (rc<0 && errno==EINTR)) continue;
+            if (rc<0 || !(p.revents&POLLIN)) break;
+            ssize_t n=recv(fd,reply+used,capacity-1-used,0);
+            if (n<=0) break;
+            used+=(size_t)n;
+            if (reply[used-1]=='\n') { reply[used]=0; ok=true; break; }
+        }
+    }
+    close(fd);
+    return ok;
+}
+
+static void *count_worker(void *unused) {
+    (void)unused;
+    char reply[32]={0};
+    bool ok=false;
+#ifdef MKDD_WSS
+    if (count_query.secure)
+        ok=https_population(count_query.host,count_query.port,reply,sizeof reply,&count_query.stop);
+#endif
+    if (!count_query.secure) ok=lan_count(reply,sizeof reply);
+    count_query.result=-2;
+    if (ok && !strncmp(reply,"ONLINE ",7)) {
+        char *end=strchr(reply+7,'\n');
+        unsigned value;
+        if (end && !end[1]) {
+            *end=0;
+            if (number(reply+7,128,&value)) count_query.result=(int)value;
+        }
+    }
+    count_query.done=true;
+    return NULL;
+}
+
+int net_population(const NetProfile *profile,uint64_t now,unsigned lobby_size) {
+    if (count_query.active && count_query.done) {
+        pthread_join(count_query.thread,NULL);
+        count_query.active=false;
+        count_query.value=count_query.result;
+    }
+    // Coalesce near-simultaneous joins, but don't leave the server total
+    // stale for a full polling interval after the room changes size.
+    if (lobby_size && lobby_size!=count_query.last_lobby)
+        count_query.next=now+200000;
+    count_query.last_lobby=lobby_size;
+    if (!count_query.active && now>=count_query.next) {
+        if (!count_query.next) count_query.value=-1;
+        count_query.next=now+8000000;
+        count_query.port=profile->port;
+        count_query.secure=profile->secure;
+        snprintf(count_query.host,sizeof count_query.host,"%s",profile->host);
+        count_query.stop=count_query.done=false;
+        count_query.active=pthread_create(&count_query.thread,NULL,count_worker,NULL)==0;
+        if (!count_query.active) count_query.value=-2;
+    }
+    if (count_query.value>=0 && count_query.value<(int)lobby_size) return -1;
+    return count_query.value;
+}
+
+void net_population_stop(void) {
+    if (count_query.active) {
+        count_query.stop=true;
+        pthread_join(count_query.thread,NULL);
+        count_query.active=false;
+    }
+    count_query.next=count_query.last_lobby=0;
+    count_query.value=-1;
 }
 
 static void *worker(void *unused) {
@@ -314,7 +407,7 @@ static void *worker(void *unused) {
         return NULL;
     }
 #endif
-    int fd=dial();
+    int fd=dial(&linkup.address,&cancelled);
     if (fd<0) {
         net_fail("Cannot reach the race server. Check your connection.");
         return NULL;

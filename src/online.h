@@ -27,6 +27,7 @@ typedef struct {
     unsigned phase, seconds, seat, size, count, track, seed, mode;
     unsigned room;
     char code[ROOM_DIGITS+1];
+    int population; /* -1 while checking, -2 if the count is unavailable. */
     Racer players[8];
     unsigned cursor, winner, cpu_mask;
     unsigned choices[4]; /* One-based course IDs, in ballot order. */
