@@ -24,6 +24,7 @@ $cc tests/online_view.c src/ui.c src/online_view.c src/course_preview.c src/team
 $cc tests/nameplates.c src/ui.c src/nameplates.c -o "$out/nameplates"
 "$out/nameplates"
 python3 -B online/test_server.py
+python3 -B online/test_trials.py
 python3 -B tests/net_client.py
 $cc tests/reports_test.c src/reports.c -o "$out/reports"
 "$out/reports"

@@ -12,8 +12,10 @@ from collections import deque
 from pathlib import Path
 if __package__:
     from .review import MANIFEST, Review, identity
+    from . import trials
 else:
     from review import MANIFEST, Review, identity
+    import trials
 
 VOTE, LOAD, RACE, RESULTS = range(2, 6)
 MAX_CLIENTS = 128
@@ -807,6 +809,7 @@ class Relay:
         self.rooms = set()
         self.clients = 0
         self.failed_codes = {}
+        trials.init(db)
         with db:
             db.execute("""CREATE TABLE IF NOT EXISTS rankings (
                 period INTEGER NOT NULL, key BLOB NOT NULL, name TEXT NOT NULL,
@@ -980,7 +983,11 @@ class Relay:
             raise Invalid("HELLO")
         # An older client always uses fixed teams. Mixing the two layouts
         # would give peers different karts before the first input arrives.
-        if invite:
+        if invite and invite[0]=="TT":
+            if protocol!=7 or mode!=VS or player.rules or player.wants_stats:
+                raise Invalid("HELLO")
+            room=trials.Trial(self.db,self.store,invite)
+        elif invite:
             room = self.private_room(player, invite, size, protocol, mode)
         else:
             room = next((r for r in self.rooms if not r.code and r.protocol == protocol and r.mode == mode
@@ -1015,6 +1022,10 @@ class Relay:
                     raise Invalid("RATE")
                 words = line[:-1].decode("ascii").split(" ")
                 if room is None:
+                    if words[0]=="TIMES":
+                        trials.standings(self.db,player,words)
+                        await asyncio.wait_for(writer.drain(),timeout=2)
+                        return
                     if words[0] == "BOARD":
                         self.leaderboard(player, words)
                         await asyncio.wait_for(writer.drain(), timeout=2)
@@ -1036,13 +1047,15 @@ class Relay:
                     invite = None
                     if words[:2] == ["HELLO","8"]:
                         proof = await asyncio.wait_for(reader.readline(), 3)
-                        if not re.fullmatch(rb"DATA [0-9a-f]{64}(?: HOST(?:GP)?| (?:JOIN|BACK) [0-9]{8})?(?: STATS(?: RULES(?: CUPS(?: L)?)?)?)?\n", proof):
+                        if not re.fullmatch(rb"DATA [0-9a-f]{64}(?: TT [0-9]{1,2} [0-9]{1,10}|(?: HOST(?:GP)?| (?:JOIN|BACK) [0-9]{8})?(?: STATS(?: RULES(?: CUPS(?: L)?)?)?)?)\n", proof):
                             raise Invalid("HELLO")
                         manifest, *invite = proof[5:-1].decode("ascii").split(" ")
                     room = self.join(player, words, manifest, invite)
                 else:
                     room.command(player, words)
                 await asyncio.wait_for(writer.drain(), timeout=2)
+        except trials.InvalidTrial as exc:
+            player.send(f"ERROR {exc}")
         except Invalid as exc:
             if room and room.review and room.phase in (LOAD, RACE):
                 room.review.event(room.tick, "Rejected input", room.players.index(player),

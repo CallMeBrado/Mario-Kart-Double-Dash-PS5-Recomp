@@ -78,6 +78,13 @@ On the mode screen, press Up from **VS Race** and Cross to open **My Stats**
 without joining a lobby. Cross refreshes your record and Circle goes back.
 Press R1 on the mode screen for **World rankings**. Left and Right change
 category, Up and Down change page, and Square switches the time period.
+
+Press **L1** on the mode screen for [Time Trials](online.md#time-trials).
+Choose a course and press Cross. On its records screen, Triangle starts
+a solo attempt, Square selects your personal ghost and Cross selects the
+highlighted racer's ghost. R1 switches between course and lap rankings.
+Circle returns from the results to the updated board.
+
 Square hosts a private room in the highlighted mode.
 Triangle opens the eight-digit keypad. Use Cross to select a digit and
 Square to delete one. The host starts with Triangle on the voting screen.

@@ -163,7 +163,8 @@ static void header(Surface s,const OnlineView *v)
         racer_banner(s,v);
     else {
         panel(s,1080,62,345,70,ink);
-        const char *title=v->phase==NET_BOARD ? "Rankings" : v->phase==NET_MY_STATS ? "My Stats" : v->series.rules.cup ? "Grand Prix" :
+        const char *title=v->phase==NET_COURSES || v->trial.course ? "Time Trials" :
+                         v->phase==NET_BOARD ? "Rankings" : v->phase==NET_MY_STATS ? "My Stats" : v->series.rules.cup ? "Grand Prix" :
                          v->room && (v->phase==NET_ERROR || v->phase==NET_CONNECT)
                         ? "Private room" : mode_name(v->mode);
         centered(s,1250,110,fit(title,38,318),white,title);
@@ -206,6 +207,24 @@ static void footer(Surface s,const OnlineView *v)
     int picking=phase>=NET_DRIVER && phase<=NET_MODE;
     box(s,0,928,W,3,sky);
     box(s,0,931,W,108,navy);
+    if (phase==NET_COURSES) {
+        button(s,78,985,DPAD); text(s,118,995,27,white,"Choose course");
+        button(s,556,985,CROSS); text(s,596,995,27,white,"View records");
+        button(s,1130,985,CIRCLE); text(s,1170,995,27,white,"Back");
+        return;
+    }
+    if (phase==NET_TIMES) {
+        button(s,66,985,DPAD); text(s,104,995,24,white,"Racer / page");
+        button(s,339,985,CROSS); text(s,380,995,24,v->trial.count ? gold : ice,"Race ghost");
+        button(s,636,985,SQUARE); text(s,679,995,24,v->trial.personal ? white : ice,"My ghost");
+        button(s,932,985,TRIANGLE); text(s,969,995,24,white,"Solo");
+        button(s,1195,985,CIRCLE); text(s,1235,995,24,white,"Back");
+        return;
+    }
+    if (phase==NET_RESULTS && v->trial.course) {
+        button(s,1011,985,CIRCLE); text(s,1052,995,27,white,"Course records");
+        return;
+    }
     if ((phase==NET_ERROR && v->retry) || (phase==NET_CONNECT && v->resuming)) {
         button(s,1130,985,CIRCLE); text(s,1172,995,27,white,"Cancel");
         return;
@@ -319,7 +338,8 @@ static void footer(Surface s,const OnlineView *v)
     }
     if (select || picking) {
         button(s,725,985,CROSS);
-        const char *find=v->room==ROOM_CREATE ? "Create room" : v->room==ROOM_JOIN ? "Join room" :
+        const char *find=v->trial.course ? "Start trial" :
+                         v->room==ROOM_CREATE ? "Create room" : v->room==ROOM_JOIN ? "Join room" :
                          battle_mode(v->mode) ? "Find a battle" : "Find a race";
         text(s,765,995,29,white,select ? find : "Confirm");
     }
@@ -522,11 +542,14 @@ static void mode_picker(Surface s,const OnlineView *v)
         {"Hit rivals with bombs","to fill your stars."}
     };
     text(s,70,248,46,white,"Choose a mode");
-    panel(s,708,204,370,64,navy);
-    box(s,737,217,58,39,white);
-    box(s,740,220,52,33,ink);
-    centered(s,766,245,23,white,"R1");
-    text(s,817,245,27,white,"World rankings");
+    for (int i=0;i<2;i++) {
+        int x=i ? 784 : 463;
+        panel(s,x,204,i ? 320 : 292,64,navy);
+        box(s,x+20,217,58,39,white);
+        box(s,x+23,220,52,33,ink);
+        centered(s,x+49,245,23,white,i ? "R1" : "L1");
+        text(s,x+96,245,26,white,i ? "World rankings" : "Time Trials");
+    }
     for (unsigned i=0;i<4;i++) {
         unsigned mode=online_mode_at(i);
         int x=70+662*(i%2),y=282+284*(i/2),w=0,h=0;
@@ -596,6 +619,123 @@ static void code_picker(Surface s,const OnlineView *v)
     }
     centered(s,W/2,889,26,ice,len==ROOM_DIGITS ? "Select Next to continue." :
              "Ask the host for the code shown above the vote.");
+}
+
+static void clock_text(char out[24],unsigned ms)
+{
+    if (!ms) strcpy(out,"--:--.---");
+    else snprintf(out,24,"%u:%02u.%03u",ms/60000,ms/1000%60,ms%1000);
+}
+
+static void trial_courses(Surface s,const OnlineView *v)
+{
+    text(s,70,250,43,white,"Choose a course");
+    for (unsigned i=0;i<16;i++) {
+        int x=70+213*(i%4),y=279+146*(i/4),focus=v->cursor==i;
+        box(s,x,y,201,135,focus ? white : 0xff28528c);
+        box(s,x+4,y+4,193,127,focus ? gold : navy);
+        course(s,x+100,y+54,i+1,2,MODE_VS);
+        centered(s,x+100,y+125,fit(courses[i],22,188),focus ? ink : white,courses[i]);
+    }
+    unsigned id=v->cursor%16;
+    box(s,946,279,426,573,navy);
+    course(s,1159,430,id+1,0,MODE_VS);
+    centered(s,1159,602,fit(courses[id],39,398),gold,courses[id]);
+    centered(s,1159,665,26,white,id==2 ? "7 laps" : id==12 ? "2 laps" : "3 laps");
+    centered(s,1159,754,28,ice,"Solo or ghost race");
+    centered(s,720,892,25,ice,"Set a personal best or challenge a ghost from the course rankings.");
+}
+
+static void trial_board(Surface s,const OnlineView *v)
+{
+    const TrialView *t=&v->trial;
+    char line[80],total[24],lap[24];
+    text(s,70,248,44,white,course_name(t->course,MODE_VS));
+    panel(s,905,196,449,72,gold);
+    centered(s,1129,243,30,ink,t->by_lap ? "FASTEST LAP" : "COURSE TIME");
+    box(s,68,300,417,544,navy);
+    course(s,276,440,t->course,0,MODE_VS);
+    centered(s,276,601,28,ice,"PERSONAL BEST");
+    clock_text(total,t->best); clock_text(lap,t->lap);
+    centered(s,276,660,44,gold,total);
+    snprintf(line,sizeof line,"Best lap   %s",lap);
+    centered(s,276,722,27,white,line);
+    if (t->rank) snprintf(line,sizeof line,"Your rank   #%u",t->rank);
+    else strcpy(line,"Unranked");
+    centered(s,276,792,28,ice,line);
+    if (!t->ready || !t->count) {
+        centered(s,930,539,35,white,v->error[0] ? "Records unavailable" :
+                 t->ready ? "No times posted yet" : "Loading records...");
+        centered(s,930,605,27,ice,v->error[0] ? "Press L1 to try again." :
+                 t->ready ? "Press Triangle to set the first time." : "");
+    } else {
+        text(s,550,319,23,ice,"Rank");
+        text(s,674,319,23,ice,"Racer");
+        centered(s,1074,319,24,t->by_lap ? ice : gold,"Total");
+        centered(s,1264,319,24,t->by_lap ? gold : ice,"Best lap");
+        for (unsigned i=0;i<t->count && i<8;i++) {
+            int y=338+59*i,focus=v->cursor==i;
+            uint32_t fg=focus ? ink : white;
+            box(s,532,y,834,53,focus ? gold : t->rows[i].id==t->personal ? 0xff1557ae : navy);
+            snprintf(line,sizeof line,"#%u",t->rows[i].rank);
+            centered(s,592,y+36,fit(line,26,108),fg,line);
+            snprintf(line,sizeof line,"%.16s%s",t->rows[i].name,t->rows[i].id==t->personal ? "  (You)" : "");
+            text(s,670,y+36,fit(line,26,302),fg,line);
+            clock_text(total,t->rows[i].total); clock_text(lap,t->rows[i].lap);
+            centered(s,1074,y+36,25,fg,total); centered(s,1264,y+36,25,fg,lap);
+        }
+        snprintf(line,sizeof line,"Page %u of %u   /   Ghosts replay the fastest complete run",t->page+1,(t->total+7)/8);
+        centered(s,948,845,23,ice,line);
+    }
+    centered(s,720,894,24,ice,"L1   Refresh       /       R1   Total or best lap       /       Left and Right   Change page");
+}
+
+static void trial_panel(Surface s,const OnlineView *v)
+{
+    const TrialView *t=&v->trial;
+    int results=v->phase==NET_RESULTS,select=v->phase==NET_SELECT;
+    char line[100],value[24];
+    text(s,70,252,44,white,course_name(t->course,MODE_VS));
+    panel(s,80,314,565,504,0xff217ddb);
+    panel(s,85,319,555,494,navy);
+    course(s,368,473,t->course,0,MODE_VS);
+    if (results) {
+        centered(s,349,648,27,ice,t->record ? "NEW PERSONAL BEST" : t->fastest ? "NEW BEST LAP" : "FINISH TIME");
+        clock_text(value,t->elapsed);
+        centered(s,334,742,68,gold,value);
+        text(s,748,254,40,white,"Lap times");
+        unsigned best=0;
+        for (unsigned i=1;i<t->laps && i<7;i++) if (t->lap_times[i]<t->lap_times[best]) best=i;
+        for (unsigned i=0;i<t->laps && i<7;i++) {
+            int y=323+69*i;
+            box(s,744,y,593,60,navy);
+            snprintf(line,sizeof line,"Lap %u",i+1);
+            text(s,775,y+40,28,white,line);
+            if (i==best) text(s,914,y+39,23,gold,"FASTEST");
+            clock_text(value,t->lap_times[i]);
+            centered(s,1193,y+40,30,i==best ? gold : white,value);
+        }
+        centered(s,720,889,26,ice,"Run verified. Your fastest full run is available as a ghost.");
+        return;
+    }
+    centered(s,347,649,27,ice,t->target ? "GHOST CHALLENGE" : "SOLO TIME TRIAL");
+    snprintf(line,sizeof line,"%.16s",t->target ? (t->ghost[0] ? t->ghost : "Loading ghost...") : v->players[0].name);
+    centered(s,330,736,fit(line,46,458),gold,line);
+    if (select) {
+        team_summary(s,v->players[0].team,3);
+        centered(s,720,890,24,ice,"Verified bests share your racer name, time and ghost. Suspicious runs go to race review.");
+    } else {
+        centered(s,1012,491,38,white,v->phase==NET_LOAD ? "Preparing time trial" :
+                 t->ghost_frames ? "Downloading ghost" : "Checking game data");
+        if (t->ghost_frames) {
+            unsigned percent=(unsigned)((uint64_t)t->downloaded*100/t->ghost_frames);
+            if (percent>100) percent=100;
+            box(s,812,565,400,12,navy); box(s,812,565,4*percent,12,gold);
+            clock_text(value,t->ghost_time);
+            centered(s,1012,649,37,gold,value);
+        }
+        centered(s,720,890,26,ice,"Hold the touchpad during the run to leave.");
+    }
 }
 
 static void quick_match(Surface s,const OnlineView *v)
@@ -1279,6 +1419,21 @@ static UiRect battle_scores(Surface s,const OnlineView *v)
 UiRect online_draw(const OnlineView *v,uint32_t *pixels,int stride)
 {
     Surface s={pixels+LEFT,stride};
+    if (v->phase==NET_RACE && v->trial.course && v->trial.target) {
+        const TrialView *t=&v->trial;
+        char line[40];
+        // Native Time Trial places its clock at the top center, unlike VS.
+        const int top=134;
+        box(s,500,top,440,57,ink);
+        snprintf(line,sizeof line,"%.16s",t->ghost);
+        text(s,519,top+38,fit(line,24,229),ice,line);
+        if (t->has_delta) {
+            unsigned a=t->delta<0 ? 0u-(unsigned)t->delta : (unsigned)t->delta;
+            snprintf(line,sizeof line,"%c%u.%03u",t->delta<0 ? '-' : '+',a/1000,a%1000);
+        } else strcpy(line,"--.---");
+        centered(s,845,top+39,fit(line,31,170),!t->has_delta ? ice : t->delta<=0 ? 0xff65ffd4 : 0xffff9376,line);
+        return (UiRect){LEFT+500,top,440,57};
+    }
     if (v->phase==NET_RACE && battle_mode(v->mode) && v->scores_ready)
         return battle_scores(s,v);
     if (v->phase==NET_RACE && v->finish_seconds) {
@@ -1301,7 +1456,7 @@ UiRect online_draw(const OnlineView *v,uint32_t *pixels,int stride)
         chevron(s,1339,188,30,8,gold);
         return (UiRect){LEFT+1040,172,348,64};
     }
-    if (v->phase==NET_OFF || v->phase==NET_RACE || v->phase>NET_BOARD) return (UiRect){0};
+    if (v->phase==NET_OFF || v->phase==NET_RACE || v->phase>NET_TIMES) return (UiRect){0};
     header(s,v);
     if ((v->phase==NET_ERROR && v->retry) || (v->phase==NET_CONNECT && v->resuming)) {
         centered(s,720,478,50,white,"Reconnecting to your room...");
@@ -1312,6 +1467,10 @@ UiRect online_draw(const OnlineView *v,uint32_t *pixels,int stride)
     else if (v->phase==NET_MODE) mode_picker(s,v);
     else if (v->phase==NET_MY_STATS) my_stats(s,v);
     else if (v->phase==NET_BOARD) rankings(s,v);
+    else if (v->phase==NET_COURSES) trial_courses(s,v);
+    else if (v->phase==NET_TIMES) trial_board(s,v);
+    else if (v->trial.course && (v->phase==NET_RESULTS || v->phase==NET_CONNECT ||
+             v->phase==NET_LOAD || v->phase==NET_SELECT)) trial_panel(s,v);
     else if (v->phase==NET_CODE) code_picker(s,v);
     else if (v->phase==NET_VOTE && v->editing==2) course_editor(s,v);
     else if (v->phase==NET_VOTE && v->editing==3) cup_slots(s,v);

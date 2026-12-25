@@ -124,6 +124,42 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
             await self.read(ws,b"END\n")
         await self.count_online(0)
 
+    async def test_trial_review_and_download(self):
+        import zlib
+        self.relay.store=Store(self.db)
+        token=f"{101:032x}"
+        key=hashlib.sha256(token.encode()).digest()
+        replay=bytes.fromhex("0001")*6400
+        self.db.execute("INSERT INTO trials VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                        (1,3,key,"First Racer",7,8,0,103650,13200,replay,zlib.compress(b"[[100,150]]")))
+        board=await self.open()
+        await board.send(f"TIMES {token} 3 0 0\n")
+        await self.read(board,b"TIMES 0 1 1 1 103650 13200\n")
+        await self.read(board,b"TIME 1 1 ")
+        await self.read(board,b"END\n")
+        trial=await self.private(2," TT 3 1")
+        await self.read(trial,b"GHOST ")
+        data=bytearray()
+        while True:
+            line=await asyncio.wait_for(trial.recv(),3)
+            if line==b"TRIAL\n":
+                break
+            if line==b"MORE\n":
+                await trial.send("MORE\n")
+                continue
+            tag,offset,raw=line.split()
+            self.assertEqual((tag,int(offset)),(b"PADS",len(data)))
+            data.extend(bytes.fromhex(raw.decode()))
+        self.assertEqual(data,replay)
+        await trial.send("READY\n")
+        await self.read(trial,b"GO\n")
+        await trial.send("ENDRUN 12 1 70000 0 0 7 1 "+"0001"*12+"\n")
+        await self.read(trial,b"ERROR TRIAL_INVALID\n")
+        report=self.relay.store.summaries()[0]
+        self.assertTrue(report["flags"])
+        self.assertEqual((report["mode"],report["track"],report["status"]),(1,3,"rejected"))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM trials").fetchone(),(1,))
+
     async def test_http_and_upgrade(self):
         reader, writer = await asyncio.open_connection("127.0.0.1", self.port)
         try:

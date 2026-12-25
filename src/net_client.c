@@ -49,8 +49,10 @@ static struct {
     int x,z;
     unsigned rank;
     bool reviewed,sampled,stats_only,board_only,board_header;
+    bool times_only;
+    TrialGhost ghost;
     bool room_confirmed;
-    char invite[ROOM_DIGITS+7];
+    char invite[32];
     uint16_t frames[HISTORY][8];
     unsigned cpu_tick[8];
     bool ready,finished;
@@ -172,6 +174,102 @@ static bool cup_record(RoomSeries *a,char **v,unsigned seats) {
 
 /* Validate a complete line, including count and seat, before publishing it.
  * All server strings except the restricted display names stay off the UI. */
+static bool trial_message(OnlineView *s,unsigned n,char **v) {
+    TrialView *t=&s->trial;
+    if (linkup.times_only) {
+        if (!linkup.board_header) {
+            if (n!=7 || strcmp(v[0],"TIMES") || !number(v[1],t->page,&t->page) ||
+                !number(v[2],8000008,&t->total) || !number(v[3],t->total,&t->rank) ||
+                !number(v[4],UINT32_MAX,&t->personal) || !number(v[5],300000,&t->best) ||
+                !number(v[6],t->best,&t->lap) || !!t->rank!=!!t->personal ||
+                (t->page && t->page*8>=t->total)) return false;
+            linkup.board_header=true;
+            return true;
+        }
+        if (n==1 && !strcmp(v[0],"END")) {
+            unsigned left=t->total-t->page*8;
+            if (t->count!=(left<8 ? left : 8)) return false;
+            t->ready=1;
+            s->phase=NET_TIMES;
+            return true;
+        }
+        unsigned i=t->count;
+        if (n!=6 || strcmp(v[0],"TIME") || i>=8 ||
+            !number(v[1],t->total,&t->rows[i].rank) || !t->rows[i].rank ||
+            !number(v[2],UINT32_MAX,&t->rows[i].id) || !t->rows[i].id ||
+            !decode_name(v[3],t->rows[i].name) || !number(v[4],300000,&t->rows[i].total) ||
+            !number(v[5],t->rows[i].total,&t->rows[i].lap) || !t->rows[i].lap) return false;
+        t->count++;
+        return true;
+    }
+    if (n==1 && !strcmp(v[0],"KEEP")) return true;
+    if (s->phase==NET_CONNECT) {
+        TrialGhost *g=&linkup.ghost;
+        if (n==7 && !strcmp(v[0],"GHOST") && t->target && !g->frames) {
+            if (!decode_name(v[1],t->ghost) || !number(v[2],DRIVER_COUNT,&g->team.front) ||
+                !number(v[3],DRIVER_COUNT,&g->team.rear) || !number(v[4],KART_COUNT-1,&g->team.kart) ||
+                !valid_team(g->team) || !number(v[5],300000,&g->time_ms) || !g->time_ms ||
+                !number(v[6],TRIAL_FRAMES,&g->frames) || !g->frames) return false;
+            t->ghost_time=g->time_ms;
+            t->ghost_frames=g->frames;
+            return true;
+        }
+        if (n==3 && !strcmp(v[0],"PADS")) {
+            unsigned offset,len=strlen(v[2]);
+            if (!len || len%4 || !number(v[1],sizeof g->pads,&offset) || offset!=2*t->downloaded ||
+                offset+len/2>g->frames*2) return false;
+            for (unsigned j=0;j<len;j+=2) {
+                const char *a=strchr(hex_digits,v[2][j]),*b=strchr(hex_digits,v[2][j+1]);
+                if (!a || !b) return false;
+                g->pads[offset++]=(a-hex_digits)*16+(b-hex_digits);
+            }
+            t->downloaded+=len/4;
+            return true;
+        }
+        if (n==1 && !strcmp(v[0],"MORE") && t->downloaded<g->frames) {
+            enqueue("MORE\n",0,0);
+            return true;
+        }
+        if (n==1 && !strcmp(v[0],"TRIAL") && !!t->target==!!g->frames && t->downloaded==g->frames) {
+            s->phase=NET_LOAD;
+            s->size=s->count=1;
+            s->track=t->course;
+            s->seed=(unsigned)millis()|1;
+            s->mode=MODE_TRIAL;
+            ports=1;
+            return true;
+        }
+    }
+    if (n==1 && !strcmp(v[0],"GO") && s->phase==NET_LOAD && linkup.ready) {
+        s->phase=NET_RACE;
+        return true;
+    }
+    if (s->phase!=NET_RACE) return false;
+    if (n==2 && !strcmp(v[0],"DELTA")) {
+        unsigned value;
+        int negative=*v[1]=='-';
+        if (!number(v[1]+negative,300000,&value)) return false;
+        t->delta=negative ? -(int)value : (int)value;
+        t->has_delta=1;
+        return true;
+    }
+    if (n==3+t->laps && !strcmp(v[0],"RESULT") && linkup.finished &&
+        number(v[1],1,&t->record) && number(v[2],1,&t->fastest)) {
+        unsigned prev=0;
+        for (unsigned i=0;i<t->laps;i++) {
+            unsigned split;
+            if (!number(v[3+i],300000,&split) || split<=prev) return false;
+            t->lap_times[i]=split-prev;
+            prev=split;
+        }
+        if (prev!=t->elapsed) return false;
+        s->phase=NET_RESULTS;
+        ports=0;
+        return true;
+    }
+    return false;
+}
+
 static bool message(char *line) {
     char *v[68];
     unsigned n=0;
@@ -242,6 +340,8 @@ static bool message(char *line) {
         if (old->resuming && (!strcmp(v[1],"WAIT") || !strcmp(v[1],"DUPLICATE")))
             old->retry=2;
         fail(!strcmp(v[1],"DESYNC") ? "Race went out of sync. No XP awarded." :
+             !strcmp(v[1],"TRIAL_INVALID") ? "Run not ranked. The server could not verify your time." :
+             !strcmp(v[1],"GHOST") ? "Ghost unavailable. Refresh the course rankings." :
              !strcmp(v[1],"KICKED") ? "The host removed you from this room." :
              !strcmp(v[1],"EXPIRED") ? "Your reserved seat expired. Rejoin with the room code." :
              !strcmp(v[1],"WAIT") ? "Waiting for the next round." :
@@ -259,6 +359,7 @@ static bool message(char *line) {
              "Server ended the match.");
         return true;
     }
+    if (old->trial.course) return trial_message(old,n,v);
     if (!strcmp(v[0],"PROBE")) {
         unsigned stamp;
         if (!linkup.room_confirmed || n!=2 || !number(v[1],UINT32_MAX,&stamp)) return false;
@@ -630,8 +731,8 @@ static void *worker(void *unused) {
         // The worker owns the greeting until the first send. No game
         // files or paths leave the console.
         size_t space=sizeof linkup.sends-linkup.length;
-        int n=snprintf(linkup.sends+linkup.length,space,"DATA %s%s STATS%s\n",digest,linkup.invite,
-                       *linkup.invite ? " RULES CUPS L" : "");
+        int n=snprintf(linkup.sends+linkup.length,space,"DATA %s%s%s\n",digest,linkup.invite,
+                       linkup.view.trial.course ? "" : *linkup.invite ? " STATS RULES CUPS L" : " STATS");
         if (n<0 || (size_t)n>=space) { net_fail("Could not verify the game data."); return NULL; }
         linkup.length+=(unsigned)n;
     }
@@ -749,11 +850,13 @@ void net_close(void) {
     started=false;
 }
 
-static int open_connection(const NetProfile *p,unsigned size,bool stats_only,const Leaderboard *board) {
+static int open_connection(const NetProfile *p,unsigned size,bool stats_only,const Leaderboard *board,
+                           const TrialView *times) {
     net_close();
     const unsigned mode=p->mode ? p->mode : MODE_VS;
     if (!p->port || p->port>65535 || strlen(p->key)!=32 || strspn(p->key,hex_digits)!=32) return 0;
     if (!stats_only) {
+        if (p->course && (p->course>16 || p->room || mode!=MODE_VS)) return 0;
         if (p->room>ROOM_JOIN || (p->room==ROOM_JOIN && !valid_code(p->code))) return 0;
         if (p->room && size!=(battle_mode(mode) ? 4u : 8u)) return 0;
         if (mode!=MODE_VS && (!battle_mode(mode) || size!=4)) return 0;
@@ -774,7 +877,12 @@ static int open_connection(const NetProfile *p,unsigned size,bool stats_only,con
         }
 #endif
     } else valid=inet_pton(AF_INET,p->host,&linkup.address.sin_addr)==1 && linkup.address.sin_addr.s_addr;
-    if (valid && board) {
+    if (valid && times) {
+        linkup.times_only=true;
+        linkup.view.trial=(TrialView){.course=times->course,.page=times->page,.by_lap=times->by_lap};
+        linkup.length=snprintf(linkup.sends,sizeof linkup.sends,"TIMES %s %u %u %u\n",
+                               p->key,times->course,times->by_lap,times->page);
+    } else if (valid && board) {
         linkup.board_only=true;
         linkup.view.board=(Leaderboard){.page=board->page,.metric=board->metric,.weekly=board->weekly};
         linkup.length=snprintf(linkup.sends,sizeof linkup.sends,"BOARD %s %u %u %u\n",
@@ -785,6 +893,11 @@ static int open_connection(const NetProfile *p,unsigned size,bool stats_only,con
     } else if (valid) {
         linkup.view.room=p->room;
         linkup.view.resuming=p->resume;
+        if (p->course) {
+            linkup.view.trial=(TrialView){.course=p->course,.target=p->ghost,
+                                          .laps=p->course==3 ? 7 : p->course==13 ? 2 : 3};
+            snprintf(linkup.invite,sizeof linkup.invite," TT %u %u",p->course,p->ghost);
+        }
         if (p->room==ROOM_CREATE) strcpy(linkup.invite,p->create_gp ? " HOSTGP" : " HOST");
         if (p->room==ROOM_JOIN) {
             strcpy(linkup.view.code,p->code);
@@ -811,8 +924,9 @@ static int open_connection(const NetProfile *p,unsigned size,bool stats_only,con
         } else
 #endif
         linkup.length=snprintf(linkup.sends,sizeof linkup.sends,
-                               "HELLO 7 %s %s %u %u %u %u %u%s STATS%s\n",p->key,encoded,size,
-                               p->team.front,p->team.rear,p->team.kart,mode,linkup.invite,p->room ? " RULES CUPS L" : "");
+                               "HELLO 7 %s %s %u %u %u %u %u%s%s\n",p->key,encoded,size,
+                               p->team.front,p->team.rear,p->team.kart,mode,linkup.invite,
+                               p->course ? "" : p->room ? " STATS RULES CUPS L" : " STATS");
         linkup.view.mode=mode;
         linkup.selected=p->team;
         linkup.view.players[0].team=p->team;
@@ -830,16 +944,21 @@ static int open_connection(const NetProfile *p,unsigned size,bool stats_only,con
 }
 
 int net_open(const NetProfile *p,unsigned size) {
-    return open_connection(p,size,false,NULL);
+    return open_connection(p,size,false,NULL,NULL);
 }
 
 int net_my_stats(const NetProfile *p) {
-    return open_connection(p,0,true,NULL);
+    return open_connection(p,0,true,NULL,NULL);
 }
 
 int net_board(const NetProfile *p,const Leaderboard *request) {
     return request && request->metric<BOARD_METRICS && request->weekly<2 &&
-           request->page<=1000000 && open_connection(p,0,true,request);
+           request->page<=1000000 && open_connection(p,0,true,request,NULL);
+}
+
+int net_times(const NetProfile *p,const TrialView *t) {
+    return t && t->course && t->course<=16 && t->page<=1000000 && t->by_lap<=1 &&
+           open_connection(p,0,true,NULL,t);
 }
 
 void net_poll(OnlineView *view) {
@@ -997,10 +1116,45 @@ int net_grid(void) {
         enqueue("READY\n",0,0);
         ready=await_frame(true,0);
         linkup.reserve=1;
-        if (ready) for (int i=0;i<2;i++) enqueue("PAD %u 0\n",linkup.sent++,0);
+        if (ready && !linkup.view.trial.course)
+            for (int i=0;i<2;i++) enqueue("PAD %u 0\n",linkup.sent++,0);
     }
     pthread_mutex_unlock(&lock);
     return ready;
+}
+
+int net_trial_ghost(TrialGhost *ghost) {
+    pthread_mutex_lock(&lock);
+    bool ok=linkup.view.phase==NET_LOAD && linkup.view.trial.course;
+    if (ok) *ghost=linkup.ghost;
+    pthread_mutex_unlock(&lock);
+    return ok;
+}
+
+void net_trial_sample(unsigned frame,unsigned ms,int progress,int x,int z,int lap,
+                      unsigned split,const uint8_t *pads,unsigned count,int final) {
+    pthread_mutex_lock(&lock);
+    OnlineView *s=&linkup.view;
+    if (s->phase==NET_RACE && s->trial.course && !linkup.finished && count && count<=12) {
+        char data[49];
+        for (unsigned i=0;i<2*count;i++) {
+            data[2*i]=hex_digits[pads[i]>>4];
+            data[2*i+1]=hex_digits[pads[i]&15];
+        }
+        data[4*count]=0;
+        size_t space=sizeof linkup.sends-linkup.length;
+        int n=snprintf(linkup.sends+linkup.length,space,"%s %u %u %d %d %d %d %u %s\n",
+                       final ? "ENDRUN" : "SEG",frame,ms,progress,x,z,lap,split,data);
+        if (n<0 || (size_t)n>=space) fail("Trial connection stalled. Run not ranked.");
+        else {
+            linkup.length+=(unsigned)n;
+            linkup.consumed=frame;
+            linkup.finished=final;
+            s->trial.elapsed=ms;
+            s->trial.current_lap=lap<0 ? 0 : (unsigned)lap;
+        }
+    }
+    pthread_mutex_unlock(&lock);
 }
 
 unsigned net_trim_us(void) {

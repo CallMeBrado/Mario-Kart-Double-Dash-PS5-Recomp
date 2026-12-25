@@ -39,6 +39,15 @@ void net_countdown(unsigned seconds);
 void net_battle_scores(const unsigned *scores,unsigned target,int holder);
 void net_finish(unsigned winner);
 void net_finish_race(unsigned winner,const unsigned places[8]);
+enum { TRIAL_FRAMES=17864 };
+typedef struct {
+    RaceTeam team;
+    unsigned frames,time_ms;
+    uint8_t pads[TRIAL_FRAMES*2];
+} TrialGhost;
+int net_trial_ghost(TrialGhost *ghost);
+void net_trial_sample(unsigned frame,unsigned ms,int progress,int x,int z,int lap,
+                      unsigned split,const uint8_t *pads,unsigned count,int final);
 
 #ifdef __cplusplus
 }

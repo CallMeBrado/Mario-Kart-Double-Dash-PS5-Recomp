@@ -44,11 +44,11 @@ dialog p{overflow-wrap:anywhere}dialog label{display:block;margin:14px 0 5px}#co
 const $=id=>document.getElementById(id);
 const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n};
 const button=(label,fn,cls)=>{const n=el('button',label,cls);n.onclick=()=>Promise.resolve().then(fn).catch(error);return n};
-const modes={3:'VS Race',4:'Balloon Battle',7:'Shine Thief',6:'Bob-omb Blast'};
+const modes={1:'Time Trial',3:'VS Race',4:'Balloon Battle',7:'Shine Thief',6:'Bob-omb Blast'};
 const courses=['Luigi Circuit','Peach Beach','Baby Park','Dry Dry Desert','Mushroom Bridge','Mario Circuit','Daisy Cruiser','Waluigi Stadium','Sherbet Land','Mushroom City','Yoshi Circuit','DK Mountain','Wario Colosseum','Dino Dino Jungle',"Bowser's Castle",'Rainbow Road'];
 const arenas=['Cookie Land','Nintendo GameCube','Block City','Pipe Plaza',"Luigi's Mansion",'Tilt-A-Kart'];
 const colors=['#ff818c','#68a6ff','#4bdfab','#ffc759','#c4a3ff','#ff93cf','#67dfeb','#ffc4a7'];
-const track=r=>!r.track?'Join rejected':(r.mode===3?courses:arenas)[r.track-1]||'Unknown course';
+const track=r=>!r.track?'Join rejected':([1,3].includes(r.mode)?courses:arenas)[r.track-1]||'Unknown course';
 const time=t=>new Date(t*1000).toLocaleString();
 const duration=t=>Math.floor(t/59.94/60)+':'+String(Math.floor(t/59.94)%60).padStart(2,'0');
 const short=id=>id.slice(0,10);
@@ -69,7 +69,7 @@ function list(){
  $('list').replaceChildren();
  for(const r of rows){
   const ban=!r.seats, b=button('',()=>{selected=r.id;list()},'entry'+(r.id===selected?' active':''));
-  b.append(el('b',ban?r.name:track(r)),el('small',ban?scope(r.kind)+' · '+short(r.subject):modes[r.mode]+' · '+r.seats.length+' players · '+duration(r.ticks)));
+  b.append(el('b',ban?r.name:track(r)),el('small',ban?scope(r.kind)+' · '+short(r.subject):modes[r.mode]+' · '+(r.mode===1?r.seats[0].name:r.seats.length+' players')+' · '+duration(r.ticks)));
   b.append(el('small',time(ban?r.created:r.started)));
   if(!ban&&r.flags.length)b.append(el('span',r.flags[0][1],'warn'));
   $('list').append(b);
@@ -132,7 +132,7 @@ function showRace(r){
  const top=el('div',null,'box'),head=el('div',null,'row');
  head.append(el('h2',track(r)),el('span',r.flags.length?'Needs review':r.status,r.flags.length?'tag warn':'tag'));
  top.append(head,el('p',modes[r.mode]+' · '+time(r.started)+' · '+duration(r.ticks)+' · '+short(r.id),'soft'));
- if(r.winner!==null)top.append(el('p','Winning seat · P'+(r.winner+1)));
+ if(r.mode!==1&&r.winner!==null)top.append(el('p','Winning seat · P'+(r.winner+1)));
  for(const [t,kind,seat,detail] of [...r.flags,...r.events].sort((a,b)=>a[0]-b[0])){
   top.append(el('div',duration(t)+'  ·  '+(seat==null?'Race':'P'+(seat+1))+'  ·  '+kind+(detail?' — '+detail:''),'event'));
  }

@@ -17,7 +17,7 @@ typedef struct {
     unsigned revision,round,practice,wins[8];
     unsigned points[8],places[8];
 } RoomSeries;
-enum { MODE_VS=3, MODE_BALLOON=4, MODE_SHINE=7, MODE_BOMB=6 };
+enum { MODE_TRIAL=1, MODE_VS=3, MODE_BALLOON=4, MODE_SHINE=7, MODE_BOMB=6 };
 static inline int battle_mode(unsigned mode) {
     return mode==MODE_BALLOON || mode==MODE_SHINE || mode==MODE_BOMB;
 }
@@ -28,8 +28,16 @@ static inline unsigned online_mode_at(unsigned cursor) {
 enum {
     NET_OFF, NET_SEARCH, NET_VOTE, NET_LOAD, NET_RACE, NET_RESULTS,
     NET_HINT, NET_SELECT, NET_CONNECT, NET_ERROR, NET_DRIVER, NET_PARTNER, NET_KART, NET_MODE, NET_CODE,
-    NET_MY_STATS, NET_BOARD
+    NET_MY_STATS, NET_BOARD, NET_COURSES, NET_TIMES
 };
+typedef struct {
+    unsigned course,by_lap,page,total,rank,personal,best,lap,count,ready;
+    struct { unsigned rank,id,total,lap; char name[RACER_NAME_MAX+1]; } rows[8];
+    unsigned target,ghost_time,ghost_frames,downloaded,elapsed,current_lap;
+    unsigned record,fastest,lap_times[7],laps,has_delta;
+    int delta;
+    char ghost[RACER_NAME_MAX+1];
+} TrialView;
 enum { BOARD_METRICS=7, BOARD_ROWS=8 };
 enum { CUP_SLOTS=6 };
 typedef struct { unsigned count,tracks[MAX_ROUNDS]; } SavedCup;
@@ -66,6 +74,7 @@ typedef struct {
     unsigned editing,rule_cursor,rule_error;
     unsigned create_gp,course_cursor;
     Leaderboard board;
+    TrialView trial;
     Lobby lobby;
     RoomMenu menu;
     unsigned retry,resuming;

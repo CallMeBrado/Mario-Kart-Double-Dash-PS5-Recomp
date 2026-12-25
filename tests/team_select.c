@@ -26,6 +26,7 @@ static unsigned reported,starts,roster_size=1,ballot;
 static int reject_code;
 static unsigned lookups,lookup_phase;
 static Leaderboard requested;
+static TrialView times;
 static RoomRules rules;
 static unsigned managed,team_updates;
 static int reading;
@@ -57,8 +58,23 @@ int net_board(const NetProfile *p,const Leaderboard *b) {
     reading=2;
     return 1;
 }
+int net_times(const NetProfile *p,const TrialView *t) {
+    assert(p->key[0] && t->course==3);
+    times=*t;
+    reading=3;
+    return 1;
+}
 void net_close(void) { reading=0; }
 void net_poll(OnlineView *v) {
+    if (reading==3) {
+        v->phase=NET_TIMES;
+        v->trial=times;
+        v->trial.personal=17;
+        v->trial.ready=v->trial.count=1;
+        v->trial.rows[0].id=29;
+        strcpy(v->trial.rows[0].name,"Ghost racer");
+        return;
+    }
     if (reading==2) {
         v->phase=NET_BOARD;
         v->board=requested;
@@ -147,6 +163,17 @@ int main(void) {
     assert(v->board.metric==6 && v->board.weekly && v->board.page==1);
     tap(RIGHT); assert(!v->board.metric && !v->board.page);
     tap(BACK); tap(OK); assert(v->phase==NET_DRIVER && !reading);
+    tap(BACK); tap(ORBIS_PAD_BUTTON_L1);
+    assert(v->phase==NET_COURSES);
+    tap(RIGHT); tap(RIGHT); tap(OK);
+    assert(v->phase==NET_TIMES && v->trial.ready);
+    tap(ORBIS_PAD_BUTTON_R1); assert(v->trial.by_lap);
+    tap(OK); assert(v->trial.target==29 && v->phase==NET_DRIVER);
+    tap(BACK); tap(ORBIS_PAD_BUTTON_SQUARE); assert(v->trial.target==17);
+    tap(BACK); tap(ORBIS_PAD_BUTTON_TRIANGLE);
+    assert(!v->trial.target && v->trial.course==3);
+    tap(BACK); tap(BACK); assert(v->phase==NET_COURSES && v->cursor==2);
+    tap(BACK); tap(OK); assert(v->phase==NET_DRIVER && !v->trial.course);
     assert(same_team(team(),initial));
     char generated[RACER_NAME_MAX+1];
     strcpy(generated,v->players[0].name);

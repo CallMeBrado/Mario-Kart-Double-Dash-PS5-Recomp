@@ -160,6 +160,33 @@ int main(int argc,char **argv)
         board.board.rows[i].self=i==1;
     }
     draw(&board,out,"rankings");
+    OnlineView trial=mine;
+    trial.phase=NET_COURSES;
+    trial.cursor=2;
+    draw(&trial,out,"courses");
+    trial.phase=NET_TIMES;
+    trial.trial=(TrialView){.course=3,.ready=1};
+    draw(&trial,out,"empty-times");
+    TrialView *t=&trial.trial;
+    t->total=t->count=8; t->rank=3; t->personal=3; t->best=98456; t->lap=13453;
+    for (unsigned i=0;i<8;i++) {
+        t->rows[i].rank=t->rows[i].id=i+1;
+        t->rows[i].total=96456+1000*i;
+        t->rows[i].lap=13253+100*i;
+        strcpy(t->rows[i].name,view.players[i].name);
+    }
+    draw(&trial,out,"time-board");
+    t->by_lap=1;
+    assert(changed(&trial,904,190,470,83));
+    t->target=1;
+    strcpy(t->ghost,"Fast racer");
+    trial.phase=NET_RACE;
+    t->delta=-348; t->has_delta=1;
+    draw(&trial,out,"live-delta");
+    trial.phase=NET_RESULTS;
+    t->elapsed=98000; t->laps=7; t->record=1;
+    for (int i=0;i<7;i++) t->lap_times[i]=14000;
+    draw(&trial,out,"time-results");
     mine.players[0].level=100;
     mine.players[0].xp=9999;
     assert(changed(&mine,574,374,174,9));
@@ -385,7 +412,7 @@ int main(int argc,char **argv)
     draw(&view,out,"error");
     /* Check bounded fields even if a caller supplies an invalid snapshot. */
     memset(&view,255,sizeof view);
-    for (unsigned i=NET_SEARCH;i<=NET_BOARD;++i) {
+    for (unsigned i=NET_SEARCH;i<=NET_TIMES;++i) {
         view.phase=i;
         draw(&view,NULL,NULL);
     }

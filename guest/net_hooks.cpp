@@ -18,10 +18,12 @@ struct Run {
     NetPlan plan{};
     bool course=false, seeded=false, grid=false;
     unsigned steps=0;
+    unsigned recorder=0,record=0,reported=0,completed=0;
     FinishClock finish{};
     battle::Rules rules{};
     uint16_t frame[8]{};
 } run;
+static TrialGhost opponent;
 // Attach only this kart's position to the half-second simulation check.
 void check_race(unsigned mgr,unsigned state) {
     const auto kart=mem_r32(mgr+0x48+4*run.plan.seat);
@@ -39,6 +41,9 @@ bool arena(const NetPlan &p) {
     return p.mode==4 || p.mode==7 || p.mode==6;
 }
 bool matches_plan() {
+    if (run.plan.mode==1)
+        return mem_r32(info+8)==1 && !mem_r32(info+0x28) && mem_r32(info+16)==2 &&
+               mem_r16(info+0x20)==1 && mem_r16(info+0x22)==1 && !mem_r16(info+0x114);
     return mem_r32(info+8)==run.plan.mode && !mem_r32(info+0x28) &&
            mem_r32(info+0x10)==(arena(run.plan) ? 0 : run.plan.engine) &&
            mem_r32(info+0x14)==run.plan.items && mem_r8(info+0x2c)==(run.plan.engine==3) &&
@@ -71,7 +76,9 @@ void __real_fn_801781D8(CPU *);
 void __real_fn_801CEC6C(CPU *);
 void __real_fn_80187980(CPU *);
 void __real_fn_801CCEE0(CPU *);
-void fn_8018C904(CPU *);
+void __real_fn_8018C904(CPU *);
+void __real_fn_801DE0FC(CPU *);
+void __real_fn_801DE010(CPU *);
 void fn_801A05B8(CPU *);
 void __real_fn_8019F74C(CPU *);
 void __real_fn_801D1410(CPU *);
@@ -145,7 +152,7 @@ void __wrap_fn_801598DC(CPU *c) {
         wait=0;
         return __real_fn_801598DC(c);
     }
-    if (plan.mode!=3 && (!arena(plan) || plan.size<2 || plan.size>4 || plan.track<1 || plan.track>6)) {
+    if (plan.mode!=3 && plan.mode!=1 && (!arena(plan) || plan.size<2 || plan.size>4 || plan.track<1 || plan.track>6)) {
         net_fail("Invalid battle setup.");
         return __real_fn_801598DC(c);
     }
@@ -160,10 +167,10 @@ void __wrap_fn_801598DC(CPU *c) {
     switch (state) {
     // Enter the standard two-pad menu. RaceApp configures the complete
     // network field after the game has finalized local menu choices.
-    case 1: mem_w32(scene+0x20f4,1); break;
+    case 1: mem_w32(scene+0x20f4,plan.mode==1 ? 0 : 1); break;
     case 4: mem_w32(scene+0x20f8,0); break;
     case 7:
-        mem_w32(scene+0x2100,arena(plan) ? 3 : 1);
+        mem_w32(scene+0x2100,plan.mode==1 ? 2 : arena(plan) ? 3 : 1);
         mem_w32(scene+0x2104,arena(plan) ? 0 : 1);
         break;
     case 10:
@@ -171,7 +178,7 @@ void __wrap_fn_801598DC(CPU *c) {
         mem_w32(scene+0x2118,plan.mode==4 ? 0 : plan.mode==7 ? 1 : 2);
         break;
     case 13:
-        for (unsigned i=0;i<2;i++) {
+        for (unsigned i=0;i<(plan.mode==1 ? 1u : 2u);i++) {
             const auto entry=scene+i*0x1c;
             if (!mem_r32(entry+0x2144))
                 mem_w32(entry+0x212c,2*i+(mem_r32(entry+0x2138)!=0xffffffffu));
@@ -180,13 +187,13 @@ void __wrap_fn_801598DC(CPU *c) {
     default: return __real_fn_801598DC(c);
     }
     wait=14;
-    confirm(c,__real_fn_801598DC,state==13 ? 2 : 1);
+    confirm(c,__real_fn_801598DC,state==13 && plan.mode!=1 ? 2 : 1);
 }
 
 void __wrap_fn_8016A470(CPU *c) {
     static unsigned wait;
     NetPlan plan;
-    if (net_plan(&plan) && plan.mode==3 && run.plan.seed==plan.seed && !run.course &&
+    if (net_plan(&plan) && (plan.mode==3 || plan.mode==1) && run.plan.seed==plan.seed && !run.course &&
         mem_r32(c->r[3]+0x338)==1) {
         if (!wait) {
             wait=15;
@@ -216,7 +223,8 @@ void __wrap_fn_801CEC6C(CPU *c) {
         c->r[3]=mem_r32(0x80332aa8+12*row);
         c->r[4]=2;
         run.course=true;
-    } else if (c->lr==0x8016b2f4 && net_plan(&plan) && plan.mode==3 && run.plan.seed==plan.seed &&
+    } else if ((c->lr==0x8016b2f4 || c->lr==0x8016b2c8) && net_plan(&plan) &&
+        (plan.mode==3 || plan.mode==1) && run.plan.seed==plan.seed &&
         !run.course && plan.track>=1 && plan.track<=16) {
         const unsigned row=plan.track-1;
         c->r[3]=mem_r32(0x803322e8+12*row);
@@ -232,6 +240,21 @@ void __wrap_fn_801CCEE0(CPU *c) {
     // RaceApp::call sees the final shuffled grid and a copy of local
     // preferences. Normalize only this race, leaving both cards alone.
     NetPlan plan;
+    if (c->lr==0x80171000 && net_plan(&plan) && plan.mode==1 && plan.seed==run.plan.seed &&
+        run.course && mem_r32(info+8)==1 && !mem_r32(info+0x28)) {
+        const auto &t=plan.teams[0];
+        CPU setup=*c;
+        setup.r[3]=info;
+        setup.r[4]=0;
+        setup.r[5]=t.kart;
+        setup.r[6]=t.front;
+        setup.r[7]=mem_r32(0x80352808);
+        setup.r[8]=t.rear;
+        setup.r[9]=0;
+        __real_fn_8018C904(&setup);
+        mem_w32(info+4,plan.seed);
+        if (!net_trial_ghost(&opponent)) net_fail("Could not load the time trial.");
+    }
     if (net_plan(&plan) && c->lr==(arena(plan) ? 0x80174abcu : 0x8016b6ccu) &&
         plan.seed==run.plan.seed &&
         run.course && mem_r32(info+8)==plan.mode && mem_r16(info+0x1c)==2 &&
@@ -265,16 +288,60 @@ void __wrap_fn_801CCEE0(CPU *c) {
             setup.r[7]=mem_r32(0x80352808+4*i);
             setup.r[8]=team.rear;
             setup.r[9]=0;
-            fn_8018C904(&setup);
+            __real_fn_8018C904(&setup);
         }
     }
     __real_fn_801CCEE0(c);
 }
 
+// The time attack initializer has already allocated its own copy of the
+// card replay here. Replace only that copy, never the user's GhostFile.
+void __wrap_fn_801DE0FC(CPU *c) {
+    if (c->lr!=0x801cd588 || run.plan.mode!=1 || !run.course || !net_ports())
+        return __real_fn_801DE0FC(c);
+    unsigned app=c->r[31],copy=mem_r32(app+60);
+    run.recorder=mem_r32(app+40);
+    // RaceApp owns the recording after PadRecorder detaches it on the
+    // finish tick. Read the final partial chunk from that same allocation.
+    run.record=mem_r32(app+44);
+    c->r[3]=0;
+    if (!opponent.frames) return;
+    if (!valid(copy) || copy>0x81800000u-40-2*TRIAL_FRAMES || opponent.frames>TRIAL_FRAMES) {
+        net_fail("Could not allocate the ghost replay.");
+        return;
+    }
+    for (unsigned i=0;i<40;i++) mem_w8(copy+i,0);
+    mem_w8(copy,opponent.team.front);
+    mem_w8(copy+1,opponent.team.rear);
+    mem_w8(copy+2,opponent.team.kart);
+    mem_w8(copy+3,c->r[4]);
+    mem_w32(copy+8,opponent.time_ms);
+    mem_w32(copy+12,opponent.frames);
+    for (unsigned i=0;i<2*opponent.frames;i++) mem_w8(copy+40+i,opponent.pads[i]);
+    c->r[3]=1;
+}
+
+void __wrap_fn_801DE010(CPU *c) {
+    if (c->lr==0x801ce16c && run.plan.mode==1 && run.recorder) return;
+    __real_fn_801DE010(c);
+}
+
+void __wrap_fn_8018C904(CPU *c) {
+    if (c->lr==0x801cd5c8 && run.plan.mode==1 && run.recorder && opponent.frames && net_ports()) {
+        c->r[5]=opponent.team.kart;
+        c->r[6]=opponent.team.front;
+        c->r[8]=opponent.team.rear;
+    }
+    __real_fn_8018C904(c);
+}
+
 void __wrap_fn_80187980(CPU *c) {
     NetPlan plan;
     if (net_plan(&plan) && run.plan.seed==plan.seed && run.course && !run.seeded) {
-        if (c->r[4]!=info || !matches_plan()) net_fail("Could not prepare a matching grid.");
+        if (plan.mode==1 && (!valid(run.recorder) ||
+            mem_r32(0x803cbd4c)!=mem_r32(0x803322e8+12*(plan.track-1))))
+            net_fail("Could not initialize the time trial recorder.");
+        else if (c->r[4]!=info || !matches_plan()) net_fail("Could not prepare a matching grid.");
         else {
             mem_w32(info+4,plan.seed);
             run.seeded=true;
@@ -293,6 +360,43 @@ void __wrap_fn_801781D8(CPU *c) {
     mem_w16(info+0x20,1);
 }
 
+static void time_trial(CPU *c,unsigned mgr) {
+    const unsigned kart=mem_r32(mgr+0x48),record=run.record;
+    const unsigned frame=mem_r32(run.recorder);
+    const unsigned laps=run.plan.track==3 ? 7 : run.plan.track==13 ? 2 : 3;
+    const char *error=nullptr;
+    if (!valid(kart) || !valid(record) || record>0x81800000u-40-2*TRIAL_FRAMES ||
+        mem_r32(kart+12)!=laps || frame<run.reported || frame>run.reported+12 ||
+        (!mem_r8(kart+0x29) && mem_r32(run.recorder+208)!=record))
+        error="The replay recorder stopped. Run not ranked.";
+    else if (frame>TRIAL_FRAMES) error="Time limit reached. This run is too long for a ghost.";
+    else {
+        bool final=mem_r8(kart+0x29)!=0;
+        unsigned count=frame-run.reported;
+        if (!final && count<12) return;
+        int lap=int32_t(mem_r32(kart+0x2c));
+        unsigned ms=mem_r32(kart+0x84),split=0;
+        unsigned times=mem_r32(kart+24);
+        if (!count || !valid(times) || lap>int(laps) || lap< -1 || (final && lap!=int(laps)))
+            error="Could not verify the lap splits.";
+        else {
+            if (lap>int(run.completed)) {
+                split=mem_r32(times+4*run.completed);
+                ++run.completed;
+            }
+            uint8_t data[24];
+            for (unsigned i=0;i<2*count;i++) data[i]=mem_r8(record+40+2*run.reported+i);
+            net_trial_sample(frame,ms,int(LDF32(kart+0x54)*10000),int(LDF32(kart+0x5c)),
+                             int(LDF32(kart+0x64)),lap,split,data,count,final);
+            run.reported=frame;
+            if (!final) return;
+        }
+    }
+    if (error) net_fail(error);
+    leave_race(c);
+    run={};
+}
+
 void __wrap_fn_8019F74C(CPU *c) {
     if (run.seeded && net_ports()) {
         const auto mgr=mem_r32(0x803cb7e8);
@@ -303,6 +407,10 @@ void __wrap_fn_8019F74C(CPU *c) {
             net_fail("Race setup changed. Return to player selection.");
         } else if (phase==17) {
             if (!run.grid) run.grid=net_grid();
+            if (run.plan.mode==1) {
+                if (run.grid) time_trial(c,mgr);
+                return __real_fn_8019F74C(c);
+            }
             if (run.grid) {
                 NetTag labels[8]{};
                 tags::project(c,c->r[3],run.plan.seat,run.plan.size,run.plan.mode,labels);
@@ -369,7 +477,7 @@ void __wrap_fn_801D1410(CPU *c) {
     // PadMgr calls expand once per port in ascending order. Exchange the
     // game's own two-byte packed data instead of sampling rendered frames.
     const unsigned i=c->r[30];
-    if (run.grid && i<run.plan.size && (c->lr==0x801dc23c || c->lr==0x801dc288) &&
+    if (run.grid && run.plan.mode!=1 && i<run.plan.size && (c->lr==0x801dc23c || c->lr==0x801dc288) &&
         mem_r32(0x80352808+4*i)==c->r[3]) {
         if (!i) {
             if (!net_input(mem_r16(c->r[4]) & 0xff7f,run.frame)) run.grid=false;

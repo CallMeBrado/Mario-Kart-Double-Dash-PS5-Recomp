@@ -160,7 +160,7 @@ static void poll_profile(void) {
             save_team(profile.team);
         }
     } else changing_team=false;
-    if ((screen.phase==NET_VOTE || screen.phase==NET_RESULTS) && screen.seat<screen.count)
+    if (!screen.trial.course && (screen.phase==NET_VOTE || screen.phase==NET_RESULTS) && screen.seat<screen.count)
         cache_xp(&screen.players[screen.seat]);
 }
 
@@ -563,6 +563,63 @@ static void reconnect(uint64_t now) {
     if (net_open(&profile,8)) poll_profile();
 }
 
+static void load_times(void) {
+    screen.phase=NET_TIMES;
+    screen.cursor=0;
+    screen.trial.ready=0;
+    screen.error[0]=0;
+    if (!net_times(&profile,&screen.trial)) strcpy(screen.error,"Could not load times.");
+}
+
+static void time_menu(unsigned press) {
+    TrialView *t=&screen.trial;
+    if (screen.phase==NET_COURSES) {
+        if (press&ORBIS_PAD_BUTTON_CIRCLE) {
+            screen.phase=NET_MODE;
+            screen.cursor=0;
+        } else if (press&ORBIS_PAD_BUTTON_CROSS) {
+            *t=(TrialView){.course=screen.cursor+1};
+            load_times();
+        } else if (press&(ORBIS_PAD_BUTTON_UP|ORBIS_PAD_BUTTON_DOWN|ORBIS_PAD_BUTTON_LEFT|ORBIS_PAD_BUTTON_RIGHT))
+            move_cursor(&screen,4,16,press);
+        return;
+    }
+    if (press&ORBIS_PAD_BUTTON_CIRCLE) {
+        net_close();
+        screen.phase=NET_COURSES;
+        screen.cursor=t->course-1;
+        *t=(TrialView){0};
+        screen.error[0]=0;
+    } else if (press&ORBIS_PAD_BUTTON_R1) {
+        t->by_lap^=1;
+        t->page=0;
+        load_times();
+    } else if (press&ORBIS_PAD_BUTTON_L1) load_times();
+    else if (!t->ready) {
+        if (screen.error[0]) return;
+        OnlineView reply={0};
+        net_poll(&reply);
+        if (reply.phase==NET_TIMES) *t=reply.trial;
+        else if (reply.phase!=NET_CONNECT) strcpy(screen.error,"Could not load times.");
+    } else if (press&(ORBIS_PAD_BUTTON_UP|ORBIS_PAD_BUTTON_DOWN)) {
+        move_cursor(&screen,1,t->count,press);
+    } else if ((press&ORBIS_PAD_BUTTON_LEFT) && t->page) {
+        t->page--; load_times();
+    } else if ((press&ORBIS_PAD_BUTTON_RIGHT) && (t->page+1)*8<t->total) {
+        t->page++; load_times();
+    } else if ((press&ORBIS_PAD_BUTTON_TRIANGLE) || ((press&ORBIS_PAD_BUTTON_SQUARE) && t->personal) ||
+               ((press&ORBIS_PAD_BUTTON_CROSS) && screen.cursor<t->count)) {
+        t->target=press&ORBIS_PAD_BUTTON_TRIANGLE ? 0 :
+                  press&ORBIS_PAD_BUTTON_SQUARE ? t->personal : t->rows[screen.cursor].id;
+        t->ghost[0]=0;
+        if (t->target) strcpy(t->ghost,t->target==t->personal ? "Personal best" : t->rows[screen.cursor].name);
+        screen.mode=MODE_VS;
+        screen.size=8;
+        screen.phase=NET_DRIVER;
+        screen.cursor=driver_index(screen.players[0].team.front);
+    }
+}
+
 int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,int allow) {
     uint32_t press=buttons & ~previous;
     previous=buttons;
@@ -578,6 +635,15 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
     }
     if (screen.phase!=NET_ERROR && (user!=player.owner || (read_user && !read_user(user,NULL)))) {
         changed_user();
+        return 1;
+    }
+    if (screen.phase==NET_MODE && (press&ORBIS_PAD_BUTTON_L1)) {
+        screen.phase=NET_COURSES;
+        screen.cursor=0;
+        return 1;
+    }
+    if (screen.phase==NET_COURSES || screen.phase==NET_TIMES) {
+        time_menu(press);
         return 1;
     }
     if (screen.phase==NET_BOARD || (screen.phase==NET_MODE && (press&ORBIS_PAD_BUTTON_R1))) {
@@ -606,7 +672,7 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
         else if (!touch) touch=now;
         else if (now>touch+1000000) {
             net_leave();
-            net_fail("You left the match. No XP awarded.");
+            net_fail(screen.trial.course ? "Time trial canceled." : "You left the match. No XP awarded.");
             touch=0;
             return 1;
         }
@@ -679,6 +745,17 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
     }
     if (press&ORBIS_PAD_BUTTON_CIRCLE) {
         RaceTeam *t=&screen.players[0].team;
+        if (screen.trial.course && (screen.phase==NET_RESULTS || screen.phase==NET_ERROR ||
+                screen.phase==NET_CONNECT || screen.phase==NET_LOAD)) {
+            unsigned id=screen.trial.course;
+            net_close();
+            setup(data,user);
+            if (screen.phase==NET_MODE) {
+                screen.trial.course=id;
+                load_times();
+            }
+            return 1;
+        }
         if (screen.phase==NET_ERROR && screen.room==ROOM_JOIN && net_at_menu() &&
             user==player.owner && (!read_user || read_user(user,NULL))) {
             char code[ROOM_DIGITS+1];
@@ -713,6 +790,7 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
             return 1;
         }
         if (screen.phase==NET_DRIVER) {
+            if (screen.trial.course) { load_times(); return 1; }
             if (screen.room==ROOM_JOIN) {
                 screen.phase=NET_CODE;
                 screen.cursor=11;
@@ -796,6 +874,8 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
                 profile.mode=screen.mode;
                 profile.room=screen.room;
                 profile.create_gp=screen.create_gp;
+                profile.course=screen.trial.course;
+                profile.ghost=screen.trial.target;
                 memcpy(profile.code,screen.code,sizeof profile.code);
                 if (profile.secure && !installation_key(data)) {
                     error("Could not open this installation's online identity.");

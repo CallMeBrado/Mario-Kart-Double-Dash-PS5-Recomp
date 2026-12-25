@@ -12,6 +12,7 @@ Select a mode with **Cross** for public matchmaking or **Square** to host.
 Press **Triangle** again to join a private room by code.
 Select **[My Stats](#player-stats)** below the four modes to see your own record.
 Select **[Grand Prix](#online-grand-prix)** next to it to host a private cup.
+Press **L1** for [Time Trials](#time-trials).
 
 The green **online** count shows connected players across public and private
 lobbies and matches on the selected server. It excludes CPU karts and
@@ -216,6 +217,43 @@ battles share the same level and XP. Each connected player earns 25 XP and
 the winner earns 25 more. Every 100 XP adds a level up to level 100.
 Leaving before results forfeits the match's XP.
 The separate Grand Prix card and unlocks do not supply or store online XP.
+
+## Time Trials
+
+Press **L1** on the Online Play mode screen, select one of the 16 course
+previews and press **Cross**. The course board shows your personal best,
+best lap and place. Use **Up/Down** to select a racer, **Left/Right** to
+change pages, **R1** to switch between course and best-lap rankings and
+**L1** to refresh. Equal times share a rank.
+
+* **Triangle** starts a solo run, including the first record on a course.
+* **Cross** races the selected player's ghost. The first entry in the
+  course-time ranking is the current world record on that server.
+* **Square** races your personal ghost once you have a completed run.
+
+Choose your team and confirm **Start trial**. The game downloads the
+selected full-run replay into memory and plays it using native Time Trial
+controls. The gap below the clock compares elapsed times at the same
+course progress. Green means ahead or even and red means behind. The gap
+updates as you advance and can lag during a network slowdown.
+
+Each finish lists every lap in milliseconds and highlights the fastest.
+Press **Circle** to see the updated rankings. A quicker individual lap is
+saved even if the total is slower. Ghosts always represent the player's
+fastest complete run. The native recorder holds 17,864 input frames
+including the countdown, about 4 minutes 54 seconds of timed driving.
+Longer or disconnected runs cannot publish a record. Hold the touchpad
+for one second to leave. These runs do not affect VS wins, XP or the
+offline ghost on your memory card.
+
+Online trials send the selected racer name, team, controller inputs,
+positions, progress and times to the relay. The relay keeps a best replay
+and best-lap time per profile and course. Players can download the replay
+by selecting it on the board. The game checks its disc data on the secure
+relay. The server checks the simulation clock against elapsed time, input
+continuity, lap count, splits, movement and course progress. Inconsistent
+runs are rejected and flagged in **Race review & bans**. These checks
+do not independently simulate the full course or prove client integrity.
 
 ## World rankings
 
