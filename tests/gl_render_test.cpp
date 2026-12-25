@@ -104,6 +104,41 @@ static gx::Batch frame(bool race,bool full_clear) {
     return b;
 }
 
+static PFNGLCREATEPROGRAMPROC create_program;
+static unsigned late_programs;
+static GLuint GLAD_API_PTR observe_link() {
+    ++late_programs;
+    return create_program();
+}
+
+// A pair of alpha layers can change tint and scale together on first use.
+// Every combination below should already be linked, even on an empty cache.
+static void check_effects() {
+    auto b=frame(true,true);
+    auto &s=b.states[0];
+    s.num_texgens=2;
+    b.packed.resize(b.verts.size()*gx::packed_stride(2));
+    for (size_t i=0;i<b.verts.size();++i)
+        memcpy(b.packed.data()+i*gx::packed_stride(2),&b.verts[i],gx::packed_stride(2));
+    s.bp[0]=0x402;
+    s.bp[0x28]=0x49040;
+    s.bp[0x41]=0x419;
+    s.bp[0x42]=0x180;
+    s.bp[0x43]=1;
+    create_program=glCreateProgram;
+    glCreateProgram=observe_link;
+    for (unsigned pass=0;pass<4;++pass) {
+        s.bp[0xc0]=pass ? 0x8ffff : 0x8428f;
+        s.bp[0xc1]=pass==0 ? 0xae670 : pass==1 ? 0x18e670 : 0x8e670;
+        s.bp[0xc2]=pass==0 ? 0xfff0 : pass==3 ? 0x8248f : 0x82fff;
+        s.bp[0xc3]=pass==0 ? 0x18e600 : pass==1 ? 0xcea00 : 0x1cea00;
+        s.bp[0xf3]=pass ? 0x3e0000 : 0x3f0000;
+        assert(gl_render::submit(b));
+    }
+    glCreateProgram=create_program;
+    assert(!late_programs && glGetError()==GL_NO_ERROR);
+}
+
 // Read the 2x2 probe back through a textured GX pass. A constant 0.5
 // depth gives a 24-bit value of 0x800000, copied into R, G and B.
 static void sample_depth(gx::Batch &b) {
@@ -263,6 +298,7 @@ int main(int argc,char **argv) {
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&target);
     glGetIntegerv(GL_ACTIVE_TEXTURE,&active);
     assert(primed && !program && !target && active==GL_TEXTURE0);
+    check_effects();
     test_anisotropy();
     std::vector<uint32_t> pixels(w*h);
     for (int i=0;i<4;++i) {

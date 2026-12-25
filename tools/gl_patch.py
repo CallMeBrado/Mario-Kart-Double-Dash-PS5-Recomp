@@ -113,7 +113,12 @@ static std::string primitive_shader(const ShaderKey &k) {
     }
     return source;
 }
+#include "gl_prime.h"
 static void shader_cache_open() {''')
+    patch('            L.total += (int)L.shipped.size();', '''            prime_alpha_effects([&](const ShaderKey &k) {
+                if (have.insert(k).second) L.shipped.push_back(k);
+            });
+            L.total += (int)L.shipped.size();''')
     patch('canonicalize_shader_key(r.k);', '''const bool sprite = r.k.fog == point_variant;
             canonicalize_shader_key(r.k);
             if (sprite) r.k.fog = point_variant;''', 2)
@@ -249,8 +254,6 @@ void bind_hd(uint32_t id,uint64_t hash,unsigned name,unsigned w,unsigned h,unsig
                 cur_state = c.state;''')
     patch('            draw_cmd(b, c);', '''            draw_cmd(b, run);
             ++gl_render::work.draws;''')
-    patch('void render_set_window_size(int w, int h) {',
-          '#include "gl_prime.h"\n\nvoid render_set_window_size(int w, int h) {')
     write_changed(Path(source), code)
 
     data = (DD / "src/shader_keys.bin").read_bytes()
