@@ -7,8 +7,9 @@ one full-screen camera per console. Local split screen stays separate.
 
 ## Choose a mode
 
-At **How many players?** press **Triangle** to open Online Play. Pick the
-same mode as your friends. Each mode has its own matchmaking queue.
+At **How many players?** press **Triangle** to open Online Play.
+Select a mode with **Cross** for public matchmaking or **Square** to host.
+Press **Triangle** again to join a private room by code.
 
 | Mode | Players | Goal |
 | --- | --- | --- |
@@ -26,7 +27,26 @@ nearest drivers when karts bunch up. Each console checks the view from
 its own camera. A wall hides a nameplate when it blocks both the driver's
 head and body. Your own kart and CPU replacements have no label.
 
-## Join a match
+## Play with friends
+
+1. **Host** — Highlight VS Race or a Battle mode and press **Square**.
+   Choose your driver, partner and kart. Confirm **Create room**, then
+   share the eight digits above the voting choices with your friends.
+2. **Guests** — Press **Triangle** on the mode screen. Use the D-pad or
+   stick and **Cross** to enter the digits, including any leading zeros.
+   **Square** deletes one digit. Select **Next**, pick your team and
+   confirm **Join room**. The code selects the host's mode automatically.
+   If a code fails, **Circle** returns to the keypad with your team saved.
+3. Everyone can vote. The host presses **Triangle** to start with at least
+   two players. Private rooms wait for the host even when full. If the
+   host leaves during voting, the next player takes over with the same code.
+
+Anyone with the code can join while seats are open. Public matchmaking
+never fills a private room. Codes work for one match and close when the
+last player leaves or the host starts. Create a new room for the next match.
+The same integrity checks, XP, voting rules and CPU handoff apply.
+
+## Join a public match
 
 1. Use the D-pad or left stick to choose your mode, driver, partner and kart.
    Press **Cross** to confirm each pick or **Circle** to go back one step.
@@ -274,12 +294,15 @@ for independent game processes with disposable profiles.
 ```sh
 python3 -B tests/net_race.py --racers 2 --ticks 1150 --drop
 python3 -B tests/net_race.py --racers 8 --ticks 1260 --drop
+python3 -B tests/net_race.py --private --players 3 --ticks 940 --drop
+python3 -B tests/net_race.py --private --mode bomb --players 2 --ticks 940 --drop
 for mode in balloon shine bomb; do
     python3 -B tests/net_race.py --mode "$mode" --players 4 --ticks 1050 --drop
 done
 ```
 
-The first test waits the full minute. The others fill the lobby. Each test
+The first test waits the full minute. Private tests use the host's start
+control and enter the code on each guest. The others fill the lobby. Each test
 uses the normal menu controls, votes and disconnects one player mid-match
 to check CPU takeover. These short tests cover match starts and handoffs.
 
@@ -298,7 +321,7 @@ use the local server image and pass the script over stdin from the project root.
 docker run --rm --pull never --network none --read-only --cap-drop ALL \
   --security-opt no-new-privileges --memory 512m --cpus 3 \
   --tmpfs /data:rw,uid=10001,gid=10001,size=16m \
-  --entrypoint python -i kart-server:8 -B - --soak 120 < tests/relay_load.py
+  --entrypoint python -i kart-server:9 -B - --soak 120 < tests/relay_load.py
 ```
 
 Use `--headroom` for a 16–40 room sweep or `--headroom --hold 24 --soak 120`

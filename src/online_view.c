@@ -137,11 +137,12 @@ static void header(Surface s,const OnlineView *v)
         uint32_t *row=s.p+y*s.stride+236;
         memmove(row+(138-y)/5,row,540*sizeof *row);
     }
-    if (v->phase==NET_SELECT || (v->phase>=NET_DRIVER && v->phase<=NET_MODE))
+    if (v->phase==NET_SELECT || (v->phase>=NET_DRIVER && v->phase<=NET_CODE))
         racer_banner(s,v);
     else {
         panel(s,1080,62,345,70,ink);
-        const char *title=mode_name(v->mode);
+        const char *title=v->room && (v->phase==NET_ERROR || v->phase==NET_CONNECT)
+                        ? "Private room" : mode_name(v->mode);
         centered(s,1250,110,fit(title,38,318),white,title);
     }
 }
@@ -182,6 +183,28 @@ static void footer(Surface s,const OnlineView *v)
     int picking=phase>=NET_DRIVER && phase<=NET_MODE;
     box(s,0,928,W,3,sky);
     box(s,0,931,W,108,navy);
+    if (phase==NET_MODE) {
+        button(s,82,985,DPAD); text(s,123,995,27,white,"Choose");
+        button(s,306,985,CROSS); text(s,347,995,27,white,"Public");
+        button(s,516,985,SQUARE); text(s,557,995,27,white,"Create room");
+        button(s,840,985,TRIANGLE); text(s,881,995,27,white,"Join by code");
+        button(s,1215,985,CIRCLE); text(s,1256,995,27,white,"Back");
+        return;
+    }
+    if (phase==NET_CODE || (vote && v->room)) {
+        int code=phase==NET_CODE;
+        button(s,95,985,DPAD); text(s,135,995,27,white,"Choose");
+        button(s,375,985,CROSS); text(s,415,995,27,white,code ? "Select" : "Vote");
+        if (code) {
+            button(s,670,985,SQUARE); text(s,710,995,27,white,"Delete digit");
+        } else if (!v->seat && v->count>=2) {
+            button(s,670,985,TRIANGLE);
+            text(s,710,995,27,gold,battle_mode(v->mode) ? "Start battle" : "Start race");
+        }
+        button(s,1115,985,CIRCLE);
+        text(s,1155,995,27,white,code ? "Back" : "Leave room");
+        return;
+    }
     if (select) {
         if (v->can_switch_name) {
             button(s,95,985,TRIANGLE);
@@ -197,7 +220,8 @@ static void footer(Surface s,const OnlineView *v)
     }
     if (select || vote || picking) {
         button(s,725,985,CROSS);
-        const char *find=battle_mode(v->mode) ? "Find a battle" : "Find a race";
+        const char *find=v->room==ROOM_CREATE ? "Create room" : v->room==ROOM_JOIN ? "Join room" :
+                         battle_mode(v->mode) ? "Find a battle" : "Find a race";
         text(s,765,995,29,white,select ? find : picking ? "Confirm" : "Vote");
     }
     button(s,1115,985,CIRCLE);
@@ -417,28 +441,74 @@ static void mode_picker(Surface s,const OnlineView *v)
         mode_symbol(s,x+353,y+206,mode);
         centered(s,x+484,y+215,24,white,i ? "2 to 4 players" : "2 to 8 racers");
     }
-    centered(s,W/2,889,25,ice,"Choose your team next. Matchmaking starts after you confirm your kart.");
+    centered(s,W/2,889,25,ice,"Choose a mode to play or host. Joining by code uses the host's mode.");
+}
+
+static void code_picker(Surface s,const OnlineView *v)
+{
+    static const char *const keys[]={"1","2","3","4","5","6","7","8","9","Clear","0","Next"};
+    int len=0;
+    while (len<ROOM_DIGITS && v->code[len]) ++len;
+    text(s,72,251,46,white,"Join a private room");
+    panel(s,74,302,664,525,0xff175eb9);
+    panel(s,79,307,654,515,navy);
+    centered(s,406,410,30,ice,"Enter the host's 8-digit code");
+    for (int i=0;i<ROOM_DIGITS;i++) {
+        int x=105+73*i+(i>=4 ? 20 : 0);
+        int here=i==len;
+        box(s,x,463,65,105,here ? gold : 0xff3266a4);
+        box(s,x+3,466,59,99,ink);
+        if (i<len) {
+            char digit[2]={v->code[i],0};
+            centered(s,x+32,536,51,white,digit);
+        } else box(s,x+19,539,27,4,here ? gold : ice);
+    }
+    centered(s,406,662,29,white,"The host chooses the mode.");
+    centered(s,406,716,26,ice,"Check your team before joining.");
+    for (int i=0;i<12;i++) {
+        int x=803+(i%3)*193,y=302+(i/3)*135,focus=(int)v->cursor==i;
+        int disabled=i==11 ? len<ROOM_DIGITS : i==9 ? !len : len==ROOM_DIGITS;
+        box(s,x,y+5,178,119,0xff020d2e);
+        box(s,x,y,178,119,focus ? white : 0xff217ddb);
+        box(s,x+4,y+4,170,111,focus ? gold : disabled ? navy : 0xff104696);
+        centered(s,x+89,y+(i==9 || i==11 ? 72 : 78),i==9 || i==11 ? 34 : 50,
+                 focus ? ink : disabled ? 0xff86a3cc : white,keys[i]);
+    }
+    centered(s,W/2,889,26,ice,len==ROOM_DIGITS ? "Select Next to continue." :
+             "Ask the host for the code shown above the vote.");
 }
 
 static void quick_match(Surface s,const OnlineView *v)
 {
     int battle=battle_mode(v->mode);
-    text(s,74,262,43,white,"Quick Match");
+    text(s,74,262,43,white,v->room==ROOM_CREATE ? "Create a private room" :
+         v->room==ROOM_JOIN ? "Join a private room" : "Quick Match");
     panel(s,76,318,693,220,white);
     panel(s,80,322,685,212,gold);
     for (int i=0;i<(battle ? 2 : 3);++i) {
         chevron(s,(battle ? 118 : 136)+i*28,373,68,16,ink);
         chevron(s,(battle ? 634 : 595)+i*28,373,68,16,ink);
     }
-    const char *title=battle ? mode_name(v->mode) : "100cc";
-    centered(s,422,battle ? 421 : 438,fit(title,86,376),ink,title);
-    centered(s,422,500,31,ink,battle ? "2 to 4 players" : "2 to 8 racers");
+    char code[16];
+    snprintf(code,sizeof code,"%.4s %.4s",v->code,v->code+4);
+    const char *title=v->room==ROOM_JOIN ? code : battle ? mode_name(v->mode) :
+                      v->room ? "VS Race" : "100cc";
+    centered(s,422,battle || v->room ? 421 : 438,fit(title,86,376),ink,title);
+    centered(s,422,500,31,ink,v->room==ROOM_JOIN ? "Room code" :
+             battle ? "2 to 4 players" : "2 to 8 racers");
     panel(s,76,560,693,270,0xff175eb9);
     panel(s,81,565,683,260,navy);
-    centered(s,422,620,35,white,battle ? "4 random picks from 6 arenas" : "4 random picks from 16 courses");
-    for (int i=0;i<(battle ? ARENA_COUNT : COURSE_COUNT);++i)
-        course(s,battle ? 172+100*i : 159+75*(i%8),battle ? 700 : 670+58*(i/8),i+1,1,v->mode);
-    centered(s,422,798,25,ice,"Vote as soon as you join. Most votes win!");
+    if (v->room) {
+        int host=v->room==ROOM_CREATE;
+        centered(s,422,639,35,white,host ? "Invite your friends" : "Play with friends");
+        centered(s,422,705,27,ice,host ? "Share the code on the voting screen." : "The room sets the mode automatically.");
+        centered(s,422,759,27,ice,host ? "Start when at least two players are ready." : "Everyone votes. The host starts the match.");
+    } else {
+        centered(s,422,620,35,white,battle ? "4 random picks from 6 arenas" : "4 random picks from 16 courses");
+        for (int i=0;i<(battle ? ARENA_COUNT : COURSE_COUNT);++i)
+            course(s,battle ? 172+100*i : 159+75*(i%8),battle ? 700 : 670+58*(i/8),i+1,1,v->mode);
+        centered(s,422,798,25,ice,"Vote as soon as you join. Most votes win!");
+    }
     team_summary(s,v->players[0].team,3);
 }
 
@@ -447,6 +517,7 @@ static void roster(Surface s,const OnlineView *v,unsigned size)
     int local=v->phase==NET_CONNECT;
     char buf[48];
     text(s,852,262,41,white,v->phase==NET_RESULTS ? "Racer levels" :
+         v->phase==NET_VOTE && v->room ? "Players" :
          battle_mode(v->mode) ? "Players" : "Starting grid");
     snprintf(buf,sizeof buf,"%u / %u",local ? 1 : v->count,size);
     centered(s,1300,261,34,ice,buf);
@@ -522,8 +593,14 @@ static void roster(Surface s,const OnlineView *v,unsigned size)
 static void choices(Surface s,const OnlineView *v)
 {
     int battle=battle_mode(v->mode);
-    text(s,74,262,43,white,battle ? "Vote for an arena" : "Vote for a course");
-    if (v->count>=2) {
+    text(s,74,262,v->room ? 37 : 43,white,battle ? "Vote for an arena" : "Vote for a course");
+    if (v->room) {
+        char code[16];
+        snprintf(code,sizeof code,"%.4s %.4s",v->code,v->code+4);
+        panel(s,477,197,295,94,gold);
+        centered(s,625,227,20,ink,"ROOM CODE");
+        centered(s,625,274,42,ink,code);
+    } else if (v->count>=2) {
         char left[18];
         snprintf(left,sizeof left,"%u s",v->seconds);
         panel(s,620,197,152,94,gold);
@@ -583,8 +660,8 @@ static void status(Surface s,const OnlineView *v,unsigned size)
             dot(s,x,485,24,0xff345493);
             dot(s,x,485,20,i==0 ? gold : 0xff153262);
         }
-        centered(s,422,635,51,white,"Quick Match");
-        centered(s,422,716,30,ice,"Joining the lobby");
+        centered(s,422,635,51,white,v->room ? "Private room" : "Quick Match");
+        centered(s,422,716,30,ice,v->room==ROOM_CREATE ? "Creating your room" : "Joining the lobby");
     }
 }
 
@@ -592,7 +669,7 @@ static void message(Surface s,const OnlineView *v)
 {
     panel(s,148,331,1144,417,0xff1464ba);
     panel(s,153,336,1134,407,navy);
-    centered(s,720,468,45,gold,"Online play unavailable");
+    centered(s,720,468,45,gold,v->room==ROOM_JOIN ? "Unable to join room" : "Online play unavailable");
     char line[80];
     snprintf(line,sizeof line,"%.79s",v->error);
     char *rest=NULL;
@@ -661,10 +738,11 @@ UiRect online_draw(const OnlineView *v,uint32_t *pixels,int stride)
         chevron(s,1339,188,30,8,gold);
         return (UiRect){LEFT+1040,172,348,64};
     }
-    if (v->phase==NET_OFF || v->phase==NET_RACE || v->phase>NET_MODE) return (UiRect){0};
+    if (v->phase==NET_OFF || v->phase==NET_RACE || v->phase>NET_CODE) return (UiRect){0};
     header(s,v);
     if (v->phase==NET_ERROR) message(s,v);
     else if (v->phase==NET_MODE) mode_picker(s,v);
+    else if (v->phase==NET_CODE) code_picker(s,v);
     else if (v->phase>=NET_DRIVER && v->phase<=NET_KART) picker(s,v);
     else {
         unsigned capacity=battle_mode(v->mode) ? 4 : CAPACITY;
@@ -682,6 +760,14 @@ UiRect online_draw(const OnlineView *v,uint32_t *pixels,int stride)
         if (v->phase==NET_VOTE) tip=v->count<2 ? "Waiting for racers. You can vote now." :
             battle_mode(v->mode) ? "The arena with the most votes wins. Ties are broken at random." :
             "The course with the most votes wins. Ties are broken at random.";
+        char host[100];
+        if (v->phase==NET_VOTE && v->room) {
+            if (v->seat) {
+                snprintf(host,sizeof host,"%.16s is hosting. Vote now and wait for the host to start.",v->players[0].name);
+                tip=host;
+            } else tip=v->count<2 ? "You're the host. Share the room code with a friend to start." :
+                                    "You're the host. Start when everyone has joined and voted.";
+        }
         if (v->phase==NET_RESULTS) tip="Every 100 XP earns a level, up to level 100.";
         centered(s,W/2,890,26,ice,tip);
     }

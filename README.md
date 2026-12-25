@@ -6,9 +6,10 @@
 
 **[Online Play](docs/online.md)** supports 2–8 players in **VS Race** and
 2–4 in **Balloon Battle**, **Shine Thief** or **Bob-omb Blast**.
-Press Triangle at **How many players?** to pick a mode, driver, partner and
-kart. Confirm your team on **Quick Match** to join a lobby and vote for
-a course or arena. Each console has one player and a full-screen camera.
+Press Triangle at **How many players?**. On the mode screen, Cross selects
+public matchmaking, Square creates a private room for the highlighted mode,
+and Triangle joins a friend by code. Confirm your team and vote for a
+course or arena. Each console has one player and a full-screen camera.
 The PS5 uses secure WebSockets through a reverse proxy. Direct LAN play
 is still available with a local address override.
 

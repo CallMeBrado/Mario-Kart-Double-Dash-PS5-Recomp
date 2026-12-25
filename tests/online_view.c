@@ -127,6 +127,28 @@ int main(int argc,char **argv)
     battle.phase=NET_MODE;
     battle.cursor=1;
     draw(&battle,out,"modes");
+    OnlineView room=view;
+    room.phase=NET_CODE;
+    room.room=ROOM_JOIN;
+    strcpy(room.code,"047");
+    draw(&room,out,"keypad");
+    strcpy(room.code,"04715026");
+    room.cursor=11;
+    draw(&room,out,"keypad-ready");
+    room.phase=NET_SELECT;
+    draw(&room,out,"invite");
+    room.phase=NET_VOTE;
+    room.room=ROOM_CREATE;
+    room.mode=MODE_VS;
+    room.size=8;
+    room.cursor=0;
+    draw(&room,out,"private-host");
+    room.seat=2;
+    room.room=ROOM_JOIN;
+    room.mode=MODE_SHINE;
+    room.choices[0]=2;room.choices[1]=3;room.choices[2]=1;room.choices[3]=5;
+    room.size=4;
+    draw(&room,out,"private-guest");
     battle.cursor=2;
     assert(changed(&battle,70,566,300,200));
     battle.mode=MODE_SHINE;
@@ -263,7 +285,7 @@ int main(int argc,char **argv)
     draw(&view,out,"error");
     /* Check bounded fields even if a caller supplies an invalid snapshot. */
     memset(&view,255,sizeof view);
-    for (unsigned i=NET_SEARCH;i<=NET_MODE;++i) {
+    for (unsigned i=NET_SEARCH;i<=NET_CODE;++i) {
         view.phase=i;
         draw(&view,NULL,NULL);
     }

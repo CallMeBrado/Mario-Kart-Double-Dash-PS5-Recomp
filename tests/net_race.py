@@ -39,7 +39,7 @@ def stop(process):
             process.wait()
 
 
-def test(root, peer, racers, count, ticks, drop, mode):
+def test(root, peer, racers, count, ticks, drop, mode, private):
     game = Path("build/title/PPSA94042/game").resolve()
     if not (game / "game.iso").is_file():
         raise SystemExit("Stage the local game image before running the race test.")
@@ -67,8 +67,10 @@ def test(root, peer, racers, count, ticks, drop, mode):
             (data / "port-settings.ini").write_text(
                 "render_height = 448\nframe_cap = 60\nfps_counter = 0\nanonymous_logs = 0\n")
             (data / "online-server.txt").write_text(f"{host} {port} {name}\n")
-            client = subprocess.Popen([exe, game, name, "1" if peer else "0", str(racers),
-                                       str(ticks), str(int(drop)), str(mode)], cwd=data, env=env)
+            cmd = [exe, game, name, "1" if peer else "0", str(racers), str(ticks), str(int(drop)), str(mode)]
+            if private:
+                cmd.append("host" if index == 0 else "join")
+            client = subprocess.Popen(cmd, cwd=data, env=env)
             stack.callback(stop, client)
             clients[data] = client
 
@@ -95,8 +97,11 @@ if __name__ == "__main__":
     parser.add_argument("--racers", "--players", type=int, choices=range(2, 9))
     parser.add_argument("--count", type=int, help="Number of local opponents when using --peer")
     parser.add_argument("--ticks", type=int, default=850)
+    parser.add_argument("--private", action="store_true", help="Create a room and enter the invitation on each peer")
     parser.add_argument("--drop", action="store_true", help="Disconnect one peer at tick 600 and verify CPU handoff")
     args = parser.parse_args()
+    if args.private and args.peer:
+        parser.error("--private runs a self-contained loopback test")
     if args.racers is None:
         args.racers = 2 if args.mode == "vs" else 4
     if args.mode != "vs" and args.racers>4:
@@ -112,4 +117,4 @@ if __name__ == "__main__":
     out = Path("build/net-race").resolve()
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out) as work:
-        test(Path(work), args.peer, args.racers, args.count, args.ticks, args.drop, modes.index(args.mode))
+        test(Path(work), args.peer, args.racers, args.count, args.ticks, args.drop, modes.index(args.mode), args.private)

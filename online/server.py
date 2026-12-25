@@ -25,6 +25,7 @@ GRID_GRACE = 0.15
 HISTORY = 96
 HOLD_TICKS = 6
 MAX_RESERVE = 3
+CODE_DIGITS = 8
 VS, BALLOON, SHINE, BOMB = 3, 4, 7, 6
 BATTLES = (BALLOON, SHINE, BOMB)
 
@@ -135,12 +136,13 @@ class Player:
 
 
 class Room:
-    def __init__(self, size, db, protocol, mode=VS, store=None):
+    def __init__(self, size, db, protocol, mode=VS, store=None, code=None):
         self.size = size
         self.db = db
         self.protocol = protocol
         self.mode = mode
         self.store = store
+        self.code = code
         self.review = None
         self.players = []
         self.phase = VOTE
@@ -159,6 +161,12 @@ class Room:
 
     def add(self, player):
         self.players.append(player)
+        if self.code:
+            # Seat zero is the host. The next player inherits the controls
+            # if the host leaves before launch.
+            player.send(f"ROOM {self.code} {self.mode}")
+            self.state()
+            return
         now = time.monotonic()
         if len(self.players) == 2:
             self.vote_deadline = self.deadline = now + 60
@@ -390,6 +398,13 @@ class Room:
     def command(self, p, words):
         if words == ["PING"]:
             return
+        if words == ["START"] and self.code:
+            # A departure can cross a start request. Never launch alone,
+            # disconnect the host or allow a second start during loading.
+            if self.phase == VOTE and self.players[0] is p and len(self.players) >= 2:
+                self.start_loading()
+                self.state()
+            return
         # A retry or a final burst of queued inputs can cross the results
         # broadcast. Never reopen the race or grant a second award.
         if self.phase == RESULTS:
@@ -409,7 +424,7 @@ class Room:
             if self.phase == LOAD or p.vote == vote:
                 return
             p.vote = vote
-            if len(self.players) == self.size and all(peer.vote for peer in self.players):
+            if not self.code and len(self.players) == self.size and all(peer.vote for peer in self.players):
                 self.start_loading()
             self.state()
         elif self.phase == LOAD and words == ["READY"]:
@@ -444,8 +459,42 @@ class Relay:
         self.keys = set()
         self.rooms = set()
         self.clients = 0
+        self.failed_codes = {}
 
-    def join(self, player, words, manifest=None):
+    def private_room(self, player, request, size, protocol, mode):
+        if protocol != 7:
+            raise Invalid("HELLO")
+        if request == ["HOST"]:
+            used = {r.code for r in self.rooms}
+            for _ in range(16):
+                code = f"{secrets.randbelow(10**CODE_DIGITS):0{CODE_DIGITS}d}"
+                if code not in used:
+                    return Room(size, self.db, protocol, mode, self.store, code)
+            raise Invalid("BUSY")
+        if len(request) != 2 or request[0] != "JOIN" or not re.fullmatch(r"[0-9]{8}", request[1]):
+            raise Invalid("CODE")
+        who = player.install or player.key
+        now = time.monotonic()
+        until, attempts = self.failed_codes.get(who, (0, 0))
+        if until <= now:
+            until, attempts = now + 30, 0
+        if attempts >= 6:
+            raise Invalid("SLOW")
+        room = next((r for r in self.rooms if r.code == request[1] and r.phase == VOTE), None)
+        if room is None:
+            if len(self.failed_codes) >= 1024:
+                self.failed_codes.pop(next(iter(self.failed_codes)))
+            self.failed_codes[who] = (until, attempts+1)
+            raise Invalid("CODE")
+        if len(room.players) >= room.size:
+            raise Invalid("FULL")
+        self.failed_codes.pop(who, None)
+        return room
+
+    def join(self, player, words, manifest=None, invite=None):
+        # Direct LAN clients have no separate DATA line.
+        if words[:2] == ["HELLO", "7"] and len(words) > 9:
+            words, invite = words[:9], words[9:]
         if (len(words) < 5 or words[0] != "HELLO" or len(words) != {"3": 5, "4": 8, "5": 8, "6": 9, "7": 9, "8": 10}.get(words[1])
                 or not re.fullmatch("[0-9a-f]{32}", words[2])
                 or not re.fullmatch("[2-8]", words[4])):
@@ -485,16 +534,19 @@ class Relay:
         row = self.db.execute("SELECT xp FROM profiles WHERE key=?", (key,)).fetchone()
         player.xp = row[0] if row else 0
         player.key = key
-        self.keys.add(key)
         size = int(words[4])
         # An older client always uses fixed teams. Mixing the two layouts
         # would give peers different karts before the first input arrives.
-        room = next((r for r in self.rooms if r.protocol == protocol and r.mode == mode
-                     and r.size == size and r.phase == VOTE
-                     and len(r.players) < size and (not r.deadline or time.monotonic() < r.deadline)), None)
-        if room is None:
-            room = Room(size, self.db, protocol, mode, self.store)
-            self.rooms.add(room)
+        if invite:
+            room = self.private_room(player, invite, size, protocol, mode)
+        else:
+            room = next((r for r in self.rooms if not r.code and r.protocol == protocol and r.mode == mode
+                         and r.size == size and r.phase == VOTE
+                         and len(r.players) < size and (not r.deadline or time.monotonic() < r.deadline)), None)
+            if room is None:
+                room = Room(size, self.db, protocol, mode, self.store)
+        self.keys.add(key)
+        self.rooms.add(room)
         room.add(player)
         return room
 
@@ -521,12 +573,13 @@ class Relay:
                 words = line[:-1].decode("ascii").split(" ")
                 if room is None:
                     manifest = None
+                    invite = None
                     if words[:2] == ["HELLO","8"]:
                         proof = await asyncio.wait_for(reader.readline(), 3)
-                        if not re.fullmatch(rb"DATA [0-9a-f]{64}\n", proof):
+                        if not re.fullmatch(rb"DATA [0-9a-f]{64}(?: HOST| JOIN [0-9]{8})?\n", proof):
                             raise Invalid("HELLO")
-                        manifest = proof[5:-1].decode("ascii")
-                    room = self.join(player, words, manifest)
+                        manifest, *invite = proof[5:-1].decode("ascii").split(" ")
+                    room = self.join(player, words, manifest, invite)
                 else:
                     room.command(player, words)
                 await asyncio.wait_for(writer.drain(), timeout=2)

@@ -52,8 +52,11 @@ static unsigned move_to(unsigned pos,unsigned target,unsigned columns) {
 
 int main(int argc,char **argv) {
     using namespace std::chrono;
-    if (argc!=7 && argc!=8) return 2;
-    const unsigned mode_cursor=argc==8 ? std::atoi(argv[7]) : 0;
+    if (argc<7 || argc>9) return 2;
+    const unsigned mode_cursor=argc>=8 ? std::atoi(argv[7]) : 0;
+    bool host=argc==9 && !std::strcmp(argv[8],"host");
+    bool join=argc==9 && !std::strcmp(argv[8],"join");
+    char invite[ROOM_DIGITS+1]={};
     if (mode_cursor>3) return 2;
     const unsigned mode=online_mode_at(mode_cursor);
     const char *name=argv[2];
@@ -107,7 +110,25 @@ int main(int argc,char **argv) {
                     triangle=true;
                 }
             }
-            if (v.phase==NET_MODE) pad.buttons=move_to(v.cursor,mode_cursor,2);
+            if (v.phase==NET_MODE) {
+                if (join) pad.buttons=ORBIS_PAD_BUTTON_TRIANGLE;
+                else if (host && v.cursor==mode_cursor) pad.buttons=ORBIS_PAD_BUTTON_SQUARE;
+                else pad.buttons=move_to(v.cursor,mode_cursor,2);
+            }
+            if (v.phase==NET_CODE && join) {
+                if (!invite[0]) {
+                    if (FILE *f=std::fopen("../invite","rb")) {
+                        if (std::fread(invite,1,ROOM_DIGITS,f)!=ROOM_DIGITS) invite[0]=0;
+                        std::fclose(f);
+                    }
+                }
+                if (invite[0]) {
+                    size_t len=std::strlen(v.code);
+                    if (len>ROOM_DIGITS || std::strncmp(v.code,invite,len)) break;
+                    unsigned key=len==ROOM_DIGITS ? 11 : invite[len]=='0' ? 10 : invite[len]-'1';
+                    pad.buttons=move_to(v.cursor,key,3);
+                }
+            }
             if (v.phase==NET_DRIVER || v.phase==NET_PARTNER) {
                 if (!triangle) {
                     std::fprintf(stderr,"%s opened Online Play with Square\n",name);
@@ -125,9 +146,22 @@ int main(int argc,char **argv) {
                 if (!same_team(v.players[0].team,pick)) break;
                 pad.buttons=ORBIS_PAD_BUTTON_CROSS;
             }
+            if (v.phase==NET_VOTE && host && !invite[0]) {
+                if (v.seat || v.room!=ROOM_CREATE || std::strlen(v.code)!=ROOM_DIGITS) break;
+                std::strcpy(invite,v.code);
+                FILE *f=std::fopen("../invite.tmp","wb");
+                if (!f || std::fwrite(invite,1,ROOM_DIGITS,f)!=ROOM_DIGITS ||
+                    std::fclose(f) || std::rename("../invite.tmp","../invite")) break;
+            }
+            if (v.phase==NET_VOTE && (host || join) &&
+                (std::strcmp(v.code,invite) || v.mode!=mode || v.seconds)) break;
             if (v.phase==NET_VOTE && !voted) {
                 pad.buttons=v.cursor==2 ? 0x4000 : 0x40;
                 voted|=v.cursor==2;
+            } else if (v.phase==NET_VOTE && host && v.count==size) {
+                bool complete=true;
+                for (unsigned i=0;i<v.count;i++) complete&=v.players[i].vote!=0;
+                if (complete) pad.buttons=ORBIS_PAD_BUTTON_TRIANGLE;
             }
             if (pad.buttons) next=now+milliseconds(220);
         }

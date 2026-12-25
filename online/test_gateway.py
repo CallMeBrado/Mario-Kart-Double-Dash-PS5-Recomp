@@ -10,6 +10,7 @@ from websockets.exceptions import ConnectionClosed, InvalidStatus
 
 from gateway import gateway
 from server import Relay
+from review import MANIFEST, Store
 
 
 class GatewayTest(unittest.IsolatedAsyncioTestCase):
@@ -17,6 +18,10 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
         self.db = sqlite3.connect(":memory:")
         self.addCleanup(self.db.close)
         self.relay = Relay(self.db)
+        if self._testMethodName.startswith("test_private_"):
+            # Check each individual broadcast in order. Drive heartbeat
+            # explicitly so a periodic duplicate cannot mask a bad update.
+            self.enterContext(patch("gateway.heartbeat", new=lambda relay: asyncio.sleep(3600)))
         server = await self.enterAsyncContext(gateway(self.relay, "127.0.0.1", 0))
         self.port = server.sockets[0].getsockname()[1]
         self.url = f"ws://127.0.0.1:{self.port}/race"
@@ -168,6 +173,95 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
             await ws.send(data)
             with self.assertRaises(ConnectionClosed):
                 await asyncio.wait_for(ws.recv(), 3)
+
+    async def private(self, i, action, mode=3, proof=MANIFEST):
+        ws = await self.open()
+        name = f"Test Player {i:04d}".encode().hex()
+        size = 8 if mode == 3 else 4
+        await ws.send(f"HELLO 8 {i:032x} {name} {size} 7 8 0 {mode} {i+200:032x}\n"
+                      f"DATA {proof}{action}\n")
+        return ws
+
+    async def test_private_public_isolation_and_host_transfer(self):
+        self.relay.store = Store(self.db)
+        with patch("server.secrets.randbelow", return_value=4567):
+            host = await self.private(1, " HOST")
+            await self.read(host,b"ROOM 00004567 3\n")
+        first = await self.read(host,b"STATE 2 0 0 8 1 ")
+        public = await self.private(2, "")
+        await self.read(public,b"STATE 2 0 0 8 1 ")
+        other = await self.private(3, " HOST")
+        code = (await self.read(other,b"ROOM "))[1]
+        self.assertNotEqual(code, b"00004567")
+        await self.read(other,b"STATE 2 0 0 8 1 ")
+        self.assertEqual(len(self.relay.rooms),3)
+        # Invalid invites and failed verification cannot leak into public rooms.
+        for i,action,proof,error in ((4," JOIN 123",MANIFEST,b"HELLO"),
+                                     (5," JOIN 00004567","0"*64,b"INTEGRITY"),
+                                     (6," JOIN 00004568",MANIFEST,b"CODE")):
+            ws = await self.private(i,action,proof=proof)
+            await self.read(ws,b"ERROR "+error)
+        guest = await self.private(7," JOIN 00004567")
+        await self.read(guest,b"ROOM 00004567 3\n")
+        for peer, seat in ((host,0),(guest,1)):
+            state = await self.read(peer,f"STATE 2 0 {seat} 8 2 ".encode())
+            self.assertEqual(state[8:12],first[8:12])
+        await guest.send("START\nVOTE 4\n")
+        await self.read(guest,b"STATE 2 0 1 8 2 ")
+        await self.read(host,b"STATE 2 0 0 8 2 ")
+        await host.close()
+        await self.read(guest,b"STATE 2 0 0 8 1 ")
+        await guest.send("START\nVOTE 2\n")
+        await self.read(guest,b"STATE 2 0 0 8 1 ")
+        friend = await self.private(1," JOIN 00004567")
+        await self.read(friend,b"ROOM 00004567 3\n")
+        await self.read(friend,b"STATE 2 0 1 8 2 ")
+        await self.read(guest,b"STATE 2 0 0 8 2 ")
+        await guest.send("START\n")
+        chosen = await self.read(guest,b"STATE 3 120 0 2 2 ")
+        self.assertEqual(chosen[6],first[9])
+        await self.read(friend,b"STATE 3 120 1 2 2 ")
+        late = await self.private(8," JOIN 00004567")
+        await self.read(late,b"ERROR CODE")
+        for peer in (guest,friend):
+            await peer.send("READY\n")
+        for peer in (guest,friend):
+            await self.read(peer,b"STATE 4 ")
+            await peer.send("PAD 0 13\n")
+        for peer in (guest,friend):
+            await self.read(peer,b"FRAME 0 13 13\n")
+        self.assertEqual([len(r.players) for r in self.relay.rooms if not r.code], [1])
+
+    async def test_private_battle_inherits_mode_and_waits_for_start(self):
+        for mode in (4,7,6):
+            host = await self.private(mode*10," HOST",mode)
+            code = (await self.read(host,b"ROOM "))[1].decode()
+            await self.read(host,b"STATE 2 0 0 4 1 ")
+            peers = [host]
+            for i in range(1,4):
+                guest = await self.private(mode*10+i," JOIN "+code)
+                await self.read(guest,f"ROOM {code} {mode}".encode())
+                peers.append(guest)
+                for peer in peers:
+                    state = await self.read(peer,b"STATE 2 0 ")
+                    self.assertEqual(state[4:6],[b"4",str(i+1).encode()])
+                    self.assertEqual(state[-1],str(mode).encode())
+                    self.assertTrue(all(1<=int(n)<=6 for n in state[8:12]))
+            for p in peers:
+                await p.send("VOTE 3\n")
+                for peer in peers:
+                    await self.read(peer,b"STATE 2 0 ")
+            full = await self.private(mode*10+5," JOIN "+code)
+            await self.read(full,b"ERROR FULL")
+            room, = [r for r in self.relay.rooms if r.code == code]
+            self.assertFalse(room.deadline)
+            room.heartbeat()
+            for peer in peers:
+                await self.read(peer,b"STATE 2 0 ")
+            await host.send("START\n")
+            for peer in peers:
+                chosen = await self.read(peer,b"STATE 3 ")
+                self.assertEqual(chosen[6],state[10])
 
 
 if __name__ == "__main__":

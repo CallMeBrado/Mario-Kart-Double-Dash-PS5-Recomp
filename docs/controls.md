@@ -74,6 +74,10 @@ many players?**, Triangle opens [Online Play](online.md). Use Cross to
 choose **VS Race**, **Balloon Battle**, **Shine Thief** or **Bob-omb Blast**,
 then confirm your driver, partner and kart. Circle goes back one step.
 
+On the mode screen, Square hosts a private room in the highlighted mode.
+Triangle opens the eight-digit keypad. Use Cross to select a digit and
+Square to delete one. The host starts with Triangle on the voting screen.
+
 On **Quick Match**, Triangle switches between your local PS5 name and an
 alias, Square swaps drivers and Cross joins the lobby. Press Cross on a
 course or arena to vote or change your vote. Circle leaves the lobby or

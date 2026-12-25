@@ -22,7 +22,8 @@ static NetProfile submitted;
 static uint64_t now;
 static int foreground=1;
 static const char *account="Local Player-1";
-static unsigned reported;
+static unsigned reported,starts;
+static int reject_code;
 
 static int read_user(int32_t owner,char *name) {
     if (owner!=foreground) return 0;
@@ -42,6 +43,7 @@ int net_open(const NetProfile *profile,unsigned size) {
 void net_close(void) {}
 void net_poll(OnlineView *v) {
     assert(opens);
+    if (reject_code) { v->phase=NET_ERROR; return; }
     v->phase=reported ? NET_VOTE : NET_CONNECT;
     if (reported) {
         v->seat=0; v->count=1;
@@ -50,6 +52,7 @@ void net_poll(OnlineView *v) {
     }
 }
 void net_vote(unsigned slot) { (void)slot; abort(); }
+void net_start_room(void) { starts++; }
 void net_fail(const char *reason) { (void)reason; abort(); }
 
 static void input(unsigned keys) {
@@ -232,6 +235,43 @@ int main(void) {
         tap(OK);
         assert(submitted.mode==online_mode_at(i) && opens==i+3 && !strcmp(key,submitted.key));
     }
+    start();
+    tap(BACK);
+    tap(DOWN);
+    tap(ORBIS_PAD_BUTTON_SQUARE);
+    assert(v->phase==NET_DRIVER && v->room==ROOM_CREATE && v->mode==MODE_SHINE);
+    tap(OK); tap(OK); tap(OK); tap(OK);
+    assert(submitted.room==ROOM_CREATE && submitted.mode==MODE_SHINE && !submitted.code[0]);
+    start();
+    tap(BACK);
+    tap(ORBIS_PAD_BUTTON_TRIANGLE);
+    assert(v->phase==NET_CODE && !v->code[0]);
+    tap(UP); tap(RIGHT); tap(OK);
+    assert(!strcmp(v->code,"0"));
+    tap(RIGHT); tap(OK);
+    assert(v->phase==NET_CODE);
+    tap(LEFT); tap(LEFT); tap(OK);
+    assert(!v->code[0] && !v->cursor);
+    for (unsigned i=0;i<8;i++) tap(OK);
+    assert(v->cursor==11 && !strcmp(v->code,"11111111"));
+    tap(ORBIS_PAD_BUTTON_SQUARE); tap(RIGHT); tap(OK);
+    assert(!strcmp(v->code,"11111112"));
+    tap(OK); tap(OK); tap(OK); tap(OK);
+    assert(v->phase==NET_SELECT && v->room==ROOM_JOIN);
+    RaceTeam saved=team();
+    reject_code=1;
+    tap(OK);
+    assert(v->phase==NET_ERROR && submitted.room==ROOM_JOIN && !strcmp(submitted.code,"11111112"));
+    reject_code=0;
+    tap(BACK);
+    assert(v->phase==NET_CODE && !strcmp(v->code,"11111112"));
+    tap(ORBIS_PAD_BUTTON_SQUARE); tap(OK); tap(OK);
+    assert(v->phase==NET_SELECT && same_team(team(),saved));
+    assert(!strcmp(v->code,"11111111"));
+    tap(BACK); tap(BACK); tap(BACK); tap(BACK);
+    assert(v->phase==NET_CODE);
+    tap(BACK); tap(OK);
+    assert(v->phase==NET_DRIVER && v->room==ROOM_PUBLIC && !v->code[0]);
     online_stop();
     assert(!unlink(one) && !unlink(two));
     assert(!unlink("online-install.key"));

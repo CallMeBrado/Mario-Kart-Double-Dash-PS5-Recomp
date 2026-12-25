@@ -7,12 +7,15 @@ typedef struct {
     unsigned port, secure;
     RaceTeam team;
     unsigned mode;
+    unsigned room;
+    char code[ROOM_DIGITS+1];
 } NetProfile;
 void net_disc(const char *path);
 int net_open(const NetProfile *profile, unsigned size);
 void net_close(void);
 void net_poll(OnlineView *view);
 void net_vote(unsigned track);
+void net_start_room(void);
 int net_at_menu(void);
 static inline int net_valid_name(const char *s) {
     if (!s || s[0]==' ') return 0;

@@ -13,7 +13,7 @@ static OnlineView screen;
 static NetProfile profile;
 static unsigned previous;
 static uint64_t touch,repeat;
-static bool release;
+static bool release,code_retry;
 static char preference[608];
 static OnlineUserReader read_user;
 enum { NAME_AUTO, NAME_ALIAS, NAME_LOCAL };
@@ -234,6 +234,36 @@ static void move_cursor(unsigned columns,unsigned count,unsigned keys) {
     }
 }
 
+static void enter_code(unsigned buttons,unsigned press,uint64_t now) {
+    const unsigned directions=ORBIS_PAD_BUTTON_LEFT|ORBIS_PAD_BUTTON_RIGHT|
+                              ORBIS_PAD_BUTTON_UP|ORBIS_PAD_BUTTON_DOWN;
+    size_t length=strlen(screen.code);
+    if (press&ORBIS_PAD_BUTTON_SQUARE) {
+        if (length) screen.code[length-1]=0;
+        if (screen.cursor==11) screen.cursor=0;
+    } else if (buttons&directions) {
+        if ((press&directions) || now>=repeat) {
+            move_cursor(3,12,buttons);
+            repeat=now+((press&directions) ? 360000 : 110000);
+        }
+    } else if (press&ORBIS_PAD_BUTTON_CROSS) {
+        if (screen.cursor==9) {
+            screen.code[0]=0;
+            screen.cursor=0;
+        } else if (screen.cursor==11) {
+            if (length==ROOM_DIGITS) {
+                screen.phase=code_retry ? NET_SELECT : NET_DRIVER;
+                screen.cursor=code_retry ? 0 : driver_index(screen.players[0].team.front);
+                code_retry=false;
+            }
+        } else if (length<ROOM_DIGITS) {
+            screen.code[length]=screen.cursor==10 ? '0' : '1'+screen.cursor;
+            screen.code[++length]=0;
+            if (length==ROOM_DIGITS) screen.cursor=11;
+        }
+    }
+}
+
 static void pick(unsigned buttons,unsigned press,uint64_t now) {
     RaceTeam *t=&screen.players[0].team;
     unsigned list[KART_COUNT];
@@ -268,6 +298,7 @@ void online_stop(void) {
     profile=(NetProfile){0};
     memset(&player,0,sizeof player);
     previous=touch=repeat=release=0;
+    code_retry=false;
 }
 
 int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,int allow) {
@@ -301,6 +332,28 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
     }
     if (press&ORBIS_PAD_BUTTON_CIRCLE) {
         RaceTeam *t=&screen.players[0].team;
+        if (screen.phase==NET_ERROR && screen.room==ROOM_JOIN && net_at_menu() &&
+            user==player.owner && (!read_user || read_user(user,NULL))) {
+            char code[ROOM_DIGITS+1];
+            memcpy(code,profile.code,sizeof code);
+            net_close();
+            setup(data,user);
+            if (screen.phase==NET_MODE) {
+                screen.phase=NET_CODE;
+                screen.room=ROOM_JOIN;
+                memcpy(screen.code,code,sizeof code);
+                code_retry=true;
+            }
+            return 1;
+        }
+        if (screen.phase==NET_CODE) {
+            screen.phase=NET_MODE;
+            screen.room=ROOM_PUBLIC;
+            screen.cursor=0;
+            screen.code[0]=0;
+            code_retry=false;
+            return 1;
+        }
         if (screen.phase==NET_SELECT) { choose_kart(t); return 1; }
         if (screen.phase==NET_KART) {
             screen.phase=NET_PARTNER;
@@ -313,7 +366,13 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
             return 1;
         }
         if (screen.phase==NET_DRIVER) {
+            if (screen.room==ROOM_JOIN) {
+                screen.phase=NET_CODE;
+                screen.cursor=11;
+                return 1;
+            }
             screen.phase=NET_MODE;
+            screen.room=ROOM_PUBLIC;
             screen.cursor=0;
             while (screen.cursor<3 && online_mode_at(screen.cursor)!=screen.mode) screen.cursor++;
             return 1;
@@ -322,10 +381,22 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
         release=true;
         return 1;
     }
+    if (screen.phase==NET_CODE) {
+        enter_code(buttons,press,now);
+        return 1;
+    }
     if (screen.phase==NET_MODE) {
         if (press&(ORBIS_PAD_BUTTON_UP|ORBIS_PAD_BUTTON_DOWN)) screen.cursor^=2;
         else if (press&(ORBIS_PAD_BUTTON_LEFT|ORBIS_PAD_BUTTON_RIGHT)) screen.cursor^=1;
-        else if (press&ORBIS_PAD_BUTTON_CROSS) {
+        else if (press&ORBIS_PAD_BUTTON_TRIANGLE) {
+            screen.phase=NET_CODE;
+            screen.room=ROOM_JOIN;
+            screen.mode=MODE_VS; // Replaced by the host's mode on admission.
+            screen.size=8;
+            screen.code[0]=0;
+            screen.cursor=0;
+        } else if (press&(ORBIS_PAD_BUTTON_CROSS|ORBIS_PAD_BUTTON_SQUARE)) {
+            screen.room=press&ORBIS_PAD_BUTTON_SQUARE ? ROOM_CREATE : ROOM_PUBLIC;
             screen.mode=online_mode_at(screen.cursor);
             screen.size=battle_mode(screen.mode) ? 4 : 8;
             screen.cursor=driver_index(screen.players[0].team.front);
@@ -347,7 +418,9 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
             unsigned tmp=t->front;
             t->front=t->rear;
             t->rear=tmp;
-        } else if (screen.phase==NET_VOTE && (press&(ORBIS_PAD_BUTTON_UP|ORBIS_PAD_BUTTON_DOWN))) screen.cursor^=2;
+        } else if (screen.phase==NET_VOTE && screen.room && !screen.seat &&
+                   screen.count>=2 && (press&ORBIS_PAD_BUTTON_TRIANGLE)) net_start_room();
+        else if (screen.phase==NET_VOTE && (press&(ORBIS_PAD_BUTTON_UP|ORBIS_PAD_BUTTON_DOWN))) screen.cursor^=2;
         else if (screen.phase==NET_VOTE && (press&(ORBIS_PAD_BUTTON_LEFT|ORBIS_PAD_BUTTON_RIGHT))) screen.cursor^=1;
         else if (press&ORBIS_PAD_BUTTON_CROSS) {
             if (screen.phase==NET_VOTE) net_vote(screen.cursor+1);
@@ -361,6 +434,8 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
                 if (strcmp(shown,profile.name)) return 1;
                 profile.team=screen.players[0].team;
                 profile.mode=screen.mode;
+                profile.room=screen.room;
+                memcpy(profile.code,screen.code,sizeof profile.code);
                 if (profile.secure && !installation_key(data)) {
                     error("Could not open this installation's online identity.");
                     return 1;

@@ -40,6 +40,8 @@ static struct {
     int x,z;
     unsigned rank;
     bool reviewed;
+    bool room_confirmed;
+    char invite[ROOM_DIGITS+7];
     uint16_t frames[HISTORY][8];
     unsigned cpu_tick[8];
     bool ready,finished;
@@ -91,6 +93,9 @@ static void enqueue(const char *fmt,unsigned a,unsigned b) {
 // Hex preserves spaces in the relay's space-delimited protocol. Only the
 // name shown on Quick Match is encoded here. Identity remains the random key.
 static const char hex_digits[]="0123456789abcdef";
+static bool valid_code(const char *s) {
+    return strnlen(s,ROOM_DIGITS+1)==ROOM_DIGITS && strspn(s,"0123456789")==ROOM_DIGITS;
+}
 static bool decode_name(const char *token,char dst[RACER_NAME_MAX+1]) {
     size_t len=strlen(token);
     if (!len || len%2 || len>2*RACER_NAME_MAX) return false;
@@ -132,6 +137,10 @@ static bool message(char *line) {
     OnlineView *old=&linkup.view;
     if (n==2 && !strcmp(v[0],"ERROR")) {
         fail(!strcmp(v[1],"DESYNC") ? "Race went out of sync. No XP awarded." :
+             !strcmp(v[1],"CODE") ? "Code not found. Check the digits or ask if the match has started." :
+             !strcmp(v[1],"FULL") ? "This private room is full." :
+             !strcmp(v[1],"SLOW") ? "Too many attempts. Wait 30 seconds before trying another code." :
+             !strcmp(v[1],"BUSY") ? "The server is full. Try again later." :
              !strcmp(v[1],"TEAM") ? "Choose another team and kart." :
              !strcmp(v[1],"DUPLICATE") ? "This profile is already connected." :
              !strcmp(v[1],"UPDATE") ? "Update the game to join this server." :
@@ -140,6 +149,19 @@ static bool message(char *line) {
              !strcmp(v[1],"INSTALL") ? "This game installation is banned from this server." :
              !strcmp(v[1],"TIMEOUT") ? "Match timed out. Please try again." :
              "Server ended the match.");
+        return true;
+    }
+    if (!strcmp(v[0],"ROOM")) {
+        unsigned mode;
+        if (n!=3 || old->phase!=NET_CONNECT || !old->room || linkup.room_confirmed ||
+            !valid_code(v[1]) || !number(v[2],MODE_SHINE,&mode) ||
+            (mode!=MODE_VS && !battle_mode(mode)) ||
+            (old->room==ROOM_JOIN && strcmp(v[1],old->code)) ||
+            (old->room==ROOM_CREATE && old->mode!=mode)) return false;
+        strcpy(old->code,v[1]);
+        old->mode=mode;
+        old->size=battle_mode(mode) ? 4 : 8;
+        linkup.room_confirmed=true;
         return true;
     }
     if (!strcmp(v[0],"BOT")) {
@@ -170,7 +192,9 @@ static bool message(char *line) {
         linkup.received++;
         return true;
     }
-    OnlineView s={.mode=old->mode};
+    if (old->room && !linkup.room_confirmed) return false;
+    OnlineView s={.mode=old->mode,.room=old->room};
+    if (s.room) memcpy(s.code,old->code,sizeof s.code);
     const unsigned battle=battle_mode(s.mode);
     const unsigned maps=battle ? 6 : 16;
     if (strcmp(v[0],"STATE") || n<19 || !number(v[1],5,&s.phase) || !s.phase ||
@@ -280,7 +304,7 @@ static void *worker(void *unused) {
         // The worker owns the greeting until the first send. No game
         // files or paths leave the console.
         size_t space=sizeof linkup.sends-linkup.length;
-        int n=snprintf(linkup.sends+linkup.length,space,"DATA %s\n",digest);
+        int n=snprintf(linkup.sends+linkup.length,space,"DATA %s%s\n",digest,linkup.invite);
         if (n<0 || (size_t)n>=space) { net_fail("Could not verify the game data."); return NULL; }
         linkup.length+=(unsigned)n;
     }
@@ -391,7 +415,9 @@ void net_close(void) {
 
 int net_open(const NetProfile *p,unsigned size) {
     net_close();
+    if (p->room>ROOM_JOIN || (p->room==ROOM_JOIN && !valid_code(p->code))) return 0;
     const unsigned mode=p->mode ? p->mode : MODE_VS;
+    if (p->room && size!=(battle_mode(mode) ? 4u : 8u)) return 0;
     if (mode!=MODE_VS && (!battle_mode(mode) || size!=4)) return 0;
     if (!valid_team(p->team) || size<2 || size>8 || !p->port || p->port>65535 || !net_valid_name(p->name) ||
         strlen(p->key)!=32 || strspn(p->key,"abcdef0123456789")!=32) return 0;
@@ -412,6 +438,12 @@ int net_open(const NetProfile *p,unsigned size) {
     } else valid=inet_pton(AF_INET,p->host,&linkup.address.sin_addr)==1 && linkup.address.sin_addr.s_addr;
     if (valid) {
         cancelled=false;
+        linkup.view.room=p->room;
+        if (p->room==ROOM_CREATE) strcpy(linkup.invite," HOST");
+        if (p->room==ROOM_JOIN) {
+            strcpy(linkup.view.code,p->code);
+            snprintf(linkup.invite,sizeof linkup.invite," JOIN %s",p->code);
+        }
         char encoded[2*RACER_NAME_MAX+1]={0};
         for (unsigned i=0;p->name[i];i++) {
             unsigned char ch=p->name[i];
@@ -433,8 +465,8 @@ int net_open(const NetProfile *p,unsigned size) {
         } else
 #endif
         linkup.length=snprintf(linkup.sends,sizeof linkup.sends,
-                               "HELLO 7 %s %s %u %u %u %u %u\n",p->key,encoded,size,
-                               p->team.front,p->team.rear,p->team.kart,mode);
+                               "HELLO 7 %s %s %u %u %u %u %u%s\n",p->key,encoded,size,
+                               p->team.front,p->team.rear,p->team.kart,mode,linkup.invite);
         linkup.view.mode=mode;
         linkup.selected=p->team;
         linkup.view.players[0].team=p->team;
@@ -460,6 +492,14 @@ void net_poll(OnlineView *view) {
 void net_vote(unsigned track) {
     pthread_mutex_lock(&lock);
     if (linkup.view.phase==NET_VOTE && track>=1 && track<=4) enqueue("VOTE %u\n",track,0);
+    pthread_mutex_unlock(&lock);
+}
+
+void net_start_room(void) {
+    pthread_mutex_lock(&lock);
+    const OnlineView *v=&linkup.view;
+    if (v->phase==NET_VOTE && v->room && !v->seat && v->count>=2)
+        enqueue("START\n",0,0);
     pthread_mutex_unlock(&lock);
 }
 
