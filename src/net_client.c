@@ -50,6 +50,7 @@ static struct {
     unsigned rank;
     bool reviewed,sampled,stats_only,board_only,board_header;
     bool times_only;
+    unsigned people;
     TrialGhost ghost;
     bool room_confirmed;
     char invite[32];
@@ -288,6 +289,39 @@ static bool message(char *line) {
         *line++=0;
     }
     OnlineView *old=&linkup.view;
+    if (linkup.people) {
+        Friends *f=&old->friends;
+        if (linkup.people==2) {
+            if (n!=1 || strcmp(v[0],"HERE")) return false;
+            old->phase=NET_OFF;
+            return true;
+        }
+        if (!linkup.board_header) {
+            if (n!=7 || strcmp(v[0],"PEOPLE") || !number(v[1],99999999,&f->code) || f->code<10000000 ||
+                !number(v[2],FRIEND_TABS-1,&f->tab) || !number(v[3],1000000,&f->page) ||
+                !number(v[4],8000008,&f->total) || !number(v[5],UINT32_MAX,&f->inbox) ||
+                !number(v[6],1,&f->ok) || (f->page && f->page*8>=f->total)) return false;
+            linkup.board_header=true;
+            return true;
+        }
+        if (n==1 && !strcmp(v[0],"END")) {
+            unsigned left=f->total-f->page*8;
+            if (f->count!=(left<8 ? left : 8)) return false;
+            f->ready=1;
+            old->phase=NET_FRIENDS;
+            return true;
+        }
+        if (n!=7 || strcmp(v[0],"PERSON") || f->count>=8) return false;
+        Contact *c=&f->rows[f->count++];
+        if (!number(v[1],99999999,&c->code) || c->code<10000000 || !decode_name(v[2],c->name) ||
+            !number(v[3],BLOCKED,&c->relation) || !number(v[4],NET_RESULTS,&c->phase) ||
+            !number(v[5],MODE_SHINE,&c->mode)) return false;
+        if (strcmp(v[6],"-")) {
+            if (!valid_code(v[6]) || c->relation!=FRIENDS || c->phase!=NET_VOTE) return false;
+            strcpy(c->room,v[6]);
+        }
+        return true;
+    }
     if (linkup.board_only) {
         Leaderboard *b=&old->board;
         if (!linkup.board_header) {
@@ -900,7 +934,17 @@ static int open_connection(const NetProfile *p,unsigned size,bool stats_only,con
         }
 #endif
     } else valid=inet_pton(AF_INET,p->host,&linkup.address.sin_addr)==1 && linkup.address.sin_addr.s_addr;
-    if (valid && times) {
+    if (valid && p->people) {
+        linkup.people=p->people;
+        if (p->people==2) linkup.length=snprintf(linkup.sends,sizeof linkup.sends,"HERE %s\n",p->key);
+        else {
+            char name[RACER_NAME_MAX*2+1]={0};
+            for (unsigned i=0;p->name[i] && i<RACER_NAME_MAX;i++)
+                snprintf(name+2*i,3,"%02x",(unsigned char)p->name[i]);
+            linkup.length=snprintf(linkup.sends,sizeof linkup.sends,"PEOPLE %s %s %u %u %u %u\n",
+                                   p->key,name,p->tab,p->page,p->op,p->target);
+        }
+    } else if (valid && times) {
         linkup.times_only=true;
         linkup.view.trial=(TrialView){.course=times->course,.page=times->page,.by_lap=times->by_lap};
         linkup.length=snprintf(linkup.sends,sizeof linkup.sends,"TIMES %s %u %u %u\n",
@@ -927,7 +971,9 @@ static int open_connection(const NetProfile *p,unsigned size,bool stats_only,con
         if (p->room==ROOM_CREATE) strcpy(linkup.invite,p->create_gp ? " HOSTGP" : " HOST");
         if (p->room==ROOM_JOIN) {
             strcpy(linkup.view.code,p->code);
-            snprintf(linkup.invite,sizeof linkup.invite," %s %s",p->resume ? "BACK" : "JOIN",p->code);
+            if (p->friend_code && !p->resume)
+                snprintf(linkup.invite,sizeof linkup.invite," JUMP %08u",p->friend_code);
+            else snprintf(linkup.invite,sizeof linkup.invite," %s %s",p->resume ? "BACK" : "JOIN",p->code);
         }
         char encoded[2*RACER_NAME_MAX+1]={0};
         for (unsigned i=0;p->name[i];i++) {
@@ -975,6 +1021,19 @@ int net_open(const NetProfile *p,unsigned size) {
 
 int net_my_stats(const NetProfile *p) {
     return open_connection(p,0,true,NULL,NULL);
+}
+
+int net_people(const NetProfile *profile,unsigned tab,unsigned page,unsigned op,unsigned target) {
+    NetProfile p=*profile;
+    p.people=1;
+    p.tab=tab; p.page=page; p.op=op; p.target=target;
+    return net_valid_name(p.name) && open_connection(&p,0,true,NULL,NULL);
+}
+
+void net_here(const NetProfile *profile) {
+    NetProfile p=*profile;
+    p.people=2;
+    open_connection(&p,0,true,NULL,NULL);
 }
 
 int net_board(const NetProfile *p,const Leaderboard *request) {

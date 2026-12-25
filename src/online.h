@@ -28,8 +28,35 @@ static inline unsigned online_mode_at(unsigned cursor) {
 enum {
     NET_OFF, NET_SEARCH, NET_VOTE, NET_LOAD, NET_RACE, NET_RESULTS,
     NET_HINT, NET_SELECT, NET_CONNECT, NET_ERROR, NET_DRIVER, NET_PARTNER, NET_KART, NET_MODE, NET_CODE,
-    NET_MY_STATS, NET_BOARD, NET_COURSES, NET_TIMES
+    NET_MY_STATS, NET_BOARD, NET_COURSES, NET_TIMES, NET_FRIENDS
 };
+enum { FRIENDS, INBOX, SENT, MET, BLOCKED, FRIEND_TABS };
+enum { LIST_PEOPLE, SEND_REQUEST, ACCEPT_REQUEST, DECLINE_REQUEST, REMOVE_FRIEND,
+       BLOCK_PLAYER, UNBLOCK_PLAYER, CANCEL_REQUEST, JOIN_FRIEND };
+typedef struct {
+    unsigned code,relation,phase,mode;
+    char name[RACER_NAME_MAX+1],room[ROOM_DIGITS+1];
+} Contact;
+typedef struct {
+    unsigned code,tab,page,total,count,inbox,ready,pending,ok;
+    unsigned action,dialog,keypad,notice,join;
+    Contact rows[8];
+} Friends;
+static inline unsigned contact_actions(const Contact *c,unsigned choices[3]) {
+    unsigned n=0;
+    switch (c->relation) {
+    case FRIENDS:
+        if (c->room[0]) choices[n++]=JOIN_FRIEND;
+        choices[n++]=REMOVE_FRIEND;
+        break;
+    case INBOX: choices[n++]=ACCEPT_REQUEST; choices[n++]=DECLINE_REQUEST; break;
+    case SENT: choices[n++]=CANCEL_REQUEST; break;
+    case BLOCKED: choices[0]=UNBLOCK_PLAYER; return 1;
+    default: choices[n++]=SEND_REQUEST; break;
+    }
+    choices[n++]=BLOCK_PLAYER;
+    return n;
+}
 typedef struct {
     unsigned course,by_lap,page,total,rank,personal,best,lap,count,ready;
     struct { unsigned rank,id,total,lap; char name[RACER_NAME_MAX+1]; } rows[8];
@@ -83,6 +110,7 @@ typedef struct {
     Racer players[8];
     Career careers[8];
     ProfileView profile;
+    Friends friends;
     unsigned focus,show_stats; /* 0 = ballot, 1..count = selected seat */
     RoomSeries series;
     RoomRules draft;

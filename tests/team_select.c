@@ -27,6 +27,7 @@ static int reject_code;
 static unsigned lookups,lookup_phase;
 static Leaderboard requested;
 static TrialView times;
+static Friends contacts;
 static RoomRules rules;
 static unsigned managed,team_updates;
 static int reading;
@@ -64,8 +65,18 @@ int net_times(const NetProfile *p,const TrialView *t) {
     reading=3;
     return 1;
 }
+int net_people(const NetProfile *p,unsigned tab,unsigned page,unsigned op,unsigned target) {
+    assert(p->key[0] && !page);
+    contacts=(Friends){.tab=tab,.ready=1,.ok=1,.count=1,.total=1,.code=98765432};
+    contacts.rows[0]=(Contact){.code=11111111,.relation=tab,.phase=2,.mode=MODE_VS,.room="01234567"};
+    if (op==SEND_REQUEST) assert(target==11111111);
+    reading=4;
+    return 1;
+}
+void net_here(const NetProfile *p) { (void)p; }
 void net_close(void) { reading=0; }
 void net_poll(OnlineView *v) {
+    if (reading==4) { v->phase=NET_FRIENDS; v->friends=contacts; return; }
     if (reading==3) {
         v->phase=NET_TIMES;
         v->trial=times;
@@ -174,6 +185,14 @@ int main(void) {
     assert(!v->trial.target && v->trial.course==3);
     tap(BACK); tap(BACK); assert(v->phase==NET_COURSES && v->cursor==2);
     tap(BACK); tap(OK); assert(v->phase==NET_DRIVER && !v->trial.course);
+    tap(BACK); tap(UP); tap(LEFT); tap(OK);
+    assert(v->phase==NET_FRIENDS && v->friends.code==98765432);
+    tap(OK); tap(OK); assert(v->phase==NET_DRIVER && !strcmp(v->code,"01234567"));
+    tap(BACK); tap(ORBIS_PAD_BUTTON_TRIANGLE);
+    for (int i=0;i<9;i++) tap(OK);
+    assert(v->friends.tab==SENT && !v->friends.keypad);
+    tap(BACK); tap(RIGHT); tap(DOWN); tap(OK);
+    assert(v->phase==NET_DRIVER && !v->friends.join);
     assert(same_team(team(),initial));
     char generated[RACER_NAME_MAX+1];
     strcpy(generated,v->players[0].name);

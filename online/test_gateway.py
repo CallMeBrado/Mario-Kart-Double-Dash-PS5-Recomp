@@ -124,6 +124,47 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
             await self.read(ws,b"END\n")
         await self.count_online(0)
 
+    async def test_private_friends(self):
+        async def people(i,tab=0,op=0,target=0):
+            ws=await self.open()
+            name=f"Friend {i}".encode().hex()
+            await ws.send(f"PEOPLE {i:032x} {name} {tab} 0 {op} {target}\n")
+            hdr=await self.read(ws,b"PEOPLE ")
+            rows=[await self.read(ws,b"PERSON ") for _ in range(int(hdr[4]))]
+            await self.read(ws,b"END\n")
+            return int(hdr[1]),int(hdr[6]),rows
+        a,_,_=await people(1)
+        b,_,_=await people(2)
+        self.assertNotEqual(a,b)
+        self.assertEqual((await people(1,2,1,b))[1],1)
+        requests=(await people(2,1))[2]
+        self.assertEqual(int(requests[0][1]),a)
+        self.assertEqual(requests[0][4:], [b"0",b"0",b"-"])
+        self.assertEqual((await people(2,0,2,a))[1],1)
+        flags=" STATS RULES CUPS L A"
+        host=await self.private(1," HOST"+flags)
+        code=(await self.read(host,b"ROOM "))[1]
+        listing=(await people(2))[2]
+        self.assertEqual(listing[0][4:],[b"2",b"3",code])
+        denied=await self.private(3,f" JUMP {a}"+flags)
+        await self.read(denied,b"ERROR CODE")
+        guest=await self.private(2,f" JUMP {a}"+flags)
+        self.assertEqual((await self.read(guest,b"ROOM "))[1],code)
+        await guest.send("LEAVE\n")
+        await guest.wait_closed()
+        self.assertEqual(int((await people(2,3))[2][0][1]),a)
+        self.assertEqual((await people(2,4,5,a))[1],1)
+        self.assertFalse((await people(2))[2])
+        denied=await self.private(2," JOIN "+code.decode()+flags)
+        await self.read(denied,b"ERROR CODE")
+        await host.send("LEAVE\n")
+        await host.wait_closed()
+        self.assertFalse((await people(1,0,1,b))[1])
+        for i in (1,2):
+            peer=await self.private(i,"")
+            await self.read(peer,b"STATE 2 0 0 8 1 ")
+        self.assertEqual(len(self.relay.rooms),2)
+
     async def test_trial_review_and_download(self):
         import zlib
         self.relay.store=Store(self.db)

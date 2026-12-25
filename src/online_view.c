@@ -172,7 +172,7 @@ static void header(Surface s,const OnlineView *v)
         racer_banner(s,v);
     else {
         panel(s,1080,62,345,70,ink);
-        const char *title=v->phase==NET_COURSES || v->trial.course ? "Time Trials" :
+        const char *title=v->phase==NET_FRIENDS ? "Friends" : v->phase==NET_COURSES || v->trial.course ? "Time Trials" :
                          v->phase==NET_BOARD ? "Rankings" : v->phase==NET_MY_STATS ? "My Stats" : v->series.rules.cup ? "Grand Prix" :
                          v->room && (v->phase==NET_ERROR || v->phase==NET_CONNECT)
                         ? "Private room" : mode_name(v->mode);
@@ -263,13 +263,23 @@ static void footer(Surface s,const OnlineView *v)
     }
     if (phase==NET_MODE) {
         button(s,82,985,DPAD); text(s,123,995,27,white,"Choose");
-        button(s,306,985,CROSS); text(s,347,995,27,white,v->cursor==5 ? "Host Grand Prix" :
+        button(s,306,985,CROSS); text(s,347,995,27,white,v->cursor==6 ? "Open friends" : v->cursor==5 ? "Host Grand Prix" :
                                      v->cursor==4 ? "View stats" : "Public");
         if (v->cursor<4) {
             button(s,516,985,SQUARE); text(s,557,995,27,white,"Create room");
         }
         button(s,840,985,TRIANGLE); text(s,881,995,27,white,"Join by code");
         button(s,1215,985,CIRCLE); text(s,1256,995,27,white,"Back");
+        return;
+    }
+    if (phase==NET_FRIENDS && !v->friends.keypad) {
+        button(s,70,985,DPAD); text(s,108,995,25,white,v->friends.dialog ? "Choose" : "Player / page");
+        button(s,369,985,CROSS); text(s,408,995,25,gold,v->friends.dialog==2 ? "Confirm" : "Select");
+        if (!v->friends.dialog) {
+            button(s,596,985,TRIANGLE); text(s,634,995,25,white,"Add friend");
+            button(s,885,985,SQUARE); text(s,924,995,25,white,"Refresh");
+        }
+        button(s,1175,985,CIRCLE); text(s,1215,995,25,white,"Back");
         return;
     }
     if (vote && v->editing==3) {
@@ -311,8 +321,8 @@ static void footer(Surface s,const OnlineView *v)
         button(s,1165,985,CIRCLE); text(s,1204,995,25,white,"Back");
         return;
     }
-    if (phase==NET_CODE || (vote && v->focus)) {
-        int code=phase==NET_CODE;
+    if (phase==NET_CODE || phase==NET_FRIENDS || (vote && v->focus)) {
+        int code=phase==NET_CODE || phase==NET_FRIENDS;
         button(s,95,985,DPAD); text(s,135,995,27,white,code ? "Choose" : "Player");
         button(s,375,985,CROSS);
         text(s,415,995,27,white,code ? "Select" : v->show_stats ? "Close stats" : "View stats");
@@ -591,28 +601,32 @@ static void mode_picker(Surface s,const OnlineView *v)
         mode_symbol(s,x+353,y+206,mode);
         centered(s,x+484,y+215,24,white,i ? "2 to 4 players" : "2 to 8 racers");
     }
-    for (int i=0;i<2;i++) {
-        int x=70+i*662,active=v->cursor==4u+i;
+    static const char *const shortcuts[]={"My Stats","Grand Prix","Friends"};
+    for (int i=0;i<3;i++) {
+        int x=70+i*441,active=v->cursor==4u+i;
         uint32_t fore=active ? ink : white;
-        box(s,x,846,638,68,active ? white : 0xff217ddb);
-        box(s,x+4,850,630,60,active ? gold : navy);
-        if (i) mode_symbol(s,x+46,881,MODE_VS);
+        box(s,x,846,418,68,active ? white : 0xff217ddb);
+        box(s,x+4,850,410,60,active ? gold : navy);
+        if (i==2) {
+            dot(s,x+52,870,9,fore); dot(s,x+34,875,7,fore);
+            box(s,x+39,882,27,13,fore); box(s,x+24,886,13,9,fore);
+        } else if (i) mode_symbol(s,x+46,881,MODE_VS);
         else for (int j=0;j<3;j++) box(s,x+29+j*13,883-j*9,9,12+j*9,active ? ink : sky);
-        text(s,x+85,891,32,fore,i ? "Grand Prix" : "My Stats");
-        text(s,x+300,889,23,active ? navy : ice,i ? "Host a private cup" : "Your online record");
-        chevron(s,x+590,865,30,8,active ? ink : sky);
+        text(s,x+105,891,32,fore,shortcuts[i]);
+        chevron(s,x+371,865,30,8,active ? ink : sky);
     }
 }
 
 static void code_picker(Surface s,const OnlineView *v)
 {
+    int add=v->phase==NET_FRIENDS;
     static const char *const keys[]={"1","2","3","4","5","6","7","8","9","Clear","0","Next"};
     int len=0;
     while (len<ROOM_DIGITS && v->code[len]) ++len;
-    text(s,72,251,46,white,"Join a private room");
+    text(s,72,251,46,white,add ? "Add a friend" : "Join a private room");
     panel(s,74,302,664,525,0xff175eb9);
     panel(s,79,307,654,515,navy);
-    centered(s,406,410,30,ice,"Enter the host's 8-digit code");
+    centered(s,406,410,30,ice,add ? "Enter an 8-digit friend code" : "Enter the host's 8-digit code");
     for (int i=0;i<ROOM_DIGITS;i++) {
         int x=105+73*i+(i>=4 ? 20 : 0);
         int here=i==len;
@@ -623,8 +637,8 @@ static void code_picker(Surface s,const OnlineView *v)
             centered(s,x+32,536,51,white,digit);
         } else box(s,x+19,539,27,4,here ? gold : ice);
     }
-    centered(s,406,662,29,white,"The host chooses the mode.");
-    centered(s,406,716,26,ice,"Check your team before joining.");
+    centered(s,406,662,29,white,add ? "They'll see your racer name." : "The host chooses the mode.");
+    centered(s,406,716,26,ice,add ? "They can accept under Requests." : "Check your team before joining.");
     for (int i=0;i<12;i++) {
         int x=803+(i%3)*193,y=302+(i/3)*135,focus=(int)v->cursor==i;
         int disabled=i==11 ? len<ROOM_DIGITS : i==9 ? !len : len==ROOM_DIGITS;
@@ -632,10 +646,82 @@ static void code_picker(Surface s,const OnlineView *v)
         box(s,x,y,178,119,focus ? white : 0xff217ddb);
         box(s,x+4,y+4,170,111,focus ? gold : disabled ? navy : 0xff104696);
         centered(s,x+89,y+(i==9 || i==11 ? 72 : 78),i==9 || i==11 ? 34 : 50,
-                 focus ? ink : disabled ? 0xff86a3cc : white,keys[i]);
+                 focus ? ink : disabled ? 0xff86a3cc : white,add && i==11 ? "Send" : keys[i]);
     }
-    centered(s,W/2,889,26,ice,len==ROOM_DIGITS ? "Select Next to continue." :
+    centered(s,W/2,889,26,ice,add ? "Choose Send to request a friendship." : len==ROOM_DIGITS ? "Select Next to continue." :
              "Ask the host for the code shown above the vote.");
+}
+
+static void friends_screen(Surface s,const OnlineView *v)
+{
+    const Friends *f=&v->friends;
+    if (f->keypad) { code_picker(s,v); return; }
+    static const char *const labels[]={"Friends","Requests","Sent","Recent","Blocked"};
+    static const char *const actions[]={"","Add friend","Accept","Decline","Remove friend","Block player",
+                                         "Unblock","Cancel request","Join room"};
+    static const char *const notices[]={"","Request sent.","Friend added.","Request declined.","Friend removed.",
+                                      "Player blocked.","Player unblocked.","Request canceled."};
+    static const char *const empty[]={"No friends yet","No pending requests","No requests sent","No recent opponents","No blocked players"};
+    char line[90];
+    text(s,72,256,42,white,"Players");
+    if (f->code) {
+        text(s,813,252,24,ice,"Your friend code");
+        snprintf(line,sizeof line,"%04u %04u",f->code/10000,f->code%10000);
+        panel(s,1074,191,282,87,gold);
+        centered(s,1213,249,41,ink,line);
+    }
+    text(s,78,335,24,ice,"L1   /   R1");
+    for (unsigned i=0;i<FRIEND_TABS;i++) {
+        int y=368+i*87,active=f->tab==i;
+        panel(s,78,y,328,70,active ? gold : navy);
+        text(s,108,y+46,30,active ? ink : white,labels[i]);
+        if (i==INBOX && f->inbox) {
+            snprintf(line,sizeof line,"%u",f->inbox);
+            centered(s,358,y+45,fit(line,27,68),active ? ink : gold,line);
+        }
+    }
+    if (!f->ready || !f->count) {
+        centered(s,915,510,37,white,v->error[0] ? "Friends unavailable" :
+                 !f->ready ? "Checking players..." : empty[f->tab%FRIEND_TABS]);
+        if (f->ready && f->tab==FRIENDS)
+            centered(s,915,577,27,ice,"Press Triangle to enter a friend's code.");
+    } else if (f->dialog && v->cursor<f->count && v->cursor<8) {
+        const Contact *c=&f->rows[v->cursor];
+        unsigned choices[3],n=contact_actions(c,choices);
+        box(s,469,323,880,505,navy);
+        snprintf(line,sizeof line,"%.16s",c->name);
+        centered(s,909,404,fit(line,43,770),white,line);
+        for (unsigned j=0;j<n;j++) {
+            if (f->dialog==2 && f->action!=j) continue;
+            int y=f->dialog==2 ? 533 : 459+106*j,active=f->action==j;
+            panel(s,594,y,633,82,active ? gold : ink);
+            snprintf(line,sizeof line,"%s%s",actions[choices[j]],f->dialog==2 ? "?" : "");
+            centered(s,909,y+53,32,active ? ink : white,line);
+        }
+    } else {
+        for (unsigned i=0;i<f->count && i<8;i++) {
+            const Contact *c=&f->rows[i];
+            int y=306+i*64,active=i==v->cursor;
+            panel(s,471,y,878,57,active ? gold : navy);
+            dot(s,510,y+29,9,c->phase ? 0xff3ee9a5 : 0xff778cab);
+            snprintf(line,sizeof line,"%.16s",c->name);
+            text(s,546,y+39,fit(line,29,369),active ? ink : white,line);
+            const char *activity=c->relation==BLOCKED ? "Blocked" : c->relation==SENT ? "Request sent" :
+                c->relation==INBOX ? "Wants to be friends" : c->relation==MET ? "Recent player" :
+                c->room[0] ? "Hosting   /   Join room" : c->mode==MODE_TRIAL ? "Time Trial" :
+                c->phase==NET_RACE ? mode_name(c->mode) : c->phase==NET_VOTE ? "In lobby" :
+                c->phase==NET_RESULTS ? "Results" : c->phase==NET_LOAD ? "Loading" :
+                c->phase ? "Online" : "Offline";
+            text(s,965,y+38,fit(activity,25,353),active ? ink : c->room[0] ? gold : ice,activity);
+        }
+        snprintf(line,sizeof line,"Page %u of %u",f->page+1,(f->total+7)/8);
+        centered(s,911,849,22,ice,line);
+    }
+    const char *tip=v->error[0] ? v->error : f->dialog ? "Choose a player action or press Circle to cancel." :
+        f->pending ? "Checking friends..." : !f->ok ? "Action unavailable. Check the friend code and try again." :
+        f->notice && f->notice<8 ? notices[f->notice] :
+        "Friends can see your activity and join private rooms you host.";
+    centered(s,720,894,25,ice,tip);
 }
 
 static void clock_text(char out[24],unsigned ms)
@@ -1110,7 +1196,8 @@ static void profile_page(Surface s,const OnlineView *v)
             else icon(s,x+206,547,168,id,i,0);
             const char *name=i==2 ? course_name(id,MODE_VS) : team_name(id,i);
             centered(s,x+206,714,fit(name,34,376),gold,name);
-            snprintf(buf,sizeof buf,"%u %s",a->uses[i],i==2 ? "races" : "matches");
+            snprintf(buf,sizeof buf,"%u %s",a->uses[i],i==2 ? (a->uses[i]==1 ? "race" : "races") :
+                     (a->uses[i]==1 ? "match" : "matches"));
             centered(s,x+206,779,26,ice,buf);
         }
         centered(s,720,890,26,ice,"Both drivers count. Favorites update after completed multiplayer matches.");
@@ -1570,7 +1657,7 @@ UiRect online_draw(const OnlineView *v,uint32_t *pixels,int stride)
         chevron(s,1339,188,30,8,gold);
         return (UiRect){LEFT+1040,172,348,64};
     }
-    if (v->phase==NET_OFF || v->phase==NET_RACE || v->phase>NET_TIMES) return (UiRect){0};
+    if (v->phase==NET_OFF || v->phase==NET_RACE || v->phase>NET_FRIENDS) return (UiRect){0};
     header(s,v);
     if ((v->phase==NET_ERROR && v->retry) || (v->phase==NET_CONNECT && v->resuming)) {
         centered(s,720,478,50,white,"Reconnecting to your room...");
@@ -1579,6 +1666,7 @@ UiRect online_draw(const OnlineView *v,uint32_t *pixels,int stride)
     }
     else if (v->phase==NET_ERROR) message(s,v);
     else if (v->phase==NET_MODE) mode_picker(s,v);
+    else if (v->phase==NET_FRIENDS) friends_screen(s,v);
     else if (v->phase==NET_MY_STATS) my_stats(s,v);
     else if (v->phase==NET_BOARD) rankings(s,v);
     else if (v->phase==NET_COURSES) trial_courses(s,v);

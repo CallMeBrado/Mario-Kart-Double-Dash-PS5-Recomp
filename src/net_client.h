@@ -11,6 +11,7 @@ typedef struct {
     unsigned course,ghost;
     unsigned change;
     Style style;
+    unsigned friend_code,people,tab,page,op,target;
     char code[ROOM_DIGITS+1];
 } NetProfile;
 void net_disc(const char *path);
@@ -18,6 +19,8 @@ int net_open(const NetProfile *profile, unsigned size);
 int net_my_stats(const NetProfile *profile);
 int net_board(const NetProfile *profile,const Leaderboard *request);
 int net_times(const NetProfile *profile,const TrialView *request);
+int net_people(const NetProfile *profile,unsigned tab,unsigned page,unsigned op,unsigned target);
+void net_here(const NetProfile *profile);
 void net_close(void);
 void net_poll(OnlineView *view);
 void net_vote(unsigned track);

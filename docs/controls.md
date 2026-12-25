@@ -91,6 +91,10 @@ On the mode screen, press Up from **VS Race** and Cross to open **My Stats**
 without joining a lobby. Cross refreshes your record and Circle goes back.
 Press R1 on the mode screen for **World rankings**. Left and Right change
 category, Up and Down change page, and Square switches the time period.
+In **My Stats**, L1 and R1 switch between the record, style, achievements,
+favorites and match history. In **Friends**, Triangle adds a friend by
+code. L1 and R1 switch lists. Press Cross on a player to join an open
+room, manage a request or block the profile.
 
 Press **L1** on the mode screen for [Time Trials](online.md#time-trials).
 Choose a course and press Cross. On its records screen, Triangle starts

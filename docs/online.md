@@ -13,6 +13,7 @@ Press **Triangle** again to join a private room by code.
 Select **[My Stats](#player-stats)** below the four modes to see your own record.
 Select **[Grand Prix](#online-grand-prix)** next to it to host a private cup.
 Press **L1** for [Time Trials](#time-trials).
+Select **Friends** on the bottom row to see your friend code and contacts.
 
 The green **online** count shows connected players across public and private
 lobbies and matches on the selected server. It excludes CPU karts and
@@ -35,6 +36,33 @@ their display name and level. Labels fade with distance and prioritize the
 nearest drivers when karts bunch up. Each console checks the view from
 its own camera. A wall hides a nameplate when it blocks both the driver's
 head and body. Your own kart and CPU replacements have no label.
+
+## Friends
+
+Open **Friends** in Online Play. Your eight-digit friend code belongs to
+this online profile and server. It is separate from a room code. Use
+**Triangle** to enter a friend's code and choose **Send**. They can
+accept or decline on the Requests tab. L1 and R1 switch between Friends,
+Requests, Sent, Recent and Blocked. Left and Right change pages.
+Use **Cross** on a player to choose an action and Circle to go back.
+
+Only accepted friends see each other's activity. A green dot means a
+friend is online. The list refreshes automatically or with Square.
+Presence can take up to 45 seconds to expire after exiting the menu.
+When a friend hosts an open private lobby with space, select their name
+and **Join room**. Pick a team and confirm joining. The game supplies
+the room code. Friends can join between races.
+
+Recent lists up to 24 people you shared a lobby with, including players
+who left before the race. Blocking removes requests and the friendship,
+hides presence and prevents the two profiles sharing a new public or
+private lobby. Unblocking does not restore the friendship. This affects
+the selected racer profile on this relay. It does not block someone on PSN.
+
+The relay stores your chosen racer name, a random friend code and
+contact relationships. The game uses your existing online key for menu
+presence on the secure relay. Friend codes never include your login key
+or PlayStation account ID.
 
 ## Play with friends
 
@@ -177,8 +205,8 @@ standings. Set wins are separate from career totals.
    alias. **Square** swaps the starting driver and partner.
    **Circle** returns to kart selection.
    Press **Cross** on **Find a race** or **Find a battle** to enter matchmaking.
-   Before this step the menu checks the server's player count and only
-   requests your record if you open **My Stats**. The port remembers the last team
+   The menu checks the player count, updates presence and requests the
+   information needed for the pages you open. The port remembers the last team
    in `profiles/<user>/online-team.txt` and rechecks it against the active
    save on each visit. The memory card is unchanged.
 3. Choose one of the four pictures with the D-pad or left stick. Cross casts or changes
@@ -427,8 +455,8 @@ This legacy connection is unencrypted. Use it only on a trusted network.
 ```
 
 The game reads this file on entering Online Play. Checking the player count
-uses no profile key. Opening **My Stats** sends only the profile key over
-the same connection type used for matches. The game creates `profiles/<user>/online.key`
+uses no profile key. Profiles, friend activity, rankings and matches use
+the configured transport. The game creates `profiles/<user>/online.key`
 for each local user. Keep it private and back it up with that profile. Deleting
 it creates a new identity on the next visit. The relay stores a digest of
 the key and cumulative XP in `build/online-server/profiles.sqlite3` by default.

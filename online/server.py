@@ -12,10 +12,10 @@ from collections import deque
 from pathlib import Path
 if __package__:
     from .review import MANIFEST, Review, identity
-    from . import trials, progress
+    from . import trials, progress, people
 else:
     from review import MANIFEST, Review, identity
-    import trials, progress
+    import trials, progress, people
 
 VOTE, LOAD, RACE, RESULTS = range(2, 6)
 MAX_CLIENTS = 128
@@ -818,6 +818,7 @@ class Relay:
         self.failed_codes = {}
         trials.init(db)
         progress.init(db)
+        self.people=people.Directory(db)
         with db:
             db.execute("""CREATE TABLE IF NOT EXISTS rankings (
                 period INTEGER NOT NULL, key BLOB NOT NULL, name TEXT NOT NULL,
@@ -903,6 +904,8 @@ class Relay:
             raise Invalid("CODE")
         if room.custom != player.rules or room.cups != player.cups or room.managed!=player.managed:
             raise Invalid("UPDATE")
+        if not self.people.permits(player.key,room):
+            raise Invalid("CODE")
         if player.key in room.kicked:
             raise Invalid("KICKED")
         room.expire()
@@ -950,7 +953,7 @@ class Relay:
         if invite and invite[-1] == "RULES":
             player.rules = True
             invite = invite[:-1]
-            if len(invite)<2 or invite[-1]!="STATS" or invite[0] not in ("HOST","HOSTGP","JOIN","BACK"):
+            if len(invite)<2 or invite[-1]!="STATS" or invite[0] not in ("HOST","HOSTGP","JOIN","BACK","JUMP"):
                 raise Invalid("HELLO")
         if invite and invite[-1] == "STATS":
             player.wants_stats = True
@@ -1003,13 +1006,26 @@ class Relay:
                 raise Invalid("HELLO")
             room=trials.Trial(self.db,self.store,invite)
         elif invite:
+            if invite[:1]==["JUMP"]:
+                if len(invite)!=2 or not re.fullmatch("[0-9]{8}",invite[1]):
+                    raise Invalid("CODE")
+                row=self.db.execute("SELECT key FROM racers WHERE code=?",(invite[1],)).fetchone()
+                if not row or self.people.relation(key,row[0])!=people.FRIENDS:
+                    raise Invalid("CODE")
+                _,_,code=self.people.activity(row[0],self.rooms)
+                if code=="-":
+                    raise Invalid("CODE")
+                invite=["JOIN",code]
             room = self.private_room(player, invite, size, protocol, mode)
         else:
             room = next((r for r in self.rooms if not r.code and r.protocol == protocol and r.mode == mode
                          and r.size == size and r.phase == VOTE
-                         and len(r.players) < size and (not r.deadline or time.monotonic() < r.deadline)), None)
+                         and len(r.players) < size and (not r.deadline or time.monotonic() < r.deadline)
+                         and self.people.permits(key,r)), None)
             if room is None:
                 room = Room(size, self.db, protocol, mode, self.store)
+        if room.mode!=1:
+            self.people.meet(player,room)
         self.keys.add(key)
         self.rooms.add(room)
         room.add(player)
@@ -1037,6 +1053,21 @@ class Relay:
                     raise Invalid("RATE")
                 words = line[:-1].decode("ascii").split(" ")
                 if room is None:
+                    if words[0] in ("PEOPLE","HERE"):
+                        if len(words)<2 or not re.fullmatch("[0-9a-f]{32}",words[1]):
+                            raise Invalid("FORMAT")
+                        player.key=hashlib.sha256(words[1].encode("ascii")).digest()
+                        if words[0]=="HERE":
+                            self.people.touch(player.key)
+                            player.send("HERE")
+                        else:
+                            if len(words)!=7 or player.key in self.keys:
+                                raise Invalid("FORMAT")
+                            player.name=display_name(words[2],True)
+                            self.people.lookup(player,self.rooms,number(words[3],4),number(words[4],1000000),
+                                               number(words[5],7),number(words[6],99999999))
+                        await asyncio.wait_for(writer.drain(),2)
+                        return
                     if words[0]=="TIMES":
                         trials.standings(self.db,player,words)
                         await asyncio.wait_for(writer.drain(),timeout=2)
@@ -1075,7 +1106,7 @@ class Relay:
                     invite = None
                     if words[:2] == ["HELLO","8"]:
                         proof = await asyncio.wait_for(reader.readline(), 3)
-                        if not re.fullmatch(rb"DATA [0-9a-f]{64}(?: TT [0-9]{1,2} [0-9]{1,10}|(?: HOST(?:GP)?| (?:JOIN|BACK) [0-9]{8})?(?: STATS(?: RULES(?: CUPS(?: L)?)?)?(?: A)?)?)\n", proof):
+                        if not re.fullmatch(rb"DATA [0-9a-f]{64}(?: TT [0-9]{1,2} [0-9]{1,10}|(?: HOST(?:GP)?| (?:JOIN|BACK|JUMP) [0-9]{8})?(?: STATS(?: RULES(?: CUPS(?: L)?)?)?(?: A)?)?)\n", proof):
                             raise Invalid("HELLO")
                         manifest, *invite = proof[5:-1].decode("ascii").split(" ")
                     room = self.join(player, words, manifest, invite)

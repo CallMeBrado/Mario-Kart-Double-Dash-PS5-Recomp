@@ -13,6 +13,7 @@ static OnlineView screen;
 static OnlineView team_form;
 static bool changing_team;
 static uint64_t retry_at,retry_until;
+static uint64_t social_refresh,menu_presence;
 static NetProfile profile;
 static unsigned previous;
 static uint64_t touch,repeat;
@@ -358,6 +359,16 @@ static void move_cursor(OnlineView *form,unsigned columns,unsigned count,unsigne
     }
 }
 
+static void people_query(unsigned op,unsigned target) {
+    Friends *f=&screen.friends;
+    screen.phase=NET_FRIENDS;
+    f->dialog=f->keypad=0;
+    f->notice=op;
+    screen.error[0]=0;
+    f->pending=net_people(&profile,f->tab,f->page,op,target);
+    if (!f->pending) strcpy(screen.error,"Could not contact the server.");
+}
+
 static void enter_code(unsigned buttons,unsigned press,uint64_t now) {
     const unsigned directions=ORBIS_PAD_BUTTON_LEFT|ORBIS_PAD_BUTTON_RIGHT|
                               ORBIS_PAD_BUTTON_UP|ORBIS_PAD_BUTTON_DOWN;
@@ -376,6 +387,15 @@ static void enter_code(unsigned buttons,unsigned press,uint64_t now) {
             screen.cursor=0;
         } else if (screen.cursor==11) {
             if (length==ROOM_DIGITS) {
+                if (screen.phase==NET_FRIENDS) {
+                    unsigned target=0;
+                    for (int j=0;j<ROOM_DIGITS;j++) target=target*10+screen.code[j]-'0';
+                    screen.cursor=0;
+                    screen.friends.tab=SENT;
+                    screen.friends.page=screen.friends.ready=0;
+                    people_query(SEND_REQUEST,target);
+                    return;
+                }
                 screen.phase=code_retry ? NET_SELECT : NET_DRIVER;
                 screen.cursor=code_retry ? 0 : driver_index(screen.players[0].team.front);
                 code_retry=false;
@@ -386,6 +406,86 @@ static void enter_code(unsigned buttons,unsigned press,uint64_t now) {
             if (length==ROOM_DIGITS) screen.cursor=11;
         }
     }
+}
+
+static void friends_input(unsigned buttons,unsigned press,uint64_t now) {
+    Friends *f=&screen.friends;
+    if (press&ORBIS_PAD_BUTTON_CIRCLE) {
+        if (f->keypad) { f->keypad=screen.cursor=0; screen.code[0]=0; }
+        else if (f->dialog) f->dialog--;
+        else {
+            net_close();
+            screen.phase=NET_MODE;
+            screen.cursor=6;
+            screen.error[0]=screen.code[0]=0;
+            f->pending=0;
+        }
+        return;
+    }
+    if (f->keypad) { enter_code(buttons,press,now); return; }
+    if (f->pending) {
+        OnlineView reply={0};
+        net_poll(&reply);
+        if (reply.phase==NET_CONNECT) return;
+        if (reply.phase==NET_FRIENDS) {
+            reply.friends.notice=f->notice;
+            *f=reply.friends;
+            if (screen.cursor>=f->count) screen.cursor=0;
+        } else {
+            f->pending=0;
+            strcpy(screen.error,"Could not refresh friends. Press Square to retry.");
+        }
+        social_refresh=now+12000000;
+        return;
+    }
+    if (f->dialog && screen.cursor<f->count) {
+        const Contact *row=&f->rows[screen.cursor];
+        unsigned choices[3],n=contact_actions(row,choices);
+        if (f->dialog==1 && (press&(ORBIS_PAD_BUTTON_UP|ORBIS_PAD_BUTTON_DOWN)))
+            f->action=(f->action+(press&ORBIS_PAD_BUTTON_UP ? n-1 : 1))%n;
+        if (press&ORBIS_PAD_BUTTON_CROSS) {
+            unsigned action=choices[f->action];
+            if (action==JOIN_FRIEND) {
+                f->join=row->code;
+                f->dialog=0;
+                screen.room=ROOM_JOIN;
+                screen.mode=MODE_VS;
+                screen.size=8;
+                memcpy(screen.code,row->room,sizeof screen.code);
+                screen.phase=NET_DRIVER;
+                screen.cursor=driver_index(screen.players[0].team.front);
+            } else if (f->dialog==1 && (action==REMOVE_FRIEND || action==BLOCK_PLAYER ||
+                       action==DECLINE_REQUEST || action==SEND_REQUEST)) f->dialog=2;
+            else {
+                unsigned target=row->code;
+                f->ready=f->page=screen.cursor=0;
+                if (action==ACCEPT_REQUEST) f->tab=FRIENDS;
+                if (action==SEND_REQUEST) f->tab=SENT;
+                people_query(action,target);
+            }
+        }
+        return;
+    }
+    if (press&ORBIS_PAD_BUTTON_TRIANGLE) {
+        screen.cursor=0;
+        screen.code[0]=0;
+        f->keypad=1;
+    } else if (press&(ORBIS_PAD_BUTTON_L1|ORBIS_PAD_BUTTON_R1)) {
+        f->tab=(f->tab+(press&ORBIS_PAD_BUTTON_R1 ? 1 : FRIEND_TABS-1))%FRIEND_TABS;
+        f->page=f->ready=screen.cursor=0;
+        people_query(0,0);
+    } else if (f->ready && (press&(ORBIS_PAD_BUTTON_UP|ORBIS_PAD_BUTTON_DOWN)))
+        move_cursor(&screen,1,f->count,press);
+    else if (f->ready && (press&ORBIS_PAD_BUTTON_CROSS) && screen.cursor<f->count) {
+        f->dialog=1;
+        f->action=0;
+    } else if (((press&ORBIS_PAD_BUTTON_LEFT) && f->page) ||
+               ((press&ORBIS_PAD_BUTTON_RIGHT) && (f->page+1)*8<f->total)) {
+        if (press&ORBIS_PAD_BUTTON_LEFT) --f->page;
+        else ++f->page;
+        screen.cursor=f->ready=0;
+        people_query(0,0);
+    } else if ((press&ORBIS_PAD_BUTTON_SQUARE) || now>=social_refresh) people_query(0,0);
 }
 
 static void pick(OnlineView *form,unsigned buttons,unsigned press,uint64_t now) {
@@ -426,6 +526,7 @@ void online_stop(void) {
     code_retry=false;
     changing_team=false;
     retry_at=retry_until=0;
+    social_refresh=menu_presence=0;
     team_form=(OnlineView){0};
 }
 
@@ -681,6 +782,14 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
         changed_user();
         return 1;
     }
+    if (screen.phase==NET_FRIENDS) {
+        friends_input(buttons,press,now);
+        return 1;
+    }
+    if (screen.phase==NET_MODE && !press && profile.secure && now>=menu_presence) {
+        menu_presence=now+20000000;
+        net_here(&profile);
+    }
     if (screen.phase==NET_MODE && (press&ORBIS_PAD_BUTTON_L1)) {
         screen.phase=NET_COURSES;
         screen.cursor=0;
@@ -789,6 +898,12 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
     }
     if (press&ORBIS_PAD_BUTTON_CIRCLE) {
         RaceTeam *t=&screen.players[0].team;
+        if (screen.phase==NET_ERROR && profile.friend_code && user==player.owner && net_at_menu()) {
+            net_close();
+            setup(data,user);
+            if (screen.phase==NET_MODE) people_query(0,0);
+            return 1;
+        }
         if (screen.trial.course && (screen.phase==NET_RESULTS || screen.phase==NET_ERROR ||
                 screen.phase==NET_CONNECT || screen.phase==NET_LOAD)) {
             unsigned id=screen.trial.course;
@@ -834,6 +949,13 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
             return 1;
         }
         if (screen.phase==NET_DRIVER) {
+            if (screen.friends.join) {
+                screen.friends.join=screen.cursor=0;
+                screen.room=ROOM_PUBLIC;
+                screen.code[0]=0;
+                people_query(0,0);
+                return 1;
+            }
             if (screen.trial.course) { load_times(); return 1; }
             if (screen.room==ROOM_JOIN) {
                 screen.phase=NET_CODE;
@@ -858,8 +980,12 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
     }
     if (screen.phase==NET_MODE) {
         if (press&(ORBIS_PAD_BUTTON_UP|ORBIS_PAD_BUTTON_DOWN))
-            screen.cursor=(screen.cursor+(press&ORBIS_PAD_BUTTON_UP ? 4 : 2))%6;
-        else if (press&(ORBIS_PAD_BUTTON_LEFT|ORBIS_PAD_BUTTON_RIGHT)) screen.cursor^=1;
+            screen.cursor=screen.cursor==6 ? (press&ORBIS_PAD_BUTTON_UP ? 3 : 1) :
+                          (screen.cursor+(press&ORBIS_PAD_BUTTON_UP ? 4 : 2))%6;
+        else if (press&(ORBIS_PAD_BUTTON_LEFT|ORBIS_PAD_BUTTON_RIGHT)) {
+            if (screen.cursor<4) screen.cursor^=1;
+            else screen.cursor=4+(screen.cursor-4+(press&ORBIS_PAD_BUTTON_LEFT ? 2 : 1))%3;
+        }
         else if (press&ORBIS_PAD_BUTTON_TRIANGLE) {
             screen.phase=NET_CODE;
             screen.room=ROOM_JOIN;
@@ -867,6 +993,12 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
             screen.size=8;
             screen.code[0]=0;
             screen.cursor=0;
+        } else if (screen.cursor==6) {
+            if (press&ORBIS_PAD_BUTTON_CROSS) {
+                screen.cursor=0;
+                screen.friends=(Friends){0};
+                people_query(0,0);
+            }
         } else if (screen.cursor==4) {
             my_stats(press);
         } else if (press&(ORBIS_PAD_BUTTON_CROSS|ORBIS_PAD_BUTTON_SQUARE)) {
@@ -920,6 +1052,7 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
                 profile.create_gp=screen.create_gp;
                 profile.course=screen.trial.course;
                 profile.ghost=screen.trial.target;
+                profile.friend_code=screen.friends.join;
                 memcpy(profile.code,screen.code,sizeof profile.code);
                 if (profile.secure && !installation_key(data)) {
                     error("Could not open this installation's online identity.");

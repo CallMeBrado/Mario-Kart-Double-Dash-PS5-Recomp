@@ -173,6 +173,15 @@ int main(int argc,char **argv)
         board.board.rows[i].self=i==1;
     }
     draw(&board,out,"rankings");
+    OnlineView friends=view;
+    friends.phase=NET_FRIENDS;
+    friends.cursor=0;
+    friends.friends=(Friends){.code=45728837,.ready=1,.ok=1,.inbox=1,.count=4,.total=4,
+        .rows={{12345678,0,2,3,"Skyline","12345678"},{22345678,0,4,4,"Rocket",""},
+               {32345678,0,1,0,"QuickFox",""},{42345678,0,0,0,"Apex",""}}};
+    draw(&friends,out,"friends");
+    friends.friends.dialog=1;
+    draw(&friends,out,"friend-actions");
     OnlineView trial=mine;
     trial.phase=NET_COURSES;
     trial.cursor=2;
@@ -425,7 +434,7 @@ int main(int argc,char **argv)
     draw(&view,out,"error");
     /* Check bounded fields even if a caller supplies an invalid snapshot. */
     memset(&view,255,sizeof view);
-    for (unsigned i=NET_SEARCH;i<=NET_TIMES;++i) {
+    for (unsigned i=NET_SEARCH;i<=NET_FRIENDS;++i) {
         view.phase=i;
         draw(&view,NULL,NULL);
     }
