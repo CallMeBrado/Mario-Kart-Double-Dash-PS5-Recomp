@@ -1,10 +1,12 @@
-"""Pack the staged GM4E01 disc banner as the local PS5 home screen icon."""
+"""Pack the local PS5 tile, falling back to the staged GM4E01 disc banner."""
 # SPDX-License-Identifier: GPL-3.0-or-later
 from pathlib import Path
 import struct
 import zlib
 
-TITLE = Path(__file__).resolve().parents[1] / "build/title/PPSA94042"
+ROOT = Path(__file__).resolve().parents[1]
+TITLE = ROOT / "build/title/PPSA94042"
+CUSTOM = ROOT / ".local/icon0.png"
 SIZE, SCALE = 512, 5
 WIDTH, HEIGHT = 96, 32
 MATTE = bytes((24, 32, 80))
@@ -68,11 +70,20 @@ def icon_png(texels):
 
 
 def main():
-    raw = read_banner(TITLE / "game/game.iso")
     output = TITLE / "sce_sys/icon0.png"
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_bytes(icon_png(raw))
-    print(f"Packed {output.name} from the local disc banner ({SIZE} x {SIZE}).")
+    if CUSTOM.is_file():
+        data = CUSTOM.read_bytes()
+        expected = b"\x89PNG\r\n\x1a\n" + struct.pack(">I4sIIB", 13, b"IHDR", SIZE, SIZE, 8)
+        if (not data.startswith(expected) or data[25:26] not in (b"\x02", b"\x06")
+                or not data.endswith(b"\0\0\0\0IEND\xaeB\x60\x82")):
+            raise ValueError(f"Expected a {SIZE} x {SIZE} 8-bit RGB or RGBA PNG at {CUSTOM}")
+        source = "local title art"
+    else:
+        data = icon_png(read_banner(TITLE / "game/game.iso"))
+        source = "local disc banner"
+    output.write_bytes(data)
+    print(f"Packed {output.name} from {source} ({SIZE} x {SIZE}).")
 
 
 if __name__ == "__main__":

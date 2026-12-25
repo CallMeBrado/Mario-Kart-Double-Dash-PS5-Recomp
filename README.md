@@ -21,6 +21,8 @@ When upgrading from the shared save, launch first as the PS5 user who should inh
 
 This repository builds a native PS5 test title from a North American disc. Supply a supported ISO locally to build. The source repository excludes disc images, generated game code, binaries, captures, logs and saves.
 
+For a custom PS5 home screen tile, put a 512 × 512, 8-bit RGB or RGBA PNG in `.local/icon0.png`. Both the full and ISO-free builds use that file. If it is absent, the builder falls back to the disc banner. Local artwork stays outside version control.
+
 **Widescreen is on by default.** Race cameras render additional scenery on both sides, including in split screen. Menus and movies retain their original 4:3 framing. Hold the touchpad for one second, choose **Graphics → Widescreen** and restart the game to change the framing.
 
 ## Earlier software widescreen checks
