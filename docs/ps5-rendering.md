@@ -307,10 +307,22 @@ still be in flight. These measurements stay in the local timing log.
 The OpenGL renderer starts preparing driver and kart sheets, HUD sprites
 and other shared textures during startup and menus. It stops scheduling
 speculative reads at 160 MiB of GPU texture data. Active requests take
-priority. A 512 MiB cache retains complete images across changes to GX
-texture IDs and evicts unused images first. The original game image stays
+priority. The cache retains up to 512 MiB of image payload across changes
+to GX texture IDs and evicts unused images first. The original game image stays
 visible until every mip level is ready. Both halves of an interpolated
 frame use the same image.
+
+The PS5 driver expands BC7 to RGBA8. The renderer estimates the space
+needed for each mip chain using the driver's row pitch and page size.
+Above a 1 GiB target it releases up to four idle images per original
+frame. Live images stay available until the game retires their IDs.
+The limit on image payload still applies during this cleanup.
+
+The custom driver uses linear storage for immutable textures used only
+for sampling, including the UI and nameplate atlas. These textures no
+longer reserve a tiled render target as well. The hint is local to the
+allocating thread and applies only during the matching storage call.
+EFB copies, depth targets and scanout retain their normal layouts.
 
 During widescreen racing the renderer transfers at most 48 KiB of HD
 data per display update, or 96 KiB during menus. BC7 transfers follow

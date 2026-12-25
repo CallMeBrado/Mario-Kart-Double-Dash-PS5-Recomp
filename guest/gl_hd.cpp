@@ -14,13 +14,14 @@ namespace gl_hd {
 namespace {
 constexpr size_t KiB=1024, MiB=1024*KiB;
 constexpr size_t limit=512*MiB, warm_limit=160*MiB;
+constexpr size_t storage_target=1024*MiB;
 struct Binding { uint32_t id; uint64_t hash; };
 enum class State { Empty, Waiting, Reading, Staging, Ready, Failed };
 struct Slot {
     State state=State::Empty;
     GLuint name=0;
     unsigned width=0,height=0,levels=0;
-    size_t bytes=0;
+    size_t bytes=0,storage=0;
     uint64_t touched=0;
     std::vector<Binding> users;
 };
@@ -36,6 +37,7 @@ struct Cache {
     std::vector<Transfer> active;
     uint64_t frame=0;
     unsigned reading=0;
+    size_t storage=0;
     Stats stats;
 } cache;
 
@@ -126,40 +128,46 @@ void queue_reads(bool race) {
 void release(Slot &s) {
     if (s.name) glDeleteTextures(1,&s.name);
     cache.stats.resident-=s.bytes;
+    cache.storage-=s.storage;
     s.name=0;
-    s.bytes=0;
+    s.bytes=s.storage=0;
     s.state=State::Empty;
 }
 
-bool reserve(size_t bytes) {
-    while (cache.stats.resident+bytes>limit) {
-        Slot *old=nullptr;
-        for (auto &s:cache.slots) {
-            // GX retains dead IDs until the start of the following batch.
-            if (s.state!=State::Ready || !s.users.empty() || s.touched+2>=cache.frame) continue;
-            if (!old || s.touched<old->touched) old=&s;
-        }
-        if (!old) return false;
-        release(*old);
+bool evict_oldest() {
+    Slot *old=nullptr;
+    for (auto &s:cache.slots) {
+        // GX retains dead IDs until the start of the following batch.
+        if (s.state!=State::Ready || !s.users.empty() || s.touched+2>=cache.frame) continue;
+        if (!old || s.touched<old->touched) old=&s;
     }
+    if (!old) return false;
+    release(*old);
     return true;
 }
 
 bool allocate(Slot &s,const gx::TexData &t,bool blocks) {
     size_t bytes=0;
     for (const auto &l:t.levels) bytes+=l.size()*4;
-    if (!bytes || !reserve(bytes)) return false;
+    size_t storage=bytes;
+#ifdef __PROSPERO__
+    storage=hd::ps5_storage(t.width,t.height,unsigned(t.levels.size()));
+#endif
+    if (!bytes || bytes>limit) return false;
+    while (cache.stats.resident+bytes>limit)
+        if (!evict_oldest()) return false;
     s.width=t.width;
     s.height=t.height;
     s.levels=unsigned(t.levels.size());
     s.bytes=bytes;
+    s.storage=storage;
+    cache.storage+=storage;
     cache.stats.resident+=bytes;
     glGenTextures(1,&s.name);
     glBindTexture(GL_TEXTURE_2D,s.name);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAX_LEVEL,s.levels-1);
-    if (blocks) {
-        if (!gl_display_bc7_storage(s.levels,t.width,t.height)) return false;
-    } else {
+    if (!gl_display_sample_storage(s.levels,t.width,t.height,blocks)) {
+        if (blocks) return false;
         for (unsigned i=0;i<s.levels;++i)
             glTexImage2D(GL_TEXTURE_2D,i,GL_RGBA8,std::max(1u,t.width>>i),
                          std::max(1u,t.height>>i),0,GL_RGBA,GL_UNSIGNED_BYTE,nullptr);
@@ -193,7 +201,13 @@ void start() {
 
 size_t pump(gx::Batch *batch,bool racing) {
     if (cache.slots.empty()) return 0;
-    if (batch) sync(*batch);
+    if (batch) {
+        sync(*batch);
+        // Spread reclamation over several frames. An active set can
+        // exceed the target until the last GX user retires.
+        for (unsigned i=0;i<4 && cache.storage>storage_target;++i)
+            if (!evict_oldest()) break;
+    }
     while (cache.reading) {
         auto t=hd::receive();
         if (!t) break;

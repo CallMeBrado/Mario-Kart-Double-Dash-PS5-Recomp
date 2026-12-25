@@ -50,6 +50,13 @@ static void check(unsigned width,unsigned height,bool bc7) {
 }
 
 int main() {
+    assert(hd::ps5_storage(1,1,1)==16384);
+    assert(hd::ps5_storage(64,64,1)==16384);
+    assert(hd::ps5_storage(65,64,1)==32768);
+    assert(hd::ps5_storage(64,64,2)==32768);
+    // 17 rows of 768 bytes, then 9 rows of 512 bytes for the 65-wide mip.
+    assert(hd::ps5_storage(129,17,2)==32768);
+    assert(hd::ps5_storage(4096,2048,1)==32*1024*1024);
     for (bool bc7:{false,true}) {
         for (unsigned w=1;w<=31;++w)
             for (unsigned h=1;h<=31;++h) check(w,h,bc7);

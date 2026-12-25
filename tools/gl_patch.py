@@ -151,7 +151,7 @@ void bind_hd(uint32_t id,uint64_t hash,unsigned name,unsigned w,unsigned h,unsig
     GlTex g{};''')
     patch('    g.hash = t.hash;', '''    g.hash = t.hash;
     const bool blocks=hd::compressed(t);
-    const bool allocated=blocks && gl_display_bc7_storage((int)t.levels.size(),t.width,t.height);''')
+    const bool allocated=gl_display_sample_storage((int)t.levels.size(),t.width,t.height,blocks);''')
     patch('    g_textures[t.id] = g;', '''    auto old=g_textures.find(t.id);
     if (old!=g_textures.end()) glDeleteTextures(1,&old->second.tex);
     g_textures[t.id] = g;''')
@@ -175,7 +175,9 @@ void bind_hd(uint32_t id,uint64_t hash,unsigned name,unsigned w,unsigned h,unsig
           '''get_sampler(mode0, bp[base + 4], gt->efb ? 1 : gt->levels,
                                       perspective && !prim && !view_space && !st.tex_is_efb[m]);''')
     patch('        glTexImage2D(GL_TEXTURE_2D, (GLint)l, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, t.levels[l].data());',
-          '''        if (allocated)
+          '''        if (allocated && !blocks)
+            glTexSubImage2D(GL_TEXTURE_2D,(GLint)l,0,0,w,h,GL_RGBA,GL_UNSIGNED_BYTE,t.levels[l].data());
+        else if (allocated)
             glCompressedTexSubImage2D(GL_TEXTURE_2D,(GLint)l,0,0,w,h,0x8e8c,
                                       (GLsizei)(t.levels[l].size()*4),t.levels[l].data());
         else if (blocks)

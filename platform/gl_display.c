@@ -146,6 +146,14 @@ static int link_program(GLuint *out,const char *vs,const char *fs)
     return ok;
 }
 
+static void panel_storage(int width,int height,const uint32_t *initial)
+{
+    if (gl_display_sample_storage(1,width,height,0)) {
+        if (initial)
+            glTexSubImage2D(GL_TEXTURE_2D,0,0,0,width,height,GL_RGBA,GL_UNSIGNED_BYTE,initial);
+    } else glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,width,height,0,GL_RGBA,GL_UNSIGNED_BYTE,initial);
+}
+
 static int program(void)
 {
     if (!link_program(&g.program,vertex,fragment) ||
@@ -171,7 +179,7 @@ static int program(void)
     if (g.tags) {
         glGenTextures(1,&g.tag_texture);
         glBindTexture(GL_TEXTURE_2D,g.tag_texture);
-        glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,TAG_W,TAG_H*TAG_SEATS,0,GL_RGBA,GL_UNSIGNED_BYTE,g.tags->copy);
+        panel_storage(TAG_W,TAG_H*TAG_SEATS,&g.tags->copy[0][0][0]);
     }
     g.mode=glGetUniformLocation(g.program,"mode");
     g.filter=glGetUniformLocation(g.program,"filters");
@@ -185,7 +193,7 @@ static int program(void)
     glGenTextures(1,&g.ui);
     glBindTexture(GL_TEXTURE_2D,g.ui);
     g.ui_copy=calloc(UI_W*UI_H,sizeof *g.ui_copy);
-    glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,UI_W,UI_H,0,GL_RGBA,GL_UNSIGNED_BYTE,g.ui_copy);
+    panel_storage(UI_W,UI_H,g.ui_copy);
     return glGetError()==GL_NO_ERROR;
 }
 
@@ -273,12 +281,30 @@ error:
 
 int gl_display_active(void) { return g.ready; }
 
-/* GLAD only exposes the 3.3 entry points. On 4.2+ the complete mip chain
- * can be allocated once, before any BC7 blocks are submitted. */
-int gl_display_bc7_storage(int levels,int width,int height)
+#ifdef __PROSPERO__
+/* Mesa normally requests renderable storage even for textures that the
+ * game only samples. Restrict this hint to the exact immutable allocation
+ * on the calling thread. Other GL resources retain the normal layout. */
+static _Thread_local struct { unsigned levels, width, height; } sampled;
+int mkdd_sampled_image(unsigned levels,unsigned width,unsigned height)
 {
-    if (!g.storage) return 0;
-    g.storage(GL_TEXTURE_2D,levels,0x8e8c /* RGBA BPTC UNORM */,width,height);
+    return levels && sampled.levels==levels && sampled.width==width && sampled.height==height;
+}
+#endif
+
+int gl_display_sample_storage(int levels,int width,int height,int bc7)
+{
+    if (!g.storage || width<1 || height<1 || levels<1 || levels>31 ||
+        !((width|height)>>(levels-1))) return 0;
+#ifdef __PROSPERO__
+    sampled.width=width;
+    sampled.height=height;
+    sampled.levels=levels;
+#endif
+    g.storage(GL_TEXTURE_2D,levels,bc7 ? 0x8e8c /* RGBA BPTC UNORM */ : GL_RGBA8,width,height);
+#ifdef __PROSPERO__
+    sampled.levels=0;
+#endif
     return 1;
 }
 int gl_display_refresh(void) { return g.ready ? g.hz : 0; }

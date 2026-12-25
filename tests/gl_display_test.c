@@ -247,6 +247,27 @@ static void check_picture(GLuint tex,uint32_t *pixels,int h)
         assert(overlay==0xffc08040);
     }
 }
+static void check_sample_storage(void)
+{
+    GLuint t;
+    glGenTextures(1,&t);
+    glBindTexture(GL_TEXTURE_2D,t);
+    assert(!gl_display_sample_storage(3,3,2,0));
+    assert(!gl_display_sample_storage(0,3,2,0));
+    assert(!gl_display_sample_storage(1,0,2,0));
+    if (gl_display_sample_storage(2,3,2,0)) {
+        const uint32_t pixels[]={1,2,3,4,5,6,7};
+        uint32_t copy[7]={0};
+        glTexSubImage2D(GL_TEXTURE_2D,0,0,0,3,2,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
+        glTexSubImage2D(GL_TEXTURE_2D,1,0,0,1,1,GL_RGBA,GL_UNSIGNED_BYTE,pixels+6);
+        glGetTexImage(GL_TEXTURE_2D,0,GL_RGBA,GL_UNSIGNED_BYTE,copy);
+        glGetTexImage(GL_TEXTURE_2D,1,GL_RGBA,GL_UNSIGNED_BYTE,copy+6);
+        assert(!memcmp(pixels,copy,sizeof pixels));
+    }
+    glDeleteTextures(1,&t);
+    assert(glGetError()==GL_NO_ERROR);
+}
+
 int main(void)
 {
     uint32_t *pixels=calloc(1920*1080,4);
@@ -257,6 +278,7 @@ int main(void)
         int hz=h==1440 ? 120 : 60;
         assert(gl_display_init(h,hz,note)==hz && surface==h);
         assert(gl_display_refresh()==hz);
+        check_sample_storage();
         assert(!gl_display_request_game(480,270));
         GLuint tex=0;
         glGenTextures(1,&tex);

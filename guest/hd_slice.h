@@ -5,6 +5,18 @@
 #include <cstddef>
 
 namespace hd {
+// The PS5 GL driver expands BC7 to RGBA8. Linear images have a 256-byte
+// pitch, mip extents rounded up, and one 16 KiB allocation for the chain.
+inline std::size_t ps5_storage(unsigned w,unsigned h,unsigned levels) {
+    std::size_t bytes=0;
+    for (unsigned i=0;i<levels;++i) {
+        bytes+=((std::size_t(w)*4+255)&~std::size_t(255))*h;
+        w=(w+1)/2;
+        h=(h+1)/2;
+    }
+    return (bytes+16383)&~std::size_t(16383);
+}
+
 struct Slice {
     unsigned level,x,y,w,h; // Destination in texels, even for BC7.
     std::size_t offset,bytes; // Source byte range within this level.

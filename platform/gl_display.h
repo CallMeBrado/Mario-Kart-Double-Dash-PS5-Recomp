@@ -8,7 +8,9 @@ extern "C" {
 /* The display thread owns the context for its entire lifetime. */
 int gl_display_init(int height, int cap, void (*record)(const char *,int));
 int gl_display_active(void);
-int gl_display_bc7_storage(int levels,int width,int height);
+/* Immutable images that will only be sampled. Never use for EFBs or
+   other framebuffer attachments. Returns zero without texture storage. */
+int gl_display_sample_storage(int levels,int width,int height,int bc7);
 int gl_display_refresh(void);
 void gl_display_picture(Picture picture);
 void gl_display_game(unsigned texture, int widescreen, int aa, int sharpness);

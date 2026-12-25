@@ -90,6 +90,34 @@ def prepare(stage):
             f.write(("\n" + line + "\n").encode("ascii"))
 
 
+def sample_storage(driver, output):
+    """Use the SDK's linear sampler layout for explicitly read-only images."""
+    source = (driver / "ps5_screen.c").read_text(encoding="utf-8")
+    anchor = "   if (!ps5_resource_layout(templ, &size, &stride)) {"
+    if source.count(anchor) != 1:
+        raise RuntimeError("Unexpected PS5 OpenGL resource allocator")
+    # The stock Mesa state tracker requests a render target as well as a
+    # sampler. That reserves tiled staging space even for immutable mipmaps.
+    # Change the local template before both layout and resource creation.
+    hook = """   extern int mkdd_sampled_image(unsigned, unsigned, unsigned);
+   struct pipe_resource sampled;
+   if (templ && templ->target == PIPE_TEXTURE_2D &&
+       templ->format == PIPE_FORMAT_R8G8B8A8_UNORM &&
+       templ->nr_samples <= 1 && templ->nr_storage_samples <= 1 &&
+       templ->array_size == 1 && templ->depth0 == 1 &&
+       (templ->bind & PIPE_BIND_SAMPLER_VIEW) &&
+       (templ->bind & PIPE_BIND_RENDER_TARGET) &&
+       !(templ->bind & (PIPE_BIND_DISPLAY_TARGET | PIPE_BIND_DEPTH_STENCIL)) &&
+       mkdd_sampled_image(1u + templ->last_level, templ->width0, templ->height0)) {
+      sampled = *templ;
+      sampled.bind &= ~PIPE_BIND_RENDER_TARGET;
+      templ = &sampled;
+   }
+"""
+    output.write_text(source.replace(anchor, hook + anchor), encoding="utf-8")
+    return output
+
+
 def rebuild(config, stage):
     source = stage / "ps5-opengl"
     lib = stage / "sdk/lib"
@@ -121,7 +149,7 @@ def rebuild(config, stage):
         source / "src/egl/ps5_egl.c": [
             "-DPS5_ENABLE_COMPRESSED_FALLBACK_CANDIDATE=1", "-DPS5_ENABLE_CORE_CONTEXT_CANDIDATE=1",
             "-Wno-unreachable-code-generic-assoc", "-I", source / "third_party/mesa-26.2.0/src/mesa"],
-        driver / "ps5_screen.c": [
+        sample_storage(driver, stage / "ps5_screen.c"): [
             *psbc.split(), *core.split(), "-I", source / "build/mesa-ps5-probe/src/compiler",
             "-I", source / "src/platform", "-include", cache],
         source / "src/platform/ps5_agc_runtime_backend.c": [
