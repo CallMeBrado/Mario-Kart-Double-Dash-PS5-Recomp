@@ -2,6 +2,7 @@
 #pragma once
 
 #include "app.h"
+#include "tuning.h"
 #include "hw/pad.h"
 #include <algorithm>
 
@@ -18,11 +19,32 @@ inline uint16_t menu_axes(uint16_t axes,uint16_t keys,unsigned mode)
 }
 
 // Pure conversion for each SI channel. Never carry buttons across a disconnect.
-inline PadState game_pad(AppPad p, int dead_zone=15, int sensitivity=100)
+inline PadState game_pad(AppPad p, int dead_zone=15, int sensitivity=100,uint64_t binding=0)
 {
     PadState out{};
     if (!p.connected) return out;
     out.connected = true;
+    int right_dead=15,threshold=234;
+    if (binding) {
+        right_dead=(binding>>48)&63;
+        threshold=(binding>>54)&255;
+        if (binding&(1ULL<<62)) {
+            std::swap(p.lx,p.rx);
+            std::swap(p.ly,p.ry);
+        }
+        uint32_t raw=p.buttons;
+        // Use analog travel when available. A latched digital-only tap
+        // remains usable even if the trigger was released between polls.
+        if (p.l2) raw=(raw&~0x100u)|(p.l2>=threshold ? 0x100u : 0);
+        if (p.r2) raw=(raw&~0x200u)|(p.r2>=threshold ? 0x200u : 0);
+        p.buttons=0;
+        for (int i=0;i<BIND_COUNT;i++)
+            if (raw & (1u<<((binding>>(4*i))&15))) p.buttons|=1u<<default_keys[i];
+        const unsigned l=(binding>>20)&15,r=(binding>>24)&15;
+        const unsigned lt=p.l2,rt=p.r2;
+        p.l2=l==8 ? lt : l==9 ? rt : (p.buttons&0x100 ? 255 : 0);
+        p.r2=r==8 ? lt : r==9 ? rt : (p.buttons&0x200 ? 255 : 0);
+    }
     // Raw ScePad button bits as used by Pokopia's ps5/compat/include/orbis/Pad.h.
     constexpr struct { uint32_t dualsense; uint16_t gamecube; } map[] = {
         {0x0008, PAD_START},
@@ -40,8 +62,8 @@ inline PadState game_pad(AppPad p, int dead_zone=15, int sensitivity=100)
     // the poller above, pass travel through and also support analog-only pads.
     out.trig_l = p.l2;
     out.trig_r = p.r2;
-    if (out.trig_l >= 234) out.buttons |= PAD_L;
-    if (out.trig_r >= 234) out.buttons |= PAD_R;
+    if (out.trig_l >= threshold) out.buttons |= PAD_L;
+    if (out.trig_r >= threshold) out.buttons |= PAD_R;
 
     // The game already clamps and quantizes its main stick. Map travel past
     // the dead zone onto the useful offsets measured by the upstream project
@@ -64,7 +86,7 @@ inline PadState game_pad(AppPad p, int dead_zone=15, int sensitivity=100)
     dead_zone = std::clamp(dead_zone,0,32);
     out.stick_x  = axis(p.lx, false, 19, 75, dead_zone, std::clamp(sensitivity,50,150));
     out.stick_y  = axis(p.ly, true,  33, 69, dead_zone);
-    out.cstick_x = axis(p.rx, false,  1, 100);
-    out.cstick_y = axis(p.ry, true,   1, 100);
+    out.cstick_x = axis(p.rx, false,  1, 100,right_dead);
+    out.cstick_y = axis(p.ry, true,   1, 100,right_dead);
     return out;
 }

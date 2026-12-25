@@ -27,6 +27,7 @@ int guest_boot(const char *image, const char *dir, int height, int widescreen, i
     return 0;
 }
 void guest_shutdown(void) {}
+void guest_tuning(const Tuning *settings) { (void)settings; }
 int guest_options(int volume,int dead,int response,int interp,int filter) {
     assert(volume==100 && dead==15 && response==100 && interp && filter==1);
     return 0;

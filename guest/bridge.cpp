@@ -3,6 +3,7 @@
 #include "netplay.h"
 #include "hd.h"
 #include "pads.h"
+#include "tuning_runtime.h"
 #include "player_icons.h"
 #include "prompts.h"
 #include "runtime.h"
@@ -42,12 +43,40 @@ static int render_height;
 // again so the world projection and the vertical FOV stay unchanged.
 extern "C" void __real_fn_8000A260(CPU *cpu);
 extern "C" void __wrap_fn_8000A260(CPU *cpu) {
-    if (!wide_camera) return __real_fn_8000A260(cpu);
     const uint32_t aspect=cpu->r[3]+0x50;
     const uint32_t saved=LD32(aspect);
-    STF32(aspect,LDF32(aspect)*(4.0/3.0));
+    const uint32_t angle=LD32(aspect-4);
+    if (wide_camera) STF32(aspect,LDF32(aspect)*(4.0/3.0));
+    STF32(aspect-4,tuning::fov(LDF32(aspect-4)));
     __real_fn_8000A260(cpu);
+    ST32(aspect-4,angle);
     ST32(aspect,saved);
+}
+
+extern "C" void __real_fn_801A77E8(CPU *);
+extern "C" void __wrap_fn_801A77E8(CPU *cpu) {
+    if (cpu->lr==0x802b338c || cpu->lr==0x8026720c)
+        cpu->f[1].d=tuning::fov(cpu->f[1].d);
+    __real_fn_801A77E8(cpu);
+}
+
+extern "C" void __real_fn_800A9D6C(CPU *);
+extern "C" void __wrap_fn_800A9D6C(CPU *c) {
+    const unsigned distance=tuning::camera.load(std::memory_order_relaxed)>>8;
+    // Move the eye relative to its target only while producing the
+    // KartCam view matrix. Restore the simulated camera for the next tick.
+    if (distance==100 || !tuning::driving.load(std::memory_order_relaxed) ||
+        c->lr<0x802b6000 || c->lr>0x802b8600 || c->r[3]!=c->r[31]+128)
+        return __real_fn_800A9D6C(c);
+    const unsigned eye=c->r[4],target=c->r[6];
+    unsigned old[3];
+    for (int i=0;i<3;i++) {
+        old[i]=LD32(eye+4*i);
+        double ref=LDF32(target+4*i);
+        STF32(eye+4*i,ref+(LDF32(eye+4*i)-ref)*distance/100.0);
+    }
+    __real_fn_800A9D6C(c);
+    for (int i=0;i<3;i++) ST32(eye+4*i,old[i]);
 }
 
 namespace gx {
@@ -315,11 +344,22 @@ int guest_options(int volume,int dead_zone,int sensitivity,int interpolate,int a
     return 0;
 }
 
+void guest_tuning(const Tuning *t) {
+    tuning::bindings.store(control_word(t),std::memory_order_relaxed);
+    tuning::sound.store(t->music|(t->engine<<8)|(t->effects<<16),std::memory_order_relaxed);
+    tuning::camera.store(t->fov|(t->distance<<8),std::memory_order_relaxed);
+    tuning::hud.store(t->hud_scale|(t->hud_x<<8)|(t->hud_y<<16),std::memory_order_relaxed);
+}
+
 void guest_set_pads(const AppPad pads[4]) {
     const unsigned ports=net_ports();
     const unsigned tuning=controls.load(std::memory_order_relaxed);
+    // The player-count screen reserves Triangle for Online Play. Keep
+    // navigation available even when a driving action uses that button.
+    const uint64_t mapping=::tuning::driving.load(std::memory_order_relaxed) ?
+                           ::tuning::bindings.load(std::memory_order_relaxed) : 0;
     for (unsigned i = 0; i < 4; ++i) {
-        PadState p=game_pad(pads[i],tuning&255,tuning>>8);
+        PadState p=game_pad(pads[i],tuning&255,tuning>>8,mapping);
         if (ports) {
             if (i) p=PadState{};
             p.connected=i<ports;

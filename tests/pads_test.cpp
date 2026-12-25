@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "../guest/pads.h"
+#include "../guest/tuning_runtime.h"
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
@@ -146,5 +147,24 @@ int main()
     out = game_pad(slots[1]);
     assert(!out.connected && !out.buttons && !out.trig_l && out.stick_x == 128);
     assert(game_pad(slots[2]).buttons == PAD_X);
-    std::puts("DualSense to GameCube mappings passed.");
+    Tuning config{};
+    std::copy(default_keys,default_keys+BIND_COUNT,config.keys);
+    config.trigger=130; config.right_dead=30;
+    std::swap(config.keys[0],config.keys[6]);
+    AppPad custom{0,128,128,150,128,0,140,1};
+    auto mapped=game_pad(custom,15,100,control_word(&config));
+    assert(mapped.buttons==PAD_A && !mapped.trig_r && mapped.cstick_x==128);
+    custom.buttons=0x4000; custom.r2=65;
+    config.swap_sticks=1;
+    mapped=game_pad(custom,15,100,control_word(&config));
+    assert(mapped.buttons==PAD_R && mapped.trig_r==255 && mapped.stick_x>128);
+    int16_t signal[]={1000,-1000};
+    tuning::sound=0x643200;
+    tuning::mix(signal,2,8,0x4b9840,true);
+    assert(signal[0]==500 && signal[1]==-500);
+    tuning::mix(signal,2,9,0x450ae0,false);
+    assert(signal[0]==500);
+    tuning::mix(signal,2,16,0x4000,true);
+    assert(!signal[0] && !signal[1]);
+    std::puts("DualSense mapping, trigger, stick and channel gains passed.");
 }

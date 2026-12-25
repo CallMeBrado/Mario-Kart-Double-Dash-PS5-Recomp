@@ -2,6 +2,7 @@
 // First-load GX backend. Accepts already transformed GameCube batches from
 // gcn-recomp. Keep EFB pixels in the runtime's RGBA byte order until scanout.
 #include "raster.h"
+#include "tuning_runtime.h"
 #include "tag_depth.h"
 #include "tev.h"
 #include <algorithm>
@@ -344,7 +345,7 @@ static bool sprite(SpritePlane *planes,const Batch& batch,const Cmd& cmd,const P
         vertices[i]=&b;
         if (memcmp(b.col,a.col,sizeof b.col) || b.pos[2]!=a.pos[2]) return false;
         x[i]=view.x(vp[3]-ox+vp[0]*(p[0]*b.pos[0]+p[1]));
-        y[i]=(vp[4]-oy+vp[1]*(p[2]*b.pos[1]+p[3]))*h/H;
+        y[i]=view.y(vp[4]-oy+vp[1]*(p[2]*b.pos[1]+p[3]));
         if (!(fabsf(x[i])<1e6f && fabsf(y[i])<1e6f)) return false;
     }
     auto left=std::min_element(x,x+6)-x, right=std::max_element(x,x+6)-x;
@@ -559,7 +560,7 @@ static void project(const Batch &batch, const Cmd &cmd, View view, Emit emit) {
                 if (persp && z>=-0.0001f) { clipped=true; break; }
                 float iw=persp ? -1.f/z : 1.f;
                 float x=view.x(vp[3]-ox+vp[0]*(p[0]*a[0]+p[1]*z)*iw);
-                float y=(vp[4]-oy+vp[1]*(p[2]*a[1]+p[3]*z)*iw)*h/H;
+                float y=view.y(vp[4]-oy+vp[1]*(p[2]*a[1]+p[3]*z)*iw);
                 if (!(fabsf(x)<1e7f && fabsf(y)<1e7f)) {clipped=true; break;}
                 u[j]={x,y,min(vp[5],16777215.f)+vp[2]*(p[4]*a[2]+p[5])*iw,iw};
             }
@@ -676,6 +677,10 @@ static void draw(SpritePlane *planes, const Batch& batch, const Cmd& cmd, RowBan
     if (!persp && scene_wide)
         place_overlay(camera,batch,cmd,st,tex_mask && !flat,sampler[0].image,
                       size_t(&cmd-batch.cmds.data())>=panel_start);
+    if (!persp) {
+        tune_hud(camera,batch,cmd,st);
+        begin=bands.start(box.t);
+    }
     if (!persp && cmd.count==6) {
         bool handled=true;
         for (int y=begin;y<box.b;y+=bands.period) {

@@ -142,6 +142,7 @@ static void leave_race(CPU *c) {
 }
 
 void __wrap_fn_801598DC(CPU *c) {
+    tuning::driving.store(false,std::memory_order_relaxed);
     const auto scene=c->r[3];
     const auto state=mem_r32(scene+0x20e0);
     if (state==1) net_refresh_unlocks();
@@ -398,6 +399,8 @@ static void time_trial(CPU *c,unsigned mgr) {
 }
 
 void __wrap_fn_8019F74C(CPU *c) {
+    tuning::driving.store(mem_r32(c->r[3]+12)==17 && !mem_r32(info+0x28) &&
+                          mem_r32(info+8)>=1 && mem_r32(info+8)<=7,std::memory_order_relaxed);
     if (run.seeded && net_ports()) {
         const auto mgr=mem_r32(0x803cb7e8);
         const auto phase=mem_r32(c->r[3]+12);

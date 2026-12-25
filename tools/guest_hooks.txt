@@ -1,4 +1,6 @@
 --wrap=fn_801598DC
+--wrap=fn_801A77E8
+--wrap=fn_800A9D6C
 --wrap=fn_8016A470
 --wrap=fn_80174014
 --wrap=fn_801781D8

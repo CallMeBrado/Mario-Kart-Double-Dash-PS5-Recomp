@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include "app.h"
 #include "picture.h"
+#include "tuning.h"
 
 typedef struct {
     int open, render_height, widescreen, target_fps, show_fps, show_debug, anonymous_logs;
@@ -18,6 +19,8 @@ typedef struct {
     int anisotropy, interpolation, volume, dead_zone, sensitivity;
     int max_anisotropy, stick_x, stick_y, gpu;
     int screenshots, live_view, watching;
+    Tuning tune;
+    int binding,listen;
 } Ui;
 
 typedef struct {

@@ -24,20 +24,31 @@ enum {
 };
 enum { CAP, RESOLUTION, WIDESCREEN, ANTI_ALIASING, SHARPNESS, TEXTURES, COUNTER, DEBUG_INFO, LOGS, UPLOAD,
        ANISOTROPY, INTERPOLATION, BRIGHTNESS, CONTRAST, SATURATION, VOLUME, DEAD_ZONE, RESPONSE,
-       SHOTS, LIVE_VIEW, CLOSE_MENU };
-enum { GRAPHICS, PICTURE, GAMEPLAY, SYSTEM };
+       SHOTS, LIVE_VIEW, PRESET, MUSIC, ENGINE, EFFECTS, FOV, DISTANCE, HUD_SCALE, HUD_X, HUD_Y,
+       ACTION, ASSIGN, SWAP, RIGHT_DEAD, TRIGGER, RESTORE, CLOSE_MENU };
+enum { GRAPHICS, PICTURE, GAMEPLAY, SYSTEM, AUDIO, VIEW, CONTROLS };
 static const int graphics_rows[] = {CAP, RESOLUTION, WIDESCREEN, ANTI_ALIASING, SHARPNESS, TEXTURES, CLOSE_MENU};
-static const int picture_rows[] = {ANISOTROPY, INTERPOLATION, BRIGHTNESS, CONTRAST, SATURATION, CLOSE_MENU};
+static const int picture_rows[] = {ANISOTROPY, INTERPOLATION, BRIGHTNESS, CONTRAST, SATURATION, PRESET, CLOSE_MENU};
 static const int gameplay_rows[] = {VOLUME, DEAD_ZONE, RESPONSE, CLOSE_MENU};
 static const int system_rows[] = {COUNTER, DEBUG_INFO, LOGS, UPLOAD, SHOTS, LIVE_VIEW, CLOSE_MENU};
-static const int *const rows[] = {graphics_rows, picture_rows, gameplay_rows, system_rows};
-static const char *const tabs[] = {"Graphics", "Picture", "Gameplay", "System"};
+static const int audio_rows[] = {VOLUME,MUSIC,ENGINE,EFFECTS,CLOSE_MENU};
+static const int view_rows[] = {FOV,DISTANCE,HUD_SCALE,HUD_X,HUD_Y,CLOSE_MENU};
+static const int control_rows[] = {ACTION,ASSIGN,SWAP,RIGHT_DEAD,TRIGGER,RESTORE,CLOSE_MENU};
+static const int *const rows[] = {graphics_rows,picture_rows,gameplay_rows,system_rows,audio_rows,view_rows,control_rows};
+static const char *const tabs[] = {"Graphics","Picture","Play","System","Audio","View","Controls"};
+static const char *const actions[BIND_COUNT]={"Accelerate","Brake","Item (Square)","Item (Triangle)","Switch drivers",
+    "Left drift","Right drift","Pause","D-pad up","D-pad right","D-pad down","D-pad left"};
+static const char *const physical[]={"","L3","R3","Options","Up","Right","Down","Left","L2","R2",
+                                    "L1","R1","Triangle","Circle","Cross","Square"};
+static const char *const bindings[BIND_COUNT]={"bind_gas","bind_brake","bind_item","bind_alt_item","bind_switch",
+    "bind_drift_left","bind_drift_right","bind_pause","bind_up","bind_right","bind_down","bind_left"};
 static const int factors[] = {1,2,4,8,16};
 static const char *const levels[] = {"Off", "Low", "High"};
 static const int rates[] = {30, 60, 120};
 static const int heights[] = {448, 720, 900, 1080, 1296, 1440, 2160};
 #define COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))
-static const int row_counts[] = {COUNT(graphics_rows),COUNT(picture_rows),COUNT(gameplay_rows),COUNT(system_rows)};
+static const int row_counts[] = {COUNT(graphics_rows),COUNT(picture_rows),COUNT(gameplay_rows),COUNT(system_rows),
+    COUNT(audio_rows),COUNT(view_rows),COUNT(control_rows)};
 _Static_assert(COUNT(rows)==COUNT(tabs) && COUNT(rows)==COUNT(row_counts),"Missing tab");
 
 static int find_value(const int *values, int count, int n)
@@ -52,7 +63,11 @@ void ui_init(Ui *ui, const char *ini_path)
     *ui = (Ui){.ini_path = ini_path, .show_fps = 1, .target_fps = 60, .render_height = 448,
                .widescreen = 1, .anonymous_logs = 1, .hd_textures = 1,
                .picture = {100,100,100}, .anisotropy = 1, .max_anisotropy = 1, .interpolation = 1,
-               .volume = 100, .dead_zone = 15, .sensitivity = 100};
+               .volume = 100, .dead_zone = 15, .sensitivity = 100,
+               .tune={.right_dead=15,.trigger=234,.music=100,.engine=100,.effects=100,
+                      .fov=100,.distance=100,.hud_scale=100,.hud_x=50,.hud_y=50}};
+    Tuning *t=&ui->tune;
+    memcpy(t->keys,default_keys,BIND_COUNT);
     if (!ini_path) return;
     FILE *file = fopen(ini_path, "r");
     if (!file) return;
@@ -85,6 +100,18 @@ void ui_init(Ui *ui, const char *ini_path)
         if (!strcmp(key,"anisotropy") && find_value(factors,COUNT(factors),n)>=0) ui->anisotropy=n;
         if (!strcmp(key,"dead_zone") && n<=32) ui->dead_zone=n;
         if (!strcmp(key,"volume") && n<=100) ui->volume=n;
+        if (!strcmp(key,"music") && n<=100) t->music=n;
+        if (!strcmp(key,"engine") && n<=100) t->engine=n;
+        if (!strcmp(key,"effects") && n<=100) t->effects=n;
+        if (!strcmp(key,"right_dead") && n<=32) t->right_dead=n;
+        if (!strcmp(key,"trigger") && n>=10 && n<=255) t->trigger=n;
+        if (!strcmp(key,"swap_sticks") && n<=1) t->swap_sticks=n;
+        if (!strcmp(key,"camera_fov") && n>=80 && n<=125) t->fov=n;
+        if (!strcmp(key,"camera_distance") && n>=75 && n<=135) t->distance=n;
+        if (!strcmp(key,"hud_scale") && n>=70 && n<=110) t->hud_scale=n;
+        if (!strcmp(key,"hud_x") && n<=100) t->hud_x=n;
+        if (!strcmp(key,"hud_y") && n<=100) t->hud_y=n;
+        if (n>=1 && n<=15) for (int i=0;i<BIND_COUNT;i++) if (!strcmp(key,bindings[i])) t->keys[i]=n;
         if (n>=50 && n<=150) {
             if (!strcmp(key,"brightness")) ui->picture.brightness=n;
             if (!strcmp(key,"contrast")) ui->picture.contrast=n;
@@ -102,6 +129,11 @@ void ui_init(Ui *ui, const char *ini_path)
         if (!strcmp(key, "live_view")) ui->live_view = n;
     }
     fclose(file);
+    unsigned used=0;
+    for (int i=0;i<BIND_COUNT;i++) {
+        if (used&(1u<<t->keys[i])) {memcpy(t->keys,default_keys,BIND_COUNT); break;}
+        used|=1u<<t->keys[i];
+    }
 }
 
 static int save_settings(const Ui *ui)
@@ -125,6 +157,12 @@ static int save_settings(const Ui *ui)
         ui->picture.brightness, ui->picture.contrast, ui->picture.saturation,
         ui->volume, ui->dead_zone, ui->sensitivity, ui->anonymous_logs,
         ui->screenshots, ui->live_view, ui->hd_textures);
+    const Tuning *t=&ui->tune;
+    if (fprintf(file,"music = %d\nengine = %d\neffects = %d\nright_dead = %d\ntrigger = %d\nswap_sticks = %d\n"
+                     "camera_fov = %d\ncamera_distance = %d\nhud_scale = %d\nhud_x = %d\nhud_y = %d\n",
+                     t->music,t->engine,t->effects,t->right_dead,t->trigger,t->swap_sticks,
+                     t->fov,t->distance,t->hud_scale,t->hud_x,t->hud_y)<0) written=-1;
+    for (int i=0;i<BIND_COUNT;i++) if (fprintf(file,"%s = %u\n",bindings[i],t->keys[i])<0) written=-1;
     int ok = fclose(file) == 0 && written >= 0;
 #if defined(_WIN32)
     if (ok) ok = MoveFileExA(temp, ui->ini_path, MOVEFILE_REPLACE_EXISTING) != 0;
@@ -154,12 +192,42 @@ static int adjust(int value,int step,int low,int high,int standard)
     return next<low ? low : next>high ? high : next;
 }
 
+static int preset(const Ui *u)
+{
+    if (!u->interpolation || u->sharpness!=1) return 0;
+    if (u->render_height==1440 && u->target_fps==120 && u->anti_aliasing==1 && u->anisotropy==4) return 1;
+    if (u->render_height==2160 && u->target_fps==60 && u->anti_aliasing==2 && u->anisotropy==16) return 2;
+    return 0;
+}
+
 static void change(Ui *ui, int row, int step)
 {
     // Square restores just the highlighted adjustment. It never changes
     // reporting consent, texture uploads or the selected display mode.
-    if (!step && (row<ANISOTROPY || row>RESPONSE)) return;
+    if (!step && (row<ANISOTROPY || (row>RESPONSE && row<MUSIC))) return;
+    Tuning *t=&ui->tune;
     switch (row) {
+    case PRESET: {
+        int quality=preset(ui)==1 || (!preset(ui) && step<0);
+        ui->render_height=quality ? 2160 : 1440;
+        ui->target_fps=quality ? 60 : 120;
+        ui->anti_aliasing=quality ? 2 : 1;
+        ui->anisotropy=quality ? 16 : 4;
+        ui->sharpness=ui->interpolation=1;
+        break;
+    }
+    case MUSIC: t->music=adjust(t->music,5*step,0,100,100); break;
+    case ENGINE: t->engine=adjust(t->engine,5*step,0,100,100); break;
+    case EFFECTS: t->effects=adjust(t->effects,5*step,0,100,100); break;
+    case FOV: t->fov=adjust(t->fov,5*step,80,125,100); break;
+    case DISTANCE: t->distance=adjust(t->distance,5*step,75,135,100); break;
+    case HUD_SCALE: t->hud_scale=adjust(t->hud_scale,5*step,70,110,100); break;
+    case HUD_X: t->hud_x=adjust(t->hud_x,2*step,0,100,50); break;
+    case HUD_Y: t->hud_y=adjust(t->hud_y,2*step,0,100,50); break;
+    case ACTION: ui->binding=(ui->binding+BIND_COUNT+step)%BIND_COUNT; return;
+    case SWAP: t->swap_sticks=step ? !t->swap_sticks : 0; break;
+    case RIGHT_DEAD: t->right_dead=adjust(t->right_dead,step,0,32,15); break;
+    case TRIGGER: t->trigger=adjust(t->trigger,5*step,10,255,234); break;
     case CAP: ui->target_fps = cycle(ui->target_fps, step, rates, COUNT(rates)); break;
     case RESOLUTION: ui->render_height = cycle(ui->render_height, step, heights, COUNT(heights)); break;
     case WIDESCREEN: ui->widescreen = !ui->widescreen; break;
@@ -203,6 +271,19 @@ int ui_input(Ui *ui, uint32_t buttons, uint64_t now_us)
         if (buttons) return 1;
         ui->wait_release = 0;
     }
+    if (ui->listen) {
+        if (pressed&PAD_TOUCH) ui->listen=0;
+        else for (int key=1;key<=15;key++) if (pressed&(1u<<key)) {
+            unsigned char *map=ui->tune.keys;
+            for (int i=0;i<BIND_COUNT;i++) if (map[i]==key) map[i]=map[ui->binding];
+            map[ui->binding]=key;
+            ui->listen=0;
+            ui->wait_release=1;
+            ui->save_failed=!save_settings(ui);
+            break;
+        }
+        return 1;
+    }
     if (!ui->open) {
         if (!(buttons & PAD_TOUCH)) return 0;
         if ((pressed & PAD_TOUCH) || now_us < ui->touch_start_us) ui->touch_start_us = now_us;
@@ -227,6 +308,15 @@ int ui_input(Ui *ui, uint32_t buttons, uint64_t now_us)
             ui->row = (ui->row + count + ((buttons & PAD_UP) ? -1 : 1)) % count;
             ui->repeat_us = now_us + (fresh ? 380000 : 90000);
         }
+    } else if (row==ASSIGN && (pressed&PAD_CROSS)) {
+        ui->listen=ui->wait_release=1;
+    } else if (row==RESTORE && (pressed&PAD_CROSS)) {
+        memcpy(ui->tune.keys,default_keys,BIND_COUNT);
+        ui->tune.swap_sticks=0;
+        ui->tune.right_dead=ui->dead_zone=15;
+        ui->tune.trigger=234;
+        ui->sensitivity=100;
+        ui->save_failed=!save_settings(ui);
     } else if (pressed & PAD_SQUARE) {
         change(ui,row,0);
     } else if (row == UPLOAD || (row == TEXTURES && !ui->pack_installed)) {
@@ -382,7 +472,21 @@ static void button(Canvas c, int x, int y, int shape)
 
 static const char *value_text(const Ui *ui, int row, char *s, size_t len)
 {
+    const Tuning *t=&ui->tune;
     switch (row) {
+    case PRESET: return preset(ui)==1 ? "Performance" : preset(ui)==2 ? "Quality" : "Custom";
+    case MUSIC: case ENGINE: case EFFECTS:
+        snprintf(s,len,"%d%%",row==MUSIC ? t->music : row==ENGINE ? t->engine : t->effects); return s;
+    case FOV: case DISTANCE: case HUD_SCALE:
+        snprintf(s,len,"%d%%",row==FOV ? t->fov : row==DISTANCE ? t->distance : t->hud_scale); return s;
+    case HUD_X: case HUD_Y:
+        snprintf(s,len,"%+d",(row==HUD_X ? t->hud_x : t->hud_y)-50); return s;
+    case ACTION:return actions[ui->binding];
+    case ASSIGN:return ui->listen ? "Press a button" : physical[t->keys[ui->binding]];
+    case SWAP:return t->swap_sticks ? "On" : "Off";
+    case RIGHT_DEAD:snprintf(s,len,"%d / 127",t->right_dead);return s;
+    case TRIGGER:snprintf(s,len,"%d / 255",t->trigger);return s;
+    case RESTORE:return "Reset controls";
     case ANISOTROPY:
         if (ui->max_anisotropy<2) return "Unavailable";
         if (ui->anisotropy==1) return "Off";
@@ -441,7 +545,9 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
         "FPS counter", "Debug info", "Send anonymous logs", "Upload texture pack",
         "Anisotropic filtering", "Frame interpolation", "Brightness", "Contrast", "Saturation",
         "Master volume", "Left stick dead zone", "Steering sensitivity",
-        "Game screenshots", "Live View"
+        "Game screenshots", "Live View", "Graphics preset", "Music", "Engines", "Sound effects",
+        "Field of view", "Camera distance", "Race HUD scale", "HUD horizontal offset", "HUD vertical offset",
+        "Game action", "Assigned button", "Swap sticks", "Right stick dead zone", "Trigger threshold", "Default layout"
     };
     _Static_assert(COUNT(names) == CLOSE_MENU, "Missing settings label");
     int resolution = stats->active_height && stats->active_height != ui->render_height;
@@ -466,9 +572,9 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
         center(c, kx + 27, TOP + 144, 20, white, i ? "R1" : "L1");
     }
     for (int i=0;i<COUNT(tabs);++i) {
-        int tx=X+70+i*189;
-        rounded(c,tx,TOP+112,181,50,8,ui->tab==i ? action : value_bg);
-        center(c,tx+90,TOP+145,22,ui->tab==i ? white : ink,tabs[i]);
+        int tx=X+67+i*109;
+        rounded(c,tx,TOP+112,101,50,8,ui->tab==i ? action : value_bg);
+        center(c,tx+50,TOP+145,19,ui->tab==i ? white : ink,tabs[i]);
     }
     int dense=row_counts[ui->tab]>6;
     int row_h=dense ? 37 : 46;
@@ -483,7 +589,7 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
         rounded(c, vx, y + inset, 252, row_h - 2 * inset, 8, value_bg);
         char value[24];
         center(c, vx + 126, mid + 8, 23, ink, value_text(ui, row, value, sizeof value));
-        if (ui->row == i && row != UPLOAD && (row != TEXTURES || ui->pack_installed) &&
+        if (ui->row == i && row != UPLOAD && row!=ASSIGN && row!=RESTORE && (row != TEXTURES || ui->pack_installed) &&
             ((row!=SHOTS && row!=LIVE_VIEW) || ui->anonymous_logs) &&
             (row!=ANISOTROPY || ui->max_anisotropy>1) && (row!=INTERPOLATION || ui->gpu)) {
             center(c, vx + 20, mid + 8, 23, ink, "<");
@@ -511,7 +617,8 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
                          : "The frame rate cap changes display timing without changing game speed.";
         center(c, WIDTH / 2, TOP + 509, 19, ink, help);
     } else if (ui->tab==PICTURE) {
-        const char *help=selected==ANISOTROPY && ui->max_anisotropy<2 ? "This renderer does not support anisotropic filtering."
+        const char *help=selected==PRESET ? "Performance targets 1440p at 120 Hz. Quality targets 4K at 60 Hz. Restart to apply."
+            : selected==ANISOTROPY && ui->max_anisotropy<2 ? "This renderer does not support anisotropic filtering."
             : selected==ANISOTROPY ? "Keeps the road clear into the distance. Higher levels use more GPU time."
             : selected==INTERPOLATION && !ui->gpu ? "Frame interpolation requires OpenGL."
             : selected==INTERPOLATION && stats->display_hz<120 ? "Set the frame rate cap to 120 fps and restart with a 120 Hz display."
@@ -521,6 +628,17 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
             : selected==CONTRAST ? "Adjusts the difference between light and dark areas."
             : selected==SATURATION ? "Adjusts color intensity. 100% keeps the original colors." : "Return to the game.";
         center(c,WIDTH/2,TOP+487,20,ink,help);
+    } else if (ui->tab==AUDIO || ui->tab==VIEW || ui->tab==CONTROLS) {
+        const char *help=ui->listen ? "Press a button to assign it. Touchpad cancels. Used buttons swap automatically." :
+            selected==ASSIGN ? "Press Cross to rebind the selected action. The port menu keeps its original controls." :
+            selected==RESTORE ? "Cross restores all buttons, stick settings and trigger sensitivity." :
+            selected==TRIGGER ? "Lower values activate a trigger earlier." :
+            selected==ACTION ? "Select an action here. Move down to assign a button." :
+            ui->tab==CONTROLS ? "Controller changes apply to all local players." :
+            ui->tab==AUDIO ? "Music, engines and effects are mixed before the master volume." :
+            selected==FOV || selected==DISTANCE ? "100% uses the original driving camera." :
+            "Adjust the in-race display. Large offsets may move graphics off screen.";
+        center(c,WIDTH/2,TOP+486,19,ink,help);
     } else if (ui->tab==GAMEPLAY) {
         const char *help=selected==DEAD_ZONE ? "Raise this if your stick drifts at rest. The dark bands show the dead zone."
             : selected==RESPONSE ? "Higher values steer more quickly near the center. Full lock stays the same."
@@ -551,7 +669,7 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
     label(c, X + 41, TOP + 645, 20, ink, "Change");
     button(c, X + 166, TOP + 638, 0);
     label(c, X + 191, TOP + 645, 20, ink, "Close");
-    if (ui->tab==PICTURE || ui->tab==GAMEPLAY) {
+    if (ui->tab==PICTURE || ui->tab==GAMEPLAY || ui->tab>=AUDIO) {
         button(c,X+303,TOP+638,2);
         label(c,X+328,TOP+645,20,ink,"Reset value      D-pad  Adjust      L1/R1  Tabs");
     } else label(c, X + 284, TOP + 645, 20, ink, "Left/Right  Change    Up/Down  Select    L1/R1  Tabs");

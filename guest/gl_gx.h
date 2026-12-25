@@ -16,6 +16,8 @@ extern bool replay;
 bool select_view(const gx::Batch &, const gx::Cmd &, unsigned tex_w, unsigned tex_h);
 float horizontal_center(float x);
 float horizontal_scale(float x);
+float vertical_center(float y);
+float vertical_scale(float y);
 void scissor();
 void copy_rect(const gx::EfbCopyCmd &, float rect[4]);
 void copy_scissor(const gx::EfbCopyCmd &);

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "gl_render.h"
+#include "tuning_runtime.h"
 #include "gl_gx.h"
 #include "gl_display.h"
 #include "tag_depth.h"
@@ -106,8 +107,10 @@ bool select_view(const Batch &batch, const Cmd &cmd, unsigned tex_w, unsigned te
                       (tev.textures()&1) && tex_w ? &image : nullptr,
                       size_t(&cmd-batch.cmds.data())>=panel_start);
     }
+    if (st.proj[6]) tune_hud(next,batch,cmd,st);
     const auto a=camera.clip, b=next.clip;
     const bool changed=next.offset!=camera.offset || next.span!=camera.span ||
+                       next.vertical_scale!=camera.vertical_scale || next.vertical_offset!=camera.vertical_offset ||
                        a.l!=b.l || a.t!=b.t || a.r!=b.r || a.b!=b.b;
     camera=next;
     return changed;
@@ -115,6 +118,8 @@ bool select_view(const Batch &batch, const Cmd &cmd, unsigned tex_w, unsigned te
 
 float horizontal_center(float x) { return 2.f*camera.x(x)/w-1.f; }
 float horizontal_scale(float x) { return 2.f*x*camera.span/(W*w); }
+float vertical_center(float y) { return 2.f*camera.y(y)/h-1.f; }
+float vertical_scale(float y) { return 2.f*y*camera.vertical_scale/H; }
 static void clip(Bounds b) {
     glScissor(b.l,h-b.b,max(0,b.r-b.l),max(0,b.b-b.t));
 }

@@ -215,6 +215,7 @@ static const char *status(void) {
 #ifdef MKDD_GUEST
 static void live_options(void) {
     Ui *u=&app.ui;
+    guest_tuning(&u->tune);
     int limit=guest_options(u->volume,u->dead_zone,u->sensitivity,u->interpolation,u->anisotropy);
     u->gpu=limit>0;
     u->max_anisotropy=limit>0 ? limit : 1;

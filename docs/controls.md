@@ -6,9 +6,8 @@ Hold the first controller's touchpad for one second to open **Port settings**. U
 
 **Graphics** offers a 30, 60 or 120 fps cap and native 448p, 720p, 900p, 1080p, 1296p, 1440p or 2160p rendering. New settings start at native 448p and 60 fps.
 
-Press R1 from Graphics for **Picture**, R1 again for **Gameplay**, or L1
-from Graphics for **System**. Picture and Gameplay settings take effect
-immediately. Press Square to restore the highlighted value to its default.
+Use R1 to cycle through Graphics, Picture, Play, System, Audio, View and
+Controls. L1 goes in reverse. Press Square to reset an adjustment.
 
 | Picture | Effect |
 | --- | --- |
@@ -17,13 +16,27 @@ immediately. Press Square to restore the highlighted value to its default.
 | Brightness | Adjust midtones while preserving black and white. |
 | Contrast | Change the separation between highlights and shadows. |
 | Saturation | Change color intensity. All three picture controls default to 100% and range from 50% to 150%. |
+| Graphics preset | Performance selects 1440p/120 Hz with low AA and 4x filtering. Quality selects 2160p/60 Hz with high AA and 16x filtering. Both use low sharpening. Restart after changing resolution or display mode. |
 
-**Gameplay** includes master volume (0-100%), left stick dead zone (0-32,
+**Play** includes master volume (0-100%), left stick dead zone (0-32,
 default 15) and steering sensitivity (50-150%, default 100%). The blue bands
 on the stick meters show the dead zone. Release the left stick and increase
 the dead zone if its position wanders outside either band. Lower sensitivity
 for finer adjustments near the center. Full steering travel stays available.
 These settings apply to all local controllers.
+
+**Controls** lets you choose a race action and press Cross on Assigned button.
+Press the new button or cancel with the touchpad. Occupied buttons swap
+assignments. Default layout restores the original buttons, stick tuning
+and trigger threshold. You can also swap sticks, adjust the right stick
+dead zone and change the trigger activation threshold. The port and online
+menus retain their navigation controls. Original in-game button artwork
+continues to show the default DualSense layout.
+
+**Audio** adjusts music, engine loops and other sounds before master
+volume. **View** changes the driving camera's field of view and distance
+relative to the original framing. Adjust the racing HUD scale and offsets
+to fit your display. Square restores each highlighted slider to default.
 
 **Widescreen** defaults to On (16:9), including on upgrades that have no saved widescreen preference. Each race camera shows more scenery on the left and right at the original vertical field of view. The kart and HUD retain their proportions. Menus and movies remain centered in 4:3. Choose Off (4:3) and restart to restore the original framing for races.
 

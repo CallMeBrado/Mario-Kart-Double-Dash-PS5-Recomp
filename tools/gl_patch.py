@@ -48,6 +48,8 @@ def generate(source, header):
     # even when two consecutive quads share a GX state.
     patch('2.0f * (vp[3] - xoff) / EFB_W - 1.0f, 2.0f * vp[0] / EFB_W',
           'gl_render::horizontal_center(vp[3] - xoff), gl_render::horizontal_scale(vp[0])', 2)
+    patch('2.0f * (vp[4] - yoff) / EFB_H - 1.0f, 2.0f * vp[1] / EFB_H',
+          'gl_render::vertical_center(vp[4] - yoff), gl_render::vertical_scale(vp[1])', 2)
     patch('if (!zfreeze) zfreeze_plane(b, c, g_zplane);', '''const auto &s = b.states[c.state];
             const GlTex *image = nullptr;
             if (s.proj[6] && (s.bp[0x28] & 64)) {

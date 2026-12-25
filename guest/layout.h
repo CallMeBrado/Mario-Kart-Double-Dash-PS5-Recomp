@@ -13,7 +13,9 @@ struct View {
     int span;
     float offset;
     bool border=false;
+    float vertical_scale=1,vertical_offset=0;
     float x(float gx) const { return gx*span/W+offset; }
+    float y(float gy) const { return gy*h/H*vertical_scale+vertical_offset; }
 };
 
 // The race renderer probes depth after drawing the sky for each camera.
@@ -224,6 +226,29 @@ static void place_overlay(View& camera,const Batch& batch,const Cmd& cmd,
     }
     if (fabsf(centre)>(badge ? .75f : .25f))
         camera.offset+=copysignf(original_w/6.f,centre);
+}
+
+static void tune_hud(View &camera,const Batch &batch,const Cmd &cmd,const PixelState &st) {
+    const unsigned settings=tuning::hud.load(std::memory_order_relaxed);
+    if (settings==0x323264 || !tuning::driving.load(std::memory_order_relaxed) ||
+        !st.proj[6] || cmd.count!=6 || camera.border || (st.bp[0x40]&31)!=6 ||
+        (st.bp[0x41]&0xfef)!=0x4ad || screen_effect(batch,cmd,st,true)) return;
+    const float scale=(settings&255)/100.f;
+    const float dx=w*((1-scale)*.5f+(int((settings>>8)&255)-50)/1000.f);
+    const float dy=h*((1-scale)*.5f+(int((settings>>16)&255)-50)/1000.f);
+    camera.offset=camera.offset*scale+dx;
+    camera.span=int(camera.span*scale+.5f);
+    camera.vertical_scale=scale;
+    camera.vertical_offset=dy;
+    auto &clip=camera.clip;
+    if (clip.l || clip.r!=w) {
+        clip.l=max(0,int(clip.l*scale+dx));
+        clip.r=min(w,int(clip.r*scale+dx+.5f));
+    }
+    if (clip.t || clip.b!=h) {
+        clip.t=max(0,int(clip.t*scale+dy));
+        clip.b=min(h,int(clip.b*scale+dy+.5f));
+    }
 }
 
 static Bounds copy_bounds(const EfbCopyCmd& cc) {

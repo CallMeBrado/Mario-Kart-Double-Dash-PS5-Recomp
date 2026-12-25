@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "netplay.h"
+#include "tuning_runtime.h"
 #include "runtime.h"
 #include <algorithm>
 #include <cmath>
@@ -23,7 +24,7 @@ inline void project(CPU *,unsigned director,unsigned seat,unsigned count,unsigne
 
     // KartCam uses a GX 3x4 view matrix. KartMtxPerspective uses the
     // live vertical FOV in degrees and the native viewport aspect.
-    const float fov=LDF32(camera+0x148),aspect=LDF32(camera+0x168);
+    const float fov=tuning::fov(LDF32(camera+0x148)),aspect=LDF32(camera+0x168);
     const float near_plane=LDF32(camera+0x150),far_plane=LDF32(camera+0x154);
     if (!(fov>1 && fov<179 && aspect>.5f && aspect<3 &&
           near_plane>0 && far_plane>near_plane)) return;

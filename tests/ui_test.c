@@ -194,6 +194,29 @@ static void test_menu(Ui *ui, const char *path)
     tap(ui, UP); tap(ui, UP); tap(ui, UP); tap(ui, CROSS);
     assert(!ui->anonymous_logs);
     tap(ui, R1);
+    assert(ui->tab==4);
+    tap(ui,DOWN); tap(ui,LEFT); tap(ui,DOWN); tap(ui,LEFT); tap(ui,DOWN); tap(ui,LEFT);
+    ui_init(&saved,path);
+    assert(saved.tune.music==95 && saved.tune.engine==95 && saved.tune.effects==95);
+    tap(ui,R1); tap(ui,RIGHT); tap(ui,DOWN); tap(ui,RIGHT); tap(ui,DOWN); tap(ui,LEFT);
+    tap(ui,DOWN); tap(ui,RIGHT); tap(ui,DOWN); tap(ui,LEFT);
+    ui_init(&saved,path);
+    assert(saved.tune.fov==105 && saved.tune.distance==105 && saved.tune.hud_scale==95);
+    assert(saved.tune.hud_x==52 && saved.tune.hud_y==48);
+    tap(ui,R1); tap(ui,DOWN); tap(ui,CROSS);
+    assert(ui->listen);
+    tap(ui,CIRCLE);
+    ui_init(&saved,path);
+    assert(!ui->listen && saved.tune.keys[0]==13 && saved.tune.keys[1]==14);
+    tap(ui,CROSS); tap(ui,TOUCH);
+    assert(!ui->listen && ui->open);
+    tap(ui,DOWN); tap(ui,RIGHT); tap(ui,DOWN); tap(ui,RIGHT); tap(ui,DOWN); tap(ui,LEFT);
+    ui_init(&saved,path);
+    assert(saved.tune.swap_sticks && saved.tune.right_dead==16 && saved.tune.trigger==229);
+    tap(ui,DOWN); tap(ui,CROSS);
+    ui_init(&saved,path);
+    assert(!saved.tune.swap_sticks && saved.tune.keys[0]==14 && saved.tune.keys[1]==13);
+    tap(ui,R1);
     assert(ui->tab==0);
     tap(ui, UP);
     assert(input(ui, CROSS) && !ui->open);
@@ -338,7 +361,7 @@ static void test_draw(void)
     ui_draw(&ui, p, STRIDE, &stats);
     ui.max_anisotropy=16;ui.gpu=1;
     ui.stick_x=-128;ui.stick_y=127;
-    for (int i=0;i<4;i++) {
+    for (int i=0;i<7;i++) {
         for (int j=0;j<8;j++) {
             ui_draw(&ui,p,STRIDE,&stats);
             tap(&ui,DOWN);
@@ -389,6 +412,16 @@ int main(int argc, char **argv)
           "anonymous_logs=100000\nfps_counter=5\ndebug_info=2\n", file);
     assert(!fclose(file));
     test_menu(&ui, argv[1]);
+    ui_init(&ui,argv[1]);
+    open_menu(&ui);
+    tap(&ui,R1);
+    for (int i=0;i<5;i++) tap(&ui,DOWN);
+    tap(&ui,RIGHT);
+    assert(ui.render_height==1440 && ui.target_fps==120 && ui.anisotropy==4);
+    tap(&ui,RIGHT);
+    ui_init(&ui,argv[1]);
+    assert(ui.render_height==2160 && ui.target_fps==60 && ui.anti_aliasing==2 && ui.anisotropy==16);
+    assert(!ui.anonymous_logs && !ui.screenshots && !ui.live_view);
     assert(remove(argv[1]) == 0);
     test_draw();
     puts("Port settings, persistence and HUD tests passed.");
