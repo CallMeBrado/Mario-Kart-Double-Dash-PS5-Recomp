@@ -5,6 +5,7 @@ import sqlite3
 import unittest
 
 from review import MANIFEST, Store, Review
+import progress
 from server import Relay, Player, Invalid, RACE, RESULTS, VOTE, LOAD, VS
 
 
@@ -33,6 +34,28 @@ class ReviewCases(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.store = Store(self.db)
         self.relay = Relay(self.db,self.store)
+
+    def test_progression(self):
+        room,p=self.join(1)
+        p.team=(7,8,0)
+        self.assertFalse(progress.profile(self.db,p,["EQUIP","1","5","8"]))
+        self.assertFalse(progress.profile(self.db,p,["PRESTIGE","0"]))
+        for i in range(10):
+            record=p.record(3,True,600)
+            p.style,p.unlocked=progress.award(self.db,p,record,3,1,True,False,2,0)
+            p.career=record
+            self.assertEqual(bool(p.unlocked&2),i==0)
+        self.assertTrue(progress.profile(self.db,p,["EQUIP","2","3","1"]))
+        self.assertEqual(p.style[:3],(2,3,1))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM recent_results").fetchone(),(8,))
+        self.assertEqual(self.db.execute("SELECT uses FROM favorites WHERE kind=2").fetchone(),(10,))
+        self.db.execute("INSERT INTO profiles VALUES(?,9900)",(p.key,))
+        p.xp=9900
+        self.assertTrue(progress.profile(self.db,p,["PRESTIGE","0"]))
+        self.assertEqual((p.style[3],p.xp),(1,0))
+        self.assertTrue(p.style[4] & 256)
+        self.assertFalse(progress.profile(self.db,p,["PRESTIGE","0"]))
+        self.assertEqual(self.db.execute("SELECT xp FROM profiles").fetchone(),(0,))
 
     def join(self, key=1, install=7, proof=MANIFEST, name="Test", mode=3, invite=None, size=4):
         p = Player(Sink())

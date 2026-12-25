@@ -277,6 +277,22 @@ next finish. Titles and weekly rankings start with the rankings update.
 
 ## Player stats
 
+In **My Stats**, press **L1/R1** to switch between Stats, Style, Achievements,
+Favorites and History. Style lets you change the nameplate color, collectible
+badge and title. Use Up/Down to choose a row, Left/Right to cycle unlocked
+options and Cross to save. Other racers see your color on the course and
+your equipped badge and title on your player card.
+
+Ten multiplayer achievements unlock badge and title pairs. Results announce
+new awards. Existing career milestones count. Favorites count both characters
+and the kart on completed multiplayer matches, and the course on finished
+races. History lists the most recent eight multiplayer finishes. Both start
+with the profile update.
+
+At level 100 you can choose Prestige in Style. Confirm twice with Cross
+to start the next prestige at level 1 with zero level XP. All-time and weekly
+ranking XP, career records and unlocks stay intact. Prestige caps at 99.
+
 From **VS Race**, press **Up** once and **Cross** to open **My Stats**.
 This reads the signed-in user's record from the selected server without
 joining a room or counting you as an online player. Press **Cross** to

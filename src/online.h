@@ -57,9 +57,23 @@ typedef struct {
     unsigned level, xp, vote;
     RaceTeam team;
 } Racer;
+enum { AWARDS=10, COLORS=8 };
+typedef struct { unsigned color,badge,title,prestige,earned,unlocked; } Style;
+static inline uint32_t plate_color(unsigned id) {
+    static const uint32_t palette[]={0xff9eeaff,0xffffcf40,0xff60efac,0xffff9090,
+                                    0xffc5a7ff,0xffffacdf,0xffffad57,0xffe9f2ff};
+    return palette[id%COLORS];
+}
+typedef struct {
+    unsigned favorites[3],uses[3],count;
+    struct { unsigned mode,track,won,xp,size,cup; } history[8];
+    unsigned tab,row,confirm,notice;
+    Style draft;
+} ProfileView;
 typedef struct {
     unsigned played[4],wins[4]; /* VS, Balloon, Shine, Bob-omb */
     unsigned miles100,seconds,streak,best;
+    Style style;
 } Career;
 typedef struct {
     unsigned phase, seconds, seat, size, count, track, seed, mode;
@@ -68,6 +82,7 @@ typedef struct {
     int population; /* -1 while checking, -2 if the count is unavailable. */
     Racer players[8];
     Career careers[8];
+    ProfileView profile;
     unsigned focus,show_stats; /* 0 = ballot, 1..count = selected seat */
     RoomSeries series;
     RoomRules draft;

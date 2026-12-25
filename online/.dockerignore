@@ -2,5 +2,6 @@
 !server.py
 !review.py
 !trials.py
+!progress.py
 !gateway.py
 !requirements.txt

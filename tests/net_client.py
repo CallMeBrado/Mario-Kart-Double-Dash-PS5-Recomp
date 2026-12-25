@@ -125,7 +125,8 @@ async def test(root):
     await run_clients(root, invalid, [0], 6)
     for bad in [b"CAREER 0 1 1", b"MY_STATS 10000 1 1", b"MY_STATS 25 1 2"]:
         async def invalid_stats(reader, writer):
-            assert await reader.readline() == b"MY_STATS " + b"0"*32 + b"\n"
+            assert await reader.readline() == b"PROFILE " + b"0"*32 + b"\n"
+            writer.write(b"PROFILE 0 0 0 0 1 0 0 0 0 0 0\n")
             writer.write(bad + b" 0"*10 + b"\n")
             writer.close()
 

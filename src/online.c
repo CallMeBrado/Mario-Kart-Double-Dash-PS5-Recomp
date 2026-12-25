@@ -167,11 +167,45 @@ static void poll_profile(void) {
 static void my_stats(unsigned press) {
     // Keep the menu cursor, local team, name preference and unlocks intact.
     Racer *me=&screen.players[0];
+    ProfileView *a=&screen.profile;
+    unsigned change=0;
     if (press&ORBIS_PAD_BUTTON_CIRCLE) {
+        if (a->confirm) { a->confirm=0; return; }
         net_close();
         screen.phase=NET_MODE;
+        *a=(ProfileView){0};
         screen.error[0]=0;
         return;
+    }
+    if (screen.phase==NET_MY_STATS && me->level) {
+        if (press&(ORBIS_PAD_BUTTON_R1|ORBIS_PAD_BUTTON_L1)) {
+            a->tab=(a->tab+(press&ORBIS_PAD_BUTTON_R1 ? 1 : 4))%5;
+            a->draft=screen.careers[0].style;
+            a->confirm=a->notice=a->row=0;
+            return;
+        }
+        if (a->tab==1) {
+            if (!press) return;
+            a->notice=0;
+            if (a->confirm && !(press&ORBIS_PAD_BUTTON_CROSS)) { a->confirm=0; return; }
+            if (press&(ORBIS_PAD_BUTTON_UP|ORBIS_PAD_BUTTON_DOWN))
+                a->row=(a->row+(press&ORBIS_PAD_BUTTON_DOWN ? 1 : 3))%4;
+            if (press&(ORBIS_PAD_BUTTON_LEFT|ORBIS_PAD_BUTTON_RIGHT)) {
+                int next=!!(press&ORBIS_PAD_BUTTON_RIGHT);
+                if (!a->row) a->draft.color=(a->draft.color+(next ? 1 : COLORS-1))%COLORS;
+                else if (a->row<=2) {
+                    unsigned *id=a->row==1 ? &a->draft.badge : &a->draft.title;
+                    do *id=(*id+(next ? 1 : AWARDS))%(AWARDS+1);
+                    while (*id && !(a->draft.earned&(1u<<*id)));
+                }
+            }
+            if (!(press&ORBIS_PAD_BUTTON_CROSS)) return;
+            if (a->row==3) {
+                if (me->level<100 || a->draft.prestige>=99) return;
+                if (!a->confirm) { a->confirm=1; return; }
+                change=2;
+            } else change=1;
+        }
     }
     if (screen.phase==NET_MODE || me->level || screen.error[0]) {
         if (!(press&ORBIS_PAD_BUTTON_CROSS)) return;
@@ -179,13 +213,23 @@ static void my_stats(unsigned press) {
         screen.error[0]=0;
         me->level=me->xp=0;
         screen.careers[0]=(Career){0};
-        if (net_my_stats(&profile)) return;
+        NetProfile request=profile;
+        request.change=change;
+        request.style=a->draft;
+        a->notice=change;
+        a->confirm=0;
+        if (net_my_stats(&request)) return;
     } else {
         OnlineView reply={0};
         net_poll(&reply);
         if (reply.phase==NET_CONNECT) return;
         if (reply.phase==NET_MY_STATS) {
+            reply.profile.tab=a->tab;
+            reply.profile.row=a->row;
+            reply.profile.notice=a->notice;
+            *a=reply.profile;
             screen.careers[0]=reply.careers[0];
+            a->draft=screen.careers[0].style;
             screen.last_level=me->level=reply.players[0].level;
             screen.last_xp=me->xp=reply.players[0].xp;
             cache_xp(me);

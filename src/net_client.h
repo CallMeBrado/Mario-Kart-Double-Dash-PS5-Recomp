@@ -9,6 +9,8 @@ typedef struct {
     unsigned mode;
     unsigned room,create_gp,resume;
     unsigned course,ghost;
+    unsigned change;
+    Style style;
     char code[ROOM_DIGITS+1];
 } NetProfile;
 void net_disc(const char *path);

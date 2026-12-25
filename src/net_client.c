@@ -270,6 +270,13 @@ static bool trial_message(OnlineView *s,unsigned n,char **v) {
     return false;
 }
 
+static bool read_style(char **v,Style *s) {
+    return number(v[0],COLORS-1,&s->color) && number(v[1],AWARDS,&s->badge) &&
+        number(v[2],AWARDS,&s->title) && number(v[3],99,&s->prestige) &&
+        number(v[4],(1u<<(AWARDS+1))-1,&s->earned) &&
+        (s->earned & (1u<<s->badge)) && (s->earned & (1u<<s->title));
+}
+
 static bool message(char *line) {
     char *v[68];
     unsigned n=0;
@@ -313,10 +320,26 @@ static bool message(char *line) {
     // different player when a seat is vacated.
     if (linkup.stats_only || !strcmp(v[0],"CAREER")) {
         unsigned i=0,xp=0;
-        if (n!=14) return false;
         if (linkup.stats_only) {
-            if (strcmp(v[0],"MY_STATS") || !number(v[1],9999,&xp)) return false;
-        } else if (!number(v[1],7,&i) || i!=linkup.records) return false;
+            ProfileView *a=&old->profile;
+            if (!strcmp(v[0],"PROFILE") && n==12 && !linkup.records) {
+                if (!read_style(v+1,&linkup.pending[0].style)) return false;
+                for (int j=0;j<3;j++)
+                    if (!number(v[6+2*j],j==2 ? 16 : 20,&a->favorites[j]) ||
+                        !number(v[7+2*j],UINT32_MAX,&a->uses[j])) return false;
+                linkup.records=1;
+                return true;
+            }
+            if (!strcmp(v[0],"HISTORY") && n==7 && linkup.records && a->count<8) {
+                unsigned j=a->count++;
+                return number(v[1],7,&a->history[j].mode) && number(v[2],16,&a->history[j].track) &&
+                    number(v[3],1,&a->history[j].won) && number(v[4],50,&a->history[j].xp) &&
+                    number(v[5],8,&a->history[j].size) && number(v[6],CUP_CUSTOM,&a->history[j].cup);
+            }
+            if (n!=14 || !linkup.records || strcmp(v[0],"MY_STATS") || !number(v[1],9999,&xp)) return false;
+        } else if (n!=20 || !number(v[1],7,&i) || i!=linkup.records ||
+                   !read_style(v+14,&linkup.pending[i].style) ||
+                   !number(v[19],linkup.pending[i].style.earned,&linkup.pending[i].style.unlocked)) return false;
         Career *record=&linkup.pending[i];
         unsigned wins=0;
         for (int m=0;m<4;m++) {
@@ -732,7 +755,7 @@ static void *worker(void *unused) {
         // files or paths leave the console.
         size_t space=sizeof linkup.sends-linkup.length;
         int n=snprintf(linkup.sends+linkup.length,space,"DATA %s%s%s\n",digest,linkup.invite,
-                       linkup.view.trial.course ? "" : *linkup.invite ? " STATS RULES CUPS L" : " STATS");
+                       linkup.view.trial.course ? "" : *linkup.invite ? " STATS RULES CUPS L A" : " STATS A");
         if (n<0 || (size_t)n>=space) { net_fail("Could not verify the game data."); return NULL; }
         linkup.length+=(unsigned)n;
     }
@@ -889,7 +912,10 @@ static int open_connection(const NetProfile *p,unsigned size,bool stats_only,con
                                p->key,board->metric,board->weekly,board->page);
     } else if (valid && stats_only) {
         linkup.stats_only=true;
-        linkup.length=snprintf(linkup.sends,sizeof linkup.sends,"MY_STATS %s\n",p->key);
+        char edit[64]="";
+        if (p->change==1) snprintf(edit,sizeof edit," EQUIP %u %u %u",p->style.color,p->style.badge,p->style.title);
+        if (p->change==2) snprintf(edit,sizeof edit," PRESTIGE %u",p->style.prestige);
+        linkup.length=snprintf(linkup.sends,sizeof linkup.sends,"PROFILE %s%s\n",p->key,edit);
     } else if (valid) {
         linkup.view.room=p->room;
         linkup.view.resuming=p->resume;
@@ -926,7 +952,7 @@ static int open_connection(const NetProfile *p,unsigned size,bool stats_only,con
         linkup.length=snprintf(linkup.sends,sizeof linkup.sends,
                                "HELLO 7 %s %s %u %u %u %u %u%s%s\n",p->key,encoded,size,
                                p->team.front,p->team.rear,p->team.kart,mode,linkup.invite,
-                               p->course ? "" : p->room ? " STATS RULES CUPS L" : " STATS");
+                               p->course ? "" : p->room ? " STATS RULES CUPS L A" : " STATS A");
         linkup.view.mode=mode;
         linkup.selected=p->team;
         linkup.view.players[0].team=p->team;

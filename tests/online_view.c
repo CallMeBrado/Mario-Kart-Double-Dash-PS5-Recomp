@@ -150,6 +150,19 @@ int main(int argc,char **argv)
                               .miles100=8475,.seconds=7899,.streak=3,.best=7};
     assert(changed(&mine,89,429,214,103));
     draw(&mine,out,"my-stats");
+    OnlineView career=mine;
+    career.profile.draft=(Style){2,3,3,1,511,0};
+    career.profile.favorites[0]=7;
+    career.profile.favorites[2]=6;
+    for (int i=0;i<3;i++) career.profile.uses[i]=12;
+    for (unsigned tab=1;tab<=4;tab++) {
+        career.profile.tab=tab;
+        draw(&career,out,tab==1 ? "style" : tab==2 ? "awards" : tab==3 ? "favorites" : "history");
+    }
+    career.phase=NET_RESULTS;
+    career.seat=0;
+    career.careers[0].style.unlocked=6;
+    draw(&career,out,"unlock");
     OnlineView board=mine;
     board.phase=NET_BOARD;
     board.board=(Leaderboard){.ready=1,.count=8,.rank=2,.score=75,.total=15};

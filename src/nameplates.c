@@ -13,7 +13,7 @@ typedef struct {
     uint32_t pixels[HEIGHT][WIDTH];
     int width;
     char name[RACER_NAME_MAX+1];
-    unsigned level;
+    unsigned level,color,prestige;
 } Plate;
 static Plate cache[8];
 
@@ -40,15 +40,20 @@ static void capsule(Plate *plate,int left,int top,int width,int height,uint32_t 
     }
 }
 
-static Plate *tile(unsigned seat,const Racer *player)
+static Plate *tile(unsigned seat,const Racer *player,const Style *style)
 {
     Plate *p=&cache[seat];
-    if (p->width && p->level==player->level && !strcmp(p->name,player->name)) return p;
+    if (p->width && p->level==player->level && p->color==style->color &&
+        p->prestige==style->prestige && !strcmp(p->name,player->name)) return p;
     memset(p,0,sizeof *p);
     p->level=player->level;
+    p->color=style->color;
+    p->prestige=style->prestige;
+    unsigned tint=plate_color(p->color);
     snprintf(p->name,sizeof p->name,"%s",player->name);
     char level[16];
     snprintf(level,sizeof level,"Lv. %u",p->level);
+    if (p->prestige) snprintf(level,sizeof level,"P%u Lv.%u",p->prestige%100,p->level%101);
     int badge=ui_label_width(18,level)+20, size=24;
     while (size>12 && ui_label_width(size,p->name)>WIDTH-badge-42) --size;
     const int name=ui_label_width(size,p->name);
@@ -56,11 +61,11 @@ static Plate *tile(unsigned seat,const Racer *player)
     if (p->width>WIDTH) { p->width=0; return p; }
     int w=p->width;
     // Frosted edge, dark translucent body and a small inset level badge.
-    capsule(p,2,2,w-4,42,0x94d8eeff);
+    capsule(p,2,2,w-4,42,p->color ? tint : 0x94d8eeff);
     capsule(p,3,3,w-6,40,0xcb07172e);
     capsule(p,w-10-badge,9,badge,28,0xd3294b69);
-    ui_label(p->pixels[0],WIDTH,19,23+size/3,size,0xffffffff,p->name);
-    ui_label(p->pixels[0],WIDTH,w-badge,29,18,0xff9eeaff,level);
+    ui_label(p->pixels[0],WIDTH,19,23+size/3,size,p->color ? tint : 0xffffffff,p->name);
+    ui_label(p->pixels[0],WIDTH,w-badge,29,18,tint,level);
     for (int y=0;y<8;y++) for (int dx=y-7;dx<=7-y;dx++)
         p->pixels[44+y][w/2+dx]=dx==y-7 || dx==7-y ? 0x81def6ff : 0xe4f4fbff;
     return p;
@@ -105,7 +110,7 @@ void nameplates_draw(const OnlineView *v,const NetTag *tags,uint32_t *pixels,
     for (unsigned j=0;j<n;j++) {
         unsigned i=order[j];
         NetTag t=tags[i];
-        const Plate *p=tile(i,&v->players[i]);
+        const Plate *p=tile(i,&v->players[i],&v->careers[i].style);
         UiRect r={(int)(t.x+.5f)-p->width/2,(int)(t.y+.5f)-HEIGHT,p->width,HEIGHT};
         if (!r.w || r.x<edge+4 || r.x+r.w>1916-edge) continue;
         // Give nearby racers priority. Allow at most one row of lift for

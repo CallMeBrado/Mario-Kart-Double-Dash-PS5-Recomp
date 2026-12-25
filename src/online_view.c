@@ -43,6 +43,15 @@ static const char *cup_name(unsigned cup)
     return cup<=CUP_CUSTOM ? names[cup] : "Grand Prix";
 }
 
+static const char *const titles[]={"Racer","On the Grid","Race Winner","Triple Threat","Arena Ace",
+    "Cup Champion","Victory Lane","Veteran","Prestige Driver","All-Rounder","Long Haul"};
+static const char *const goals[]={"","Finish an online match","Win a match","Win three in a row",
+    "Win a battle","Win an online cup","Win ten matches","Finish 100 matches","Prestige once",
+    "Win in all four modes","Drive 50 online miles"};
+static const char *const badges[]={"None","Flag","Star","Bolt","Crown","Trophy","Flame","Shield","Diamond","Globe","Wing"};
+static const char *const colors[]={"Ice","Gold","Mint","Coral","Violet","Pink","Orange","Silver"};
+static const char *const profile_tabs[]={"Stats","Style","Achievements","Favorites","History"};
+
 /* Votes refer to slots. Titles and previews take one-based course IDs. */
 static const char *course_name(unsigned id,unsigned mode)
 {
@@ -237,6 +246,14 @@ static void footer(Surface s,const OnlineView *v)
         return;
     }
     if (phase==NET_MY_STATS) {
+        if (v->players[0].level) {
+            text(s,71,994,25,ice,"L1");
+            for (unsigned i=0;i<5;i++)
+                centered(s,200+i*182,994,24,v->profile.tab==i ? gold : white,profile_tabs[i]);
+            text(s,1018,994,25,ice,"R1");
+            button(s,1170,985,CIRCLE); text(s,1211,995,29,white,"Back");
+            return;
+        }
         if (v->players[0].level || v->error[0]) {
             button(s,94,985,CROSS);
             text(s,135,995,29,white,v->error[0] ? "Try again" : "Refresh");
@@ -903,6 +920,21 @@ static void roster(Surface s,const OnlineView *v,unsigned size)
     }
 }
 
+static void emblem(Surface s,int x,int y,unsigned badge,uint32_t color)
+{
+    dot(s,x,y,32,color);
+    dot(s,x,y,28,ink);
+    if (!badge || badge>AWARDS) return;
+    // Each collectible uses a distinct five-column silhouette.
+    static const unsigned char patterns[][5]={
+        {31,21,31,16,16},{4,31,14,10,17},{6,12,31,6,12},{21,31,31,14,14},
+        {31,21,14,4,14},{4,13,31,27,14},{31,31,27,14,4},{14,31,27,14,4},
+        {14,21,31,21,14},{31,15,22,12,8}
+    };
+    for (int j=0;j<5;j++) for (int i=0;i<5;i++)
+        if (patterns[badge-1][j]&(16>>i)) box(s,x-17+7*i,y-17+7*j,7,7,color);
+}
+
 static void player_card(Surface s,const OnlineView *v,unsigned seat)
 {
     const Racer *p=&v->players[seat];
@@ -920,10 +952,15 @@ static void player_card(Surface s,const OnlineView *v,unsigned seat)
     dot(s,119,363,31,seats[seat]);
     if (v->phase==NET_MY_STATS) strcpy(summary,"You");
     else snprintf(summary,sizeof summary,"P%u",seat+1);
-    centered(s,119,372,24,white,summary);
-    text(s,167,360,fit(name,36,398),white,name);
-    snprintf(summary,sizeof summary,"Lv. %u     %u XP",p->level,p->xp);
-    text(s,167,391,21,ice,summary);
+    const Style *a=&c->style;
+    uint32_t tint=plate_color(a->color);
+    if (a->badge) emblem(s,119,363,a->badge,tint);
+    else centered(s,119,372,24,white,summary);
+    text(s,167,360,fit(name,36,390),a->color ? tint : white,name);
+    char rank[24]="";
+    if (a->prestige) snprintf(rank,sizeof rank,"P%u  ",a->prestige);
+    snprintf(summary,sizeof summary,"%sLv. %u   %u XP   /   %s",rank,p->level,p->xp,titles[a->title%(AWARDS+1)]);
+    text(s,167,391,fit(summary,21,395),ice,summary);
     if (v->phase==NET_MY_STATS) {
         unsigned progress=p->level>=100 ? 100 : p->xp%100;
         if (p->level>=100) strcpy(summary,"Max level");
@@ -1020,6 +1057,82 @@ static void rankings(Surface s,const OnlineView *v)
              "Left and Right change category. Up and Down change page.");
 }
 
+static void profile_page(Surface s,const OnlineView *v)
+{
+    const ProfileView *a=&v->profile;
+    const Style *d=&a->draft;
+    char buf[96];
+    text(s,74,253,44,white,profile_tabs[a->tab%5]);
+    if (a->tab==1) {
+        const char *labels[]={"Nameplate","Badge","Title","Prestige"};
+        const char *values[]={colors[d->color%COLORS],badges[d->badge%(AWARDS+1)],
+            titles[d->title%(AWARDS+1)],v->players[0].level==100 ? "Available" : "Level 100"};
+        for (unsigned i=0;i<4;i++) {
+            int y=325+i*130,active=i==a->row;
+            panel(s,75,y,695,110,active ? gold : navy);
+            text(s,113,y+68,31,active ? ink : white,labels[i]);
+            centered(s,563,y+68,fit(values[i],31,296),active ? ink : sky,values[i]);
+            if (active && i!=3) {text(s,362,y+68,30,ink,"<");text(s,722,y+68,30,ink,">");}
+        }
+        uint32_t tint=plate_color(d->color);
+        box(s,855,325,505,500,navy);
+        centered(s,1107,391,25,ice,"RACER CARD");
+        emblem(s,1107,472,d->badge,tint);
+        snprintf(buf,sizeof buf,"%.16s",v->players[0].name);
+        centered(s,1107,575,fit(buf,44,458),tint,buf);
+        centered(s,1107,634,35,white,titles[d->title%(AWARDS+1)]);
+        snprintf(buf,sizeof buf,"Prestige %u    /    Level %u",d->prestige,v->players[0].level);
+        centered(s,1107,729,27,ice,buf);
+        const char *tip=a->confirm ? "Cross again resets your level and XP. Keep achievements, career stats and ranking XP." :
+            a->notice==1 ? "Style saved." : a->notice==2 ? "Prestige earned. Your next climb starts at level 1." :
+            a->row==3 ? "At level 100, press Cross to review the prestige reset." :
+            "Left and Right cycle unlocked choices. Cross saves your style.";
+        centered(s,720,886,fit(tip,26,1340),a->confirm ? gold : ice,tip);
+    } else if (a->tab==2) {
+        for (unsigned i=1;i<=AWARDS;i++) {
+            int x=72+663*((i-1)/5),y=301+110*((i-1)%5),earned=(d->earned>>i)&1;
+            box(s,x,y,630,99,earned ? 0xff104696 : navy);
+            emblem(s,x+56,y+49,i,earned ? gold : 0xff5781aa);
+            text(s,x+110,y+40,28,earned ? white : ice,titles[i]);
+            text(s,x+110,y+77,24,ice,goals[i]);
+            text(s,x+494,y+40,20,earned ? gold : ice,earned ? "Earned" : "Locked");
+        }
+        centered(s,720,891,26,ice,"Each achievement unlocks a badge and title in Style.");
+    } else if (a->tab==3) {
+        static const char *const kind[]={"Character","Kart","Course"};
+        for (int i=0;i<3;i++) {
+            int x=70+i*442;
+            box(s,x,315,411,515,navy);
+            centered(s,x+206,388,35,white,kind[i]);
+            if (!a->uses[i]) { centered(s,x+206,598,28,ice,"No results yet"); continue; }
+            unsigned id=a->favorites[i];
+            if (i==2) course(s,x+206,547,id,0,MODE_VS);
+            else icon(s,x+206,547,168,id,i,0);
+            const char *name=i==2 ? course_name(id,MODE_VS) : team_name(id,i);
+            centered(s,x+206,714,fit(name,34,376),gold,name);
+            snprintf(buf,sizeof buf,"%u %s",a->uses[i],i==2 ? "races" : "matches");
+            centered(s,x+206,779,26,ice,buf);
+        }
+        centered(s,720,890,26,ice,"Both drivers count. Favorites update after completed multiplayer matches.");
+    } else {
+        if (!a->count) centered(s,720,563,32,ice,"Finish a multiplayer match to start your history.");
+        for (unsigned i=0;i<a->count && i<8;i++) {
+            int y=296+70*i,won=a->history[i].won;
+            unsigned mode=a->history[i].mode;
+            box(s,70,y,1300,62,navy);
+            mode_symbol(s,111,y+31,mode);
+            text(s,166,y+41,26,white,a->history[i].cup ? cup_name(a->history[i].cup) : mode_name(mode));
+            text(s,496,y+41,26,ice,course_name(a->history[i].track,mode));
+            snprintf(buf,sizeof buf,"%u karts",a->history[i].size);
+            text(s,881,y+41,24,ice,buf);
+            text(s,1059,y+41,26,won ? gold : white,won ? "Win" : "Loss");
+            snprintf(buf,sizeof buf,"+%u XP",a->history[i].xp);
+            text(s,1211,y+41,25,sky,buf);
+        }
+        centered(s,720,893,25,ice,"Your last eight completed matches, newest first.");
+    }
+}
+
 static void my_stats(Surface s,const OnlineView *v)
 {
     if (!v->players[0].level) {
@@ -1027,6 +1140,7 @@ static void my_stats(Surface s,const OnlineView *v)
         if (v->error[0]) centered(s,W/2,610,28,ice,v->error);
         return;
     }
+    if (v->profile.tab) { profile_page(s,v); return; }
     text(s,74,253,42,white,"Online record");
     player_card(s,v,0);
     team_summary(s,v->players[0].team,3);
@@ -1539,8 +1653,18 @@ UiRect online_draw(const OnlineView *v,uint32_t *pixels,int stride)
         }
         centered(s,W/2,890,fit(tip,26,1340),ice,tip);
     }
+    footer(s,v);
+    if (v->phase==NET_RESULTS && v->seat<8 && v->careers[v->seat].style.unlocked) {
+        unsigned mask=v->careers[v->seat].style.unlocked,id=1,extra=0;
+        while (id<AWARDS && !(mask&(1u<<id))) id++;
+        for (unsigned i=id+1;i<=AWARDS;i++) if (mask&(1u<<i)) extra++;
+        char notice[80];
+        snprintf(notice,sizeof notice,"Unlocked    %s    /    %s badge",titles[id],badges[id]);
+        if (extra) snprintf(notice+strlen(notice),sizeof notice-strlen(notice),"    +%u more",extra);
+        panel(s,77,950,926,70,gold);
+        centered(s,540,996,fit(notice,29,870),ink,notice);
+    }
     if (v->phase==NET_SELECT || (v->phase==NET_VOTE && v->editing<2) ||
         (v->phase>=NET_DRIVER && v->phase<=NET_CODE)) population(s,v);
-    footer(s,v);
     return (UiRect){LEFT,0,W,1080};
 }

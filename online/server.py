@@ -12,10 +12,10 @@ from collections import deque
 from pathlib import Path
 if __package__:
     from .review import MANIFEST, Review, identity
-    from . import trials
+    from . import trials, progress
 else:
     from review import MANIFEST, Review, identity
-    import trials
+    import trials, progress
 
 VOTE, LOAD, RACE, RESULTS = range(2, 6)
 MAX_CLIENTS = 128
@@ -125,6 +125,8 @@ class Player:
         self.hex_names = False
         self.profile = self.install = None
         self.wants_stats = False
+        self.extras = False
+        self.style = (0,0,0,0,1)
         self.rules = False
         self.cups = False
         self.managed = self.quit = False
@@ -135,6 +137,7 @@ class Player:
         self.reset_round()
 
     def reset_round(self):
+        self.unlocked = 0
         self.prepared = False
         self.cpu = False
         self.vote = 0
@@ -171,12 +174,14 @@ class Player:
         fields[11] = max(fields[10], fields[11])
         return tuple(fields)
 
-    def stats_line(self, seat=None):
+    def stats_line(self, seat=None, extras=False):
         # Never send an account key or installation identifier. Distances
         # stay in cm in storage so short matches add up without rounding.
         values = list(EMPTY_RECORD if self.cpu else self.career)
         values[8] = round(values[8]/1609.344)  # hundredths of a mile
         values[9] = round(values[9]*TICK_SECONDS)
+        if extras:
+            values.extend((*self.style,self.unlocked) if not self.cpu else (0,0,0,0,1,0))
         prefix = f"MY_STATS {self.xp}" if seat is None else f"CAREER {seat}"
         return prefix + " " + " ".join(map(str, values))
 
@@ -340,7 +345,7 @@ class Room:
         rosters = {}
         # Send a complete snapshot before the corresponding roster, only
         # on membership changes, results and a fresh private ballot.
-        records = None
+        records = {}
         if self.managed and self.phase==VOTE:
             ready = sum(1<<i for i,peer in enumerate(self.players) if not i or peer.prepared)
             lobby = f"LOBBY {ready} " + " ".join(f"{peer.member} {peer.ping}" for peer in self.players)
@@ -358,9 +363,9 @@ class Room:
             if p.cpu:
                 continue
             if stats and p.wants_stats and not p.cpu:
-                if records is None:
-                    records = [peer.stats_line(j) for j, peer in enumerate(self.players)]
-                for record in records:
+                if p.extras not in records:
+                    records[p.extras] = [peer.stats_line(j,p.extras) for j, peer in enumerate(self.players)]
+                for record in records[p.extras]:
                     p.send(record)
             if p.hex_names not in rosters:
                 rosters[p.hex_names] = " ".join(q.status(p.hex_names) for q in self.players)
@@ -652,12 +657,14 @@ class Room:
                         self.db.execute("INSERT OR REPLACE INTO careers VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                                         (p.key, *record))
                         update_ranks(self.db, p, self.mode, i==seat, i==champion, week)
-                        updates.append((p,xp,record))
+                        style,unlocked=progress.award(self.db,p,record,self.mode,self.course,
+                                                     i==seat,i==champion,self.size,self.cup)
+                        updates.append((p,xp,record,style,unlocked))
         except sqlite3.Error:
             self.close("STORAGE")
             return True
-        for p,xp,record in updates:
-            p.xp, p.career = xp, record
+        for p,xp,record,style,unlocked in updates:
+            p.xp,p.career,p.style,p.unlocked=xp,record,style,unlocked
         self.players[seat].series_wins += 1
         if self.cup:
             for racer, place in zip(self.players, self.places):
@@ -810,6 +817,7 @@ class Relay:
         self.clients = 0
         self.failed_codes = {}
         trials.init(db)
+        progress.init(db)
         with db:
             db.execute("""CREATE TABLE IF NOT EXISTS rankings (
                 period INTEGER NOT NULL, key BLOB NOT NULL, name TEXT NOT NULL,
@@ -913,15 +921,22 @@ class Relay:
         return room
 
     def load_record(self, player, key):
+        player.key = key
         row = self.db.execute("SELECT xp FROM profiles WHERE key=?", (key,)).fetchone()
         player.xp = row[0] if row else 0
         row = self.db.execute("SELECT * FROM careers WHERE key=?", (key,)).fetchone()
         player.career = tuple(row[1:]) if row else EMPTY_RECORD
+        progress.load(self.db,player)
 
     def join(self, player, words, manifest=None, invite=None):
         # Direct LAN clients have no separate DATA line.
         if words[:2] == ["HELLO", "7"] and len(words) > 9:
             words, invite = words[:9], words[9:]
+        if invite and invite[-1]=="A":
+            player.extras=True
+            invite=invite[:-1]
+            if not invite or "STATS" not in invite:
+                raise Invalid("HELLO")
         if invite and invite[-1]=="L":
             player.managed=True
             invite=invite[:-1]
@@ -1034,6 +1049,19 @@ class Relay:
                         player.send(f"ONLINE {self.population()}")
                         await writer.drain()
                         return
+                    if words[0] == "PROFILE":
+                        if len(words)<2 or not re.fullmatch("[0-9a-f]{32}",words[1]):
+                            raise Invalid("FORMAT")
+                        key=hashlib.sha256(words[1].encode("ascii")).digest()
+                        if key in self.keys and len(words)>2:
+                            raise Invalid("DUPLICATE")
+                        self.load_record(player,key)
+                        with self.db:
+                            if not progress.profile(self.db,player,words[2:]):
+                                raise Invalid("LOCKED")
+                        player.send(player.stats_line())
+                        await asyncio.wait_for(writer.drain(),timeout=2)
+                        return
                     if words[0] == "MY_STATS":
                         # Prove ownership with the same secret used to join.
                         # A lookup never creates a profile or enters a room.
@@ -1047,7 +1075,7 @@ class Relay:
                     invite = None
                     if words[:2] == ["HELLO","8"]:
                         proof = await asyncio.wait_for(reader.readline(), 3)
-                        if not re.fullmatch(rb"DATA [0-9a-f]{64}(?: TT [0-9]{1,2} [0-9]{1,10}|(?: HOST(?:GP)?| (?:JOIN|BACK) [0-9]{8})?(?: STATS(?: RULES(?: CUPS(?: L)?)?)?)?)\n", proof):
+                        if not re.fullmatch(rb"DATA [0-9a-f]{64}(?: TT [0-9]{1,2} [0-9]{1,10}|(?: HOST(?:GP)?| (?:JOIN|BACK) [0-9]{8})?(?: STATS(?: RULES(?: CUPS(?: L)?)?)?(?: A)?)?)\n", proof):
                             raise Invalid("HELLO")
                         manifest, *invite = proof[5:-1].decode("ascii").split(" ")
                     room = self.join(player, words, manifest, invite)
