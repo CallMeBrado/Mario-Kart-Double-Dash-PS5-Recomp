@@ -44,8 +44,9 @@ head and body. Your own kart and CPU replacements have no label.
    **Square** deletes one digit. Select **Next**, pick your team and
    confirm **Join room**. The code selects the host's mode automatically.
    If a code fails, **Circle** returns to the keypad with your team saved.
-3. Everyone can vote. The host presses **Triangle** to start with at least
-   two players. Private rooms wait for the host even when full. If the
+3. Everyone can vote. The host can press **L1** to change room settings,
+   then **Triangle** to start with at least two karts. A solo host needs
+   CPU opponents for practice. Private rooms wait for the host even when full. If the
    host leaves during voting, the next player takes over with the same code.
 
 4. **Next round** — After about six seconds on the results screen, everyone
@@ -53,7 +54,7 @@ head and body. Your own kart and CPU replacements have no label.
    kart, vote for a new course or arena, and wait for the host to press
    **Triangle**. The next ballot excludes the map you just played.
 
-The mode and code stay the same until the last player leaves. Press
+The code stays the same until the last player leaves. Press
 **Circle** on results or during voting to leave independently. If the host
 leaves, the first remaining player takes over. CPU replacements leave at
 the end of the round. Friends can use the same code to fill open seats
@@ -61,7 +62,39 @@ while voting is open, including when only one player remains.
 
 Public matchmaking never fills a private room. Each round awards XP and
 has its own integrity checks and race review. Everyone needs the updated
-game build for automatic returns.
+game build for configurable rooms.
+
+### Room settings
+
+Press **L1** on the private ballot. Everyone can see the settings. The host
+uses **Up/Down** to select a rule and **Left/Right** to change it. Press
+**Cross** to apply all changes or **Circle** to discard them. Before the
+next start, players see the confirmed rules below the vote.
+
+| Setting | Choices |
+| --- | --- |
+| Game mode | VS Race, Balloon Battle, Shine Thief or Bob-omb Blast |
+| Engine class | 50cc, 100cc, 150cc or Mirror for VS |
+| Items | Standard, No items, Basic or Frantic for VS |
+| CPU opponents | Off, a maximum number of CPUs, or Fill grid |
+| Races or Battles | 1–16 rounds per set |
+
+The default is one round, no added CPUs and, for VS, 100cc with standard
+items. Battle uses each arena mode's original engine and item rules. A
+switch to battle requires four or fewer people. Switching modes draws a
+new ballot and clears votes. Other rule changes preserve votes. Changing
+any rule resets the current set, including round wins.
+
+Friends always take priority over CPUs. The relay adds CPUs when the host
+starts, up to eight karts in VS or four in battle. Starting alone with
+CPUs is practice and earns no XP or career stats. Disconnect replacements
+still work with CPU opponents set to Off.
+
+Each round has a fresh vote and the host starts it with **Triangle**.
+Results show round wins for the set. The most wins takes the set, with
+ties shared. After the final round the same room opens voting for a new
+set with the same rules. Only current participants count toward the final
+standings. Set wins are separate from career totals.
 
 ## Join a public match
 

@@ -17,6 +17,7 @@ void net_close(void);
 void net_poll(OnlineView *view);
 void net_vote(unsigned track);
 void net_start_room(void);
+void net_set_rules(const RoomRules *rules,unsigned revision);
 int net_population(const NetProfile *profile,uint64_t now,unsigned lobby_size);
 void net_population_stop(void);
 int net_at_menu(void);

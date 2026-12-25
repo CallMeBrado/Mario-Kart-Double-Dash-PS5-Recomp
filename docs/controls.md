@@ -79,6 +79,9 @@ without joining a lobby. Cross refreshes your record and Circle goes back.
 Square hosts a private room in the highlighted mode.
 Triangle opens the eight-digit keypad. Use Cross to select a digit and
 Square to delete one. The host starts with Triangle on the voting screen.
+In a private room, press **L1** to inspect the [room settings](online.md#room-settings).
+The host uses Up and Down to select a rule, Left and Right to change it,
+Cross to apply or Circle to cancel.
 
 On **Quick Match**, Triangle switches between your local PS5 name and an
 alias, Square swaps drivers and Cross joins the lobby. Press Cross on a

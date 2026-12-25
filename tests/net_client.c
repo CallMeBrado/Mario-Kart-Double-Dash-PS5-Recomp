@@ -110,6 +110,18 @@ static void rematch(NetProfile *profile,unsigned id,unsigned capacity)
     unsigned last=0;
     for (unsigned round=0;round<2;round++) {
         wait_for(NET_VOTE,2);
+        assert(view.series.revision && view.series.round==round+1);
+        if (!round) {
+            if (id==1) {
+                RoomRules r={profile->mode,capacity==8 ? 3 : 1,capacity==8 ? 3 : 0,capacity-1,2};
+                net_set_rules(&r,view.series.revision);
+            }
+            for (int j=0;j<2000 && view.series.rules.rounds!=2;j++) {
+                usleep(1000);
+                net_poll(&view);
+            }
+        }
+        assert(view.series.rules.rounds==2 && view.series.rules.cpus==capacity-1);
         assert(!strcmp(view.code,profile->code) && view.size==capacity && view.mode==profile->mode);
         assert(view.seat==id-1 && !view.scores_ready && !view.cpu_mask && !view.finish_seconds);
         unsigned m=0;
@@ -126,21 +138,26 @@ static void rematch(NetProfile *profile,unsigned id,unsigned capacity)
             assert(view.players[1].vote==4);
             net_start_room();
         }
-        wait_for(NET_LOAD,2);
+        wait_for(NET_LOAD,capacity);
         NetPlan plan;
-        assert(net_plan(&plan) && plan.private_room && plan.size==2 && plan.track!=last);
+        assert(net_plan(&plan) && plan.private_room && plan.size==capacity && plan.track!=last);
+        assert(view.cpu_mask==(1u<<capacity)-4 && !view.series.practice);
+        assert(plan.engine==(capacity==8 ? 3 : 1) && plan.items==(capacity==8 ? 3 : 0));
         last=plan.track;
         assert(net_grid());
         net_check(123+round);
         for (unsigned t=0;t<12;t++) {
             uint16_t pad[8];
             assert(net_input(id+round*10,pad));
+            assert(net_cpus()==(1u<<capacity)-4);
+            for (unsigned i=2;i<capacity;i++) assert(!pad[i]);
             for (unsigned i=0;i<2;i++) assert(pad[i]==(t<2 ? 0 : 1+i+round*10));
         }
         const unsigned scores[4]={3,2};
         net_battle_scores(scores,4,1);
         net_finish(round);
-        wait_for(NET_RESULTS,2);
+        wait_for(NET_RESULTS,capacity);
+        assert(view.series.wins[0]==1 && view.series.wins[1]==round);
         assert(view.careers[0].played[m]==round+1 && view.careers[0].wins[m]==1);
         assert(view.careers[1].wins[m]==round && view.careers[0].best==1);
         assert(view.careers[0].streak==1-round && view.careers[1].streak==round);

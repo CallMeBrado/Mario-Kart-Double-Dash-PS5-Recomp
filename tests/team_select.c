@@ -25,6 +25,7 @@ static const char *account="Local Player-1";
 static unsigned reported,starts,roster_size=1,ballot;
 static int reject_code;
 static unsigned lookups,lookup_phase;
+static RoomRules rules;
 static int reading;
 
 static int read_user(int32_t owner,char *name) {
@@ -64,12 +65,17 @@ void net_poll(OnlineView *v) {
     v->phase=reported ? NET_VOTE : NET_CONNECT;
     if (reported) {
         v->seat=0; v->count=roster_size;
+        if (v->room) {
+            v->series.rules=(RoomRules){v->mode,1,0,0,1};
+            v->series.revision=1;
+        }
         v->players[0].level=1+reported/100;
         v->players[0].xp=reported;
     }
 }
 void net_vote(unsigned slot) { ballot=slot; }
 void net_start_room(void) { starts++; }
+void net_set_rules(const RoomRules *r,unsigned revision) { assert(revision==1); rules=*r; }
 int net_population(const NetProfile *p,uint64_t t,unsigned n) {
     (void)p;(void)t;(void)n; return 17;
 }
@@ -265,6 +271,16 @@ int main(void) {
     assert(submitted.room==ROOM_CREATE && submitted.mode==MODE_SHINE && !submitted.code[0]);
     reported=50; roster_size=3;
     input(0);
+    tap(ORBIS_PAD_BUTTON_L1); tap(DOWN);
+    assert(v->editing && v->rule_cursor==3);
+    tap(RIGHT); tap(BACK); assert(!v->editing && !rules.mode);
+    tap(ORBIS_PAD_BUTTON_L1); tap(RIGHT); tap(RIGHT);
+    tap(DOWN); tap(RIGHT); tap(DOWN); tap(LEFT);
+    tap(DOWN); tap(LEFT); tap(DOWN); tap(RIGHT);
+    tap(ORBIS_PAD_BUTTON_TRIANGLE); assert(!starts && v->editing);
+    tap(OK);
+    assert(!v->editing && rules.mode==MODE_VS && rules.engine==2 && rules.items==3 &&
+           rules.cpus==7 && rules.rounds==2 && !ballot);
     tap(RIGHT);tap(RIGHT);
     assert(v->focus==2 && !v->show_stats);
     tap(OK);

@@ -1,7 +1,7 @@
 services:
   races:
     build: .
-    image: kart-server:13
+    image: kart-server:14
     environment:
       KART_REVIEW_SOCKET: /control/races.sock
     user: "10001:10001"

@@ -231,6 +231,82 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
                       f"DATA {proof}{action}\n")
         return ws
 
+    async def test_private_settings(self):
+        self.relay.store = Store(self.db)
+        host = await self.private(1, " HOST STATS RULES")
+        code = (await self.read(host,b"ROOM "))[1].decode()
+
+        async def snapshot(ws, count, phase=2, records=False):
+            if records:
+                for i in range(count):
+                    await self.read(ws, f"CAREER {i} ".encode())
+            rules = await self.read(ws, b"RULES ")
+            state = await self.read(ws, f"STATE {phase} ".encode())
+            self.assertEqual(int(state[5]),count)
+            return list(map(int,rules[1:])),state
+
+        await snapshot(host,1,records=True)
+        old = await self.private(7, f" JOIN {code} STATS")
+        await self.read(old,b"ERROR UPDATE")
+        guest = await self.private(2, f" JOIN {code} STATS RULES")
+        await self.read(guest,b"ROOM ")
+        for p in (host,guest):
+            await snapshot(p,2,records=True)
+        await guest.send("SET 1 6 1 0 3 3\nSTART 1\nVOTE 2 1\n")
+        for p in (host,guest):
+            rules,state = await snapshot(p,2)
+            self.assertEqual(rules[:7],[1,3,1,0,0,1,1])
+            self.assertEqual(state[22],b"2")
+        await host.send("SET 1 6 1 0 3 3\nVOTE 3 1\nSTART 1\n")
+        for p in (host,guest):
+            rules,state = await snapshot(p,2)
+            self.assertEqual(rules[:7],[2,6,1,0,3,3,1])
+            self.assertEqual(state[4],b'4')
+            self.assertEqual(state[15:-1:7],[b"0",b"0"])
+            self.assertTrue(all(int(x)<=6 for x in state[8:12]))
+        await host.close()
+        await snapshot(guest,1,records=True)
+        await guest.send("SET 2 3 0 2 7 16\nSTART 3\n")
+        await snapshot(guest,1)
+        rules,state = await snapshot(guest,8,3,True)
+        self.assertEqual(rules[:9],[3,3,0,2,7,16,1,254,1])
+        self.assertEqual(state[3:5],[b"0",b"8"])
+        await self.count_online(1)
+        await guest.send("READY\n")
+        await snapshot(guest,8,4)
+        await guest.send("PAD 0 7\n")
+        await self.read(guest,b"FRAME 0 7 0 0 0 0 0 0 0")
+
+    async def test_private_solo_and_capacity(self):
+        host = await self.private(1," HOST STATS RULES")
+        code = (await self.read(host,b"ROOM "))[1].decode()
+        room, = self.relay.rooms
+        p, = room.players
+        room.command(p,"SET 1 3 2 1 7 2".split())
+        room.command(p,"START 2".split())
+        self.assertEqual(len(room.players),8)
+        self.assertEqual(self.relay.population(),1)
+        for bot in room.players[1:]:
+            self.assertTrue(bot.ready and bot.cpu and bot.profile is None)
+        room.command(p,["READY"])
+        room.command(p,["PAD","0","1"])
+        room.command(p,["FINISH","1"])
+        self.assertEqual(room.players[1].series_wins,1)
+        self.assertFalse(self.db.execute("SELECT * FROM profiles").fetchall())
+        self.assertFalse(self.db.execute("SELECT * FROM careers").fetchall())
+        room.deadline = -1
+        room.heartbeat()
+        self.assertEqual((room.round,len(room.players),room.code),(2,1,code))
+        for i in range(2,6):
+            friend = await self.private(i,f" JOIN {code} STATS RULES")
+            await self.read(friend,b"ROOM ")
+        room.command(p,"SET 3 4 1 0 0 4".split())
+        self.assertEqual((room.mode,room.capacity,len(room.players)),(3,8,5))
+        room.command(p,"START 3".split())
+        self.assertEqual((room.size,room.players[5].series_wins),(8,1))
+        self.assertFalse(room.practice)
+        self.assertEqual(self.relay.population(),5)
+
     async def test_private_public_isolation_and_host_transfer(self):
         self.relay.store = Store(self.db)
         with patch("server.secrets.randbelow", return_value=4567):

@@ -40,6 +40,8 @@ bool arena(const NetPlan &p) {
 }
 bool matches_plan() {
     return mem_r32(info+8)==run.plan.mode && !mem_r32(info+0x28) &&
+           mem_r32(info+0x10)==(arena(run.plan) ? 0 : run.plan.engine) &&
+           mem_r32(info+0x14)==run.plan.items && mem_r8(info+0x2c)==(run.plan.engine==3) &&
            mem_r16(info+0x1c)==run.plan.size && mem_r16(info+0x1e)==run.plan.size &&
            mem_r16(info+0x20)==1 && mem_r16(info+0x22)==1 &&
            mem_r16(info+0x114)==run.plan.seat;
@@ -73,6 +75,55 @@ void fn_8018C904(CPU *);
 void fn_801A05B8(CPU *);
 void __real_fn_8019F74C(CPU *);
 void __real_fn_801D1410(CPU *);
+void __real_fn_801CF5E4(CPU *);
+void __real_fn_80207C84(CPU *);
+void fn_8018C994(CPU *);
+
+// The native VS presets have rank weights for 2, 3 and 4 karts only.
+// For larger grids the game reads an eight-rank GP table instead. Map
+// ranks across the disc's four-kart preset while ItemShuffleMgr copies
+// the weights. Restore the in-memory resource before leaving setup.
+static struct {
+    unsigned address;
+    uint8_t saved[27*8];
+    bool active;
+} weights;
+
+void __wrap_fn_801CF5E4(CPU *c) {
+    bool slots=weights.active && c->lr==0x8020c318;
+    __real_fn_801CF5E4(c);
+    if (!slots || weights.address) return;
+    const unsigned base=c->r[3];
+    if (!valid(base) || mem_r8(base)!=14) return;
+    unsigned offset=1,table=0;
+    for (unsigned i=0;i<=8;i++) {
+        unsigned ranks=mem_r8(base+offset),items=mem_r8(base+offset+1);
+        if (!ranks || ranks>8 || items!=27) return;
+        if (i==2*(run.plan.engine>2 ? 2 : run.plan.engine) && ranks==8)
+            table=base+offset+2;
+        if (i==8) {
+            if (ranks!=4 || !table) return;
+            weights.address=table;
+            for (unsigned j=0;j<27*8;j++) {
+                weights.saved[j]=mem_r8(table+j);
+                unsigned rank=(j%8)*3/(run.plan.size-1);
+                mem_w8(table+j,mem_r8(base+offset+2+4*(j/8)+(rank>3 ? 3 : rank)));
+            }
+        }
+        offset+=2+ranks*items;
+    }
+}
+
+void __wrap_fn_80207C84(CPU *c) {
+    weights.active=run.seeded && run.plan.private_room && run.plan.mode==3 &&
+                   run.plan.size>4 && run.plan.items>=2 && matches_plan();
+    __real_fn_80207C84(c);
+    if (weights.active) {
+        if (!weights.address) net_fail("Could not load the selected item rules.");
+        else for (unsigned j=0;j<sizeof weights.saved;j++) mem_w8(weights.address+j,weights.saved[j]);
+        weights={};
+    }
+}
 
 static void leave_race(CPU *c) {
     CPU saved=*c;
@@ -195,10 +246,13 @@ void __wrap_fn_801CCEE0(CPU *c) {
         mem_w16(info+0x114,plan.seat);
         mem_w8(info+0x11c,0);
         mem_w32(info+4,plan.seed);
-        mem_w32(info+0x10,arena(plan) ? 0 : 1);
-        mem_w32(info+0x14,0);
+        // The native class setter also applies Mirror's steering/camera flag.
+        CPU settings=*c;
+        settings.r[3]=info;
+        settings.r[4]=arena(plan) ? 0 : plan.engine;
+        fn_8018C994(&settings);
+        mem_w32(info+0x14,plan.items);
         mem_w16(info+0x18,0);
-        mem_w8(info+0x2c,0);
         for (unsigned i=0;i<plan.size;i++) {
             const auto &team=plan.teams[i];
             mem_w16(info+0xf0+2*i,i);

@@ -335,6 +335,41 @@ void online_stop(void) {
     code_retry=false;
 }
 
+static void room_settings(unsigned press) {
+    if (press&(ORBIS_PAD_BUTTON_CIRCLE|ORBIS_PAD_BUTTON_L1)) {
+        screen.editing=screen.rule_error=0;
+        return;
+    }
+    if (screen.seat) return;
+    RoomRules *r=&screen.draft;
+    unsigned row=screen.rule_cursor;
+    if (press&ORBIS_PAD_BUTTON_CROSS) {
+        if (battle_mode(r->mode) && screen.count>4) return;
+        net_set_rules(r,screen.series.revision);
+        screen.editing=screen.rule_error=0;
+    } else if (press&(ORBIS_PAD_BUTTON_UP|ORBIS_PAD_BUTTON_DOWN)) {
+        do row=(row+(press&ORBIS_PAD_BUTTON_UP ? 4 : 1))%5;
+        while (battle_mode(r->mode) && (row==1 || row==2));
+        screen.rule_cursor=row;
+    } else if (press&(ORBIS_PAD_BUTTON_LEFT|ORBIS_PAD_BUTTON_RIGHT)) {
+        const bool next=press&ORBIS_PAD_BUTTON_RIGHT;
+        unsigned capacity=battle_mode(r->mode) ? 4 : 8;
+        if (row==0) {
+            unsigned i=0;
+            while (i<3 && online_mode_at(i)!=r->mode) i++;
+            r->mode=online_mode_at(i+(next ? 1 : 3));
+            if (battle_mode(r->mode)) {
+                r->engine=1;
+                r->items=0;
+                if (r->cpus>3) r->cpus=3;
+            } else if (r->cpus==3) r->cpus=7;
+        } else if (row==1) r->engine=(r->engine+(next ? 1 : 3))%4;
+        else if (row==2) r->items=(r->items+(next ? 1 : 3))%4;
+        else if (row==3) r->cpus=(r->cpus+(next ? 1 : capacity-1))%capacity;
+        else r->rounds=1+(r->rounds+(next ? 0 : MAX_ROUNDS-2))%MAX_ROUNDS;
+    }
+}
+
 int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,int allow) {
     uint32_t press=buttons & ~previous;
     previous=buttons;
@@ -375,6 +410,16 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
         return 0;
     }
     if (screen.phase==NET_VOTE && screen.count) {
+        if (screen.editing) {
+            room_settings(press);
+            return 1;
+        }
+        if (screen.room && screen.series.revision && (press&ORBIS_PAD_BUTTON_L1)) {
+            screen.draft=screen.series.rules;
+            screen.editing=1;
+            screen.rule_cursor=screen.rule_error=screen.focus=screen.show_stats=0;
+            return 1;
+        }
         if (screen.focus) {
             if (press&ORBIS_PAD_BUTTON_CIRCLE) {
                 if (screen.show_stats) screen.show_stats=0;
@@ -493,7 +538,8 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
             t->front=t->rear;
             t->rear=tmp;
         } else if (screen.phase==NET_VOTE && screen.room && !screen.seat &&
-                   screen.count>=2 && (press&ORBIS_PAD_BUTTON_TRIANGLE)) net_start_room();
+                   (screen.count>=2 || screen.series.rules.cpus) && (press&ORBIS_PAD_BUTTON_TRIANGLE))
+            net_start_room();
         else if (screen.phase==NET_VOTE && (press&(ORBIS_PAD_BUTTON_UP|ORBIS_PAD_BUTTON_DOWN))) screen.cursor^=2;
         else if (screen.phase==NET_VOTE && (press&(ORBIS_PAD_BUTTON_LEFT|ORBIS_PAD_BUTTON_RIGHT))) screen.cursor^=1;
         else if (press&ORBIS_PAD_BUTTON_CROSS) {
