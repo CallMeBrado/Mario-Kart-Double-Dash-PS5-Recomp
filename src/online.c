@@ -337,6 +337,32 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
         }
         return 0;
     }
+    if (screen.phase==NET_VOTE && screen.count) {
+        if (screen.focus) {
+            if (press&ORBIS_PAD_BUTTON_CIRCLE) {
+                if (screen.show_stats) screen.show_stats=0;
+                else screen.focus=0;
+            } else if (press&(ORBIS_PAD_BUTTON_LEFT|ORBIS_PAD_BUTTON_SQUARE)) {
+                screen.focus=screen.show_stats=0;
+            } else if (press&ORBIS_PAD_BUTTON_CROSS) {
+                screen.show_stats=!screen.show_stats;
+            } else if (buttons&(ORBIS_PAD_BUTTON_UP|ORBIS_PAD_BUTTON_DOWN)) {
+                unsigned dirs=ORBIS_PAD_BUTTON_UP|ORBIS_PAD_BUTTON_DOWN;
+                if ((press&dirs) || now>=repeat) {
+                    unsigned step=(buttons&ORBIS_PAD_BUTTON_UP) ? screen.count-1 : 1;
+                    screen.focus=1+(screen.focus-1+step)%screen.count;
+                    repeat=now+((press&dirs) ? 360000 : 140000);
+                }
+            }
+            return 1;
+        }
+        if ((press&ORBIS_PAD_BUTTON_SQUARE) ||
+            ((screen.cursor&1) && (press&ORBIS_PAD_BUTTON_RIGHT))) {
+            screen.focus=screen.count>1 && !screen.seat ? 2 : 1;
+            screen.show_stats=0;
+            return 1;
+        }
+    }
     if (press&ORBIS_PAD_BUTTON_CIRCLE) {
         RaceTeam *t=&screen.players[0].team;
         if (screen.phase==NET_ERROR && screen.room==ROOM_JOIN && net_at_menu() &&

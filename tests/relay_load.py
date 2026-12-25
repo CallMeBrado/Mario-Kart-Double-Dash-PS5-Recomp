@@ -36,6 +36,8 @@ async def message(ws, keyword, phase=None, next_frame=None):
         line = (await asyncio.wait_for(ws.recv(), 4)).decode().strip().split()
         if line[0] == keyword and (phase is None or int(line[1]) == phase):
             return line
+        if line[0] == "CAREER" and len(line)==14 and phase in (2,3,5):
+            continue
         # The room clock continues until the last FINISH arrives. Still
         # enforce ordering for frames crossing the results broadcast.
         if next_frame is not None and line[:2] == ["FRAME", str(next_frame)] and len(line) == 10:
@@ -51,7 +53,7 @@ async def join(stack, address, group):
                                                      open_timeout=3, close_timeout=1))
         name = f"Test{group:02d}{i}".encode().hex()
         await ws.send(f"HELLO 8 {secrets.token_hex(16)} {name} 8 7 8 0 3 "
-                      f"{secrets.token_hex(16)}\nDATA {MANIFEST}\n".encode())
+                      f"{secrets.token_hex(16)}\nDATA {MANIFEST} STATS\n".encode())
         await message(ws, "STATE", 2)
         await ws.send(b"VOTE 1\n")
         load = await message(ws, "STATE", 3)

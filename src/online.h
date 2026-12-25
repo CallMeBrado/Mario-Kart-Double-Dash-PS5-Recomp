@@ -24,11 +24,17 @@ typedef struct {
     RaceTeam team;
 } Racer;
 typedef struct {
+    unsigned played[4],wins[4]; /* VS, Balloon, Shine, Bob-omb */
+    unsigned miles100,seconds,streak,best;
+} Career;
+typedef struct {
     unsigned phase, seconds, seat, size, count, track, seed, mode;
     unsigned room;
     char code[ROOM_DIGITS+1];
     int population; /* -1 while checking, -2 if the count is unavailable. */
     Racer players[8];
+    Career careers[8];
+    unsigned focus,show_stats; /* 0 = ballot, 1..count = selected seat */
     unsigned cursor, winner, cpu_mask;
     unsigned choices[4]; /* One-based course IDs, in ballot order. */
     unsigned finish_seconds, match_tick;

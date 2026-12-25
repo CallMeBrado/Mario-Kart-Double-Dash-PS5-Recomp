@@ -74,6 +74,10 @@ class ReviewCases(unittest.TestCase):
                 self.assertEqual(room.phase, RESULTS)
                 room.command(b,["FINISH",str(winner)])
                 self.assertEqual((b.xp,c.xp),(round_no*25,round_no*50))
+                self.assertEqual(sum(c.career[1:8:2]),round_no)
+                self.assertEqual(sum(b.career[:8:2]),round_no)
+                self.assertEqual(c.career[10:],(round_no,round_no))
+                self.assertEqual(sum(host.career),0)
                 room.deadline=-1
                 room.heartbeat()
                 self.assertEqual(room.phase, VOTE)
@@ -167,6 +171,30 @@ class ReviewCases(unittest.TestCase):
             self.relay.join(Player(Sink()),f"HELLO 7 {1:032x} 54657374 8 7 8 0 3".split())
         self.assertFalse(self.db.execute("SELECT * FROM profiles").fetchall())
 
+    def test_career_distance_award_and_rejoin(self):
+        room,a = self.join()
+        _,b = self.join(2)
+        room.start_loading()
+        room.phase = RACE
+        for tick in range(0,601,30):
+            room.tick = tick
+            # 20 half-second intervals at 20 m/s. A second player is
+            # stationary except for a 150 m recovery jump.
+            room.command(a,f"SYNC {tick} 109 {tick//30*600} {tick//30*800} 1".split())
+            room.command(b,f"SYNC {tick} 109 {15000 if tick else 0} 0 2".split())
+        self.assertFalse(self.db.execute("SELECT * FROM careers").fetchall())
+        room.finish(a,0)
+        room.finish(b,0)
+        room.command(a,["FINISH","0"])
+        self.assertEqual(a.career,(1,1,0,0,0,0,0,0,20000,600,1,1))
+        self.assertEqual(b.career,(1,0,0,0,0,0,0,0,0,600,0,0))
+        self.assertEqual(a.stats_line(0),"CAREER 0 1 1 0 0 0 0 0 0 12 10 1 1")
+        self.relay=Relay(self.db,self.store)
+        _, again=self.join(name="NewAlias")
+        self.assertEqual(again.career,a.career)
+        self.assertEqual(again.xp,50)
+        self.assertNotEqual(a.career,b.career)
+
     def test_checkpoint_conflict(self):
         room,a = self.join()
         _,b = self.join(2)
@@ -178,6 +206,7 @@ class ReviewCases(unittest.TestCase):
         record, = self.store.summaries()
         self.assertIsNone(record["flags"][0][2])
         self.assertEqual(record["status"],"DESYNC")
+        self.assertFalse(self.db.execute("SELECT * FROM careers").fetchall())
         self.assertFalse(self.store.bans())
         self.assertFalse(self.db.execute("SELECT * FROM profiles").fetchall())
 

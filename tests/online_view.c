@@ -277,6 +277,19 @@ int main(int argc,char **argv)
     view.phase=NET_VOTE;
     view.track=0;
     view.seconds=5;
+    view.careers[1]=(Career){.played={24,10,5,6},.wins={16,8,2,1},
+                              .miles100=8475,.seconds=7899,.streak=3,.best=7};
+    view.careers[2]=(Career){.played={6},.wins={6},.miles100=512,.seconds=1324,.streak=6,.best=6};
+    view.focus=2;
+    view.show_stats=1;
+    draw(&view,out,"player-card");
+    view.careers[1].miles100++;
+    assert(changed(&view,545,465,210,59));
+    view.focus=3;
+    draw(&view,out,"unbeaten");
+    view.focus=4;
+    draw(&view,out,"new-player");
+    view.focus=view.show_stats=0;
     draw(&view,out,"vote8");
     /* The last player's vote must also update the course totals. */
     view.players[7].vote=2;
@@ -285,8 +298,15 @@ int main(int argc,char **argv)
     view.track=16;
     view.winner=7;
     view.cpu_mask=1;
+    strcpy(view.players[3].name,"WWWWWWWWWWWWWWWW");
     strcpy(view.players[0].name,"CPU_1");
     draw(&view,out,"results8");
+    view.careers[1].wins[1]--;
+    assert(changed(&view,1020,380,245,38));
+    view.count=view.size=4;
+    view.seat=1;
+    view.winner=2;
+    draw(&view,out,"results4");
     view.phase=NET_ERROR;
     strcpy(view.error,"Set up your matchmaking server before joining an online race.");
     draw(&view,out,"error");

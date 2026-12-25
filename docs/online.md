@@ -115,6 +115,31 @@ the winner earns 25 more. Every 100 XP adds a level up to level 100.
 Leaving before results forfeits the match's XP.
 The separate Grand Prix card and unlocks do not supply or store online XP.
 
+## Player stats
+
+On a public or private ballot, press **Square** or move right past the
+last map. Highlight a player with the D-pad or left stick and press
+**Cross** to view their online record. Up and Down switch players while
+the card is open. **Square** or **Left** returns to the ballot. Your vote
+stays in place and the countdown continues.
+
+The card shows wins and losses by mode, overall W/L and win percentage,
+estimated miles driven, completed matches, time in those matches, and
+current and best win streaks. Results show the updated W/L beside each
+player's name. W/L is wins divided by losses. A record of three wins and
+no losses appears as **3:0**. A player with no completed matches shows **--**.
+
+Stats start with matches completed after the stats update. Existing XP
+and levels carry over. The relay updates the record once per player when
+the remaining players agree on the winner. Each other connected player
+receives a loss. CPU slots, early departures and canceled matches do not
+add to the totals. Distance uses the existing half-second position samples,
+ignores large recovery jumps, and can undercount turns or hills.
+
+These totals are stored with your online profile on the relay. Other
+players in the same room can see them. Changing your display name keeps
+your record. Offline play and the Grand Prix memory card are separate.
+
 ## Your PS5 profile
 
 The signed-in local PS5 user who launches the game owns the online profile,
@@ -344,7 +369,7 @@ use the local server image and pass the script over stdin from the project root.
 docker run --rm --pull never --network none --read-only --cap-drop ALL \
   --security-opt no-new-privileges --memory 512m --cpus 3 \
   --tmpfs /data:rw,uid=10001,gid=10001,size=16m \
-  --entrypoint python -i kart-server:11 -B - --soak 120 < tests/relay_load.py
+  --entrypoint python -i kart-server:12 -B - --soak 120 < tests/relay_load.py
 ```
 
 Use `--headroom` for a 16–40 room sweep or `--headroom --hold 24 --soak 120`

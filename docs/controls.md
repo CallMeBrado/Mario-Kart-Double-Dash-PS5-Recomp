@@ -80,7 +80,10 @@ Square to delete one. The host starts with Triangle on the voting screen.
 
 On **Quick Match**, Triangle switches between your local PS5 name and an
 alias, Square swaps drivers and Cross joins the lobby. Press Cross on a
-course or arena to vote or change your vote. Private results return to
+course or arena to vote or change your vote. On the ballot, press Square
+or move right past the last map to select a player. Use Up and Down to
+browse, then Cross to open or close the stats card. Square or Left returns
+to voting. Private results return to
 voting automatically. Circle leaves the room or dismisses public results.
 During an online match, holding the touchpad for one
 second leaves the match and forfeits its XP.

@@ -22,7 +22,7 @@ static NetProfile submitted;
 static uint64_t now;
 static int foreground=1;
 static const char *account="Local Player-1";
-static unsigned reported,starts;
+static unsigned reported,starts,roster_size=1,ballot;
 static int reject_code;
 
 static int read_user(int32_t owner,char *name) {
@@ -46,12 +46,12 @@ void net_poll(OnlineView *v) {
     if (reject_code) { v->phase=NET_ERROR; return; }
     v->phase=reported ? NET_VOTE : NET_CONNECT;
     if (reported) {
-        v->seat=0; v->count=1;
+        v->seat=0; v->count=roster_size;
         v->players[0].level=1+reported/100;
         v->players[0].xp=reported;
     }
 }
-void net_vote(unsigned slot) { (void)slot; abort(); }
+void net_vote(unsigned slot) { ballot=slot; }
 void net_start_room(void) { starts++; }
 int net_population(const NetProfile *p,uint64_t t,unsigned n) {
     (void)p;(void)t;(void)n; return 17;
@@ -246,6 +246,25 @@ int main(void) {
     assert(v->phase==NET_DRIVER && v->room==ROOM_CREATE && v->mode==MODE_SHINE);
     tap(OK); tap(OK); tap(OK); tap(OK);
     assert(submitted.room==ROOM_CREATE && submitted.mode==MODE_SHINE && !submitted.code[0]);
+    reported=50; roster_size=3;
+    input(0);
+    tap(RIGHT);tap(RIGHT);
+    assert(v->focus==2 && !v->show_stats);
+    tap(OK);
+    assert(v->show_stats && !ballot);
+    tap(DOWN);
+    assert(v->focus==3 && v->show_stats);
+    tap(ORBIS_PAD_BUTTON_TRIANGLE);
+    assert(!starts);
+    tap(BACK);assert(!v->show_stats && v->focus==3);
+    tap(LEFT);assert(!v->focus && v->cursor==1);
+    tap(OK);assert(ballot==2);
+    tap(ORBIS_PAD_BUTTON_SQUARE);tap(OK);
+    assert(v->focus==2 && v->show_stats && ballot==2);
+    tap(ORBIS_PAD_BUTTON_SQUARE);
+    tap(ORBIS_PAD_BUTTON_TRIANGLE);
+    assert(starts==1 && !v->focus);
+    roster_size=1; reported=0;
     start();
     tap(BACK);
     tap(ORBIS_PAD_BUTTON_TRIANGLE);

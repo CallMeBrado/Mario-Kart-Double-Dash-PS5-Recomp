@@ -36,10 +36,12 @@ static struct {
     char hostname[128];
     char sends[1024];
     unsigned length,received,consumed,sent;
+    Career pending[8];
+    unsigned records;
     unsigned reserve,last_starved,trim_us;
     int x,z;
     unsigned rank;
-    bool reviewed;
+    bool reviewed,sampled;
     bool room_confirmed;
     char invite[ROOM_DIGITS+7];
     uint16_t frames[HISTORY][8];
@@ -136,6 +138,26 @@ static bool message(char *line) {
         *line++=0;
     }
     OnlineView *old=&linkup.view;
+    // The relay sends the complete set before a roster change or result.
+    // Publish it atomically with STATE so the stats cannot move to a
+    // different player when a seat is vacated.
+    if (!strcmp(v[0],"CAREER")) {
+        unsigned i;
+        if (n!=14 || !number(v[1],7,&i) || i!=linkup.records) return false;
+        Career *record=&linkup.pending[i];
+        unsigned wins=0;
+        for (int m=0;m<4;m++) {
+            if (!number(v[2+m*2],100000000,&record->played[m]) ||
+                !number(v[3+m*2],record->played[m],&record->wins[m])) return false;
+            wins+=record->wins[m];
+        }
+        if (!number(v[10],UINT32_MAX,&record->miles100) ||
+            !number(v[11],UINT32_MAX,&record->seconds) ||
+            !number(v[13],wins,&record->best) ||
+            !number(v[12],record->best,&record->streak)) return false;
+        linkup.records++;
+        return true;
+    }
     if (n==2 && !strcmp(v[0],"ERROR")) {
         fail(!strcmp(v[1],"DESYNC") ? "Race went out of sync. No XP awarded." :
              !strcmp(v[1],"CODE") ? "Code not found. Check the digits or ask if the match has started." :
@@ -208,6 +230,15 @@ static bool message(char *line) {
         if (!number(v[n-1],MODE_SHINE,&mode) || mode!=s.mode) return false;
     }
     const bool returning=old->room && old->phase==NET_RESULTS && s.phase==NET_VOTE;
+    if (linkup.records) {
+        if (linkup.records!=s.count || (s.phase!=NET_VOTE && s.phase!=NET_RESULTS)) return false;
+        memcpy(s.careers,linkup.pending,sizeof(Career)*s.count);
+        linkup.records=0;
+    } else {
+        if (s.count!=old->count || returning ||
+            (s.phase==NET_RESULTS && old->phase!=NET_RESULTS)) return false;
+        memcpy(s.careers,old->careers,sizeof s.careers);
+    }
     if (returning && (s.size!=(battle ? 4u : 8u) || s.seconds)) return false;
     unsigned ballot=0;
     for (unsigned i=0;i<4;i++) {
@@ -254,6 +285,7 @@ static bool message(char *line) {
         linkup.sent=linkup.received=linkup.consumed=linkup.length=0;
         linkup.reserve=linkup.last_starved=linkup.trim_us=0;
         linkup.x=linkup.z=linkup.rank=0;
+        linkup.sampled=false;
         memset(linkup.cpu_tick,0,sizeof linkup.cpu_tick);
         memset(linkup.frames,0,sizeof linkup.frames);
         cpus=0;
@@ -414,7 +446,7 @@ static void *worker(void *unused) {
         // The worker owns the greeting until the first send. No game
         // files or paths leave the console.
         size_t space=sizeof linkup.sends-linkup.length;
-        int n=snprintf(linkup.sends+linkup.length,space,"DATA %s%s\n",digest,linkup.invite);
+        int n=snprintf(linkup.sends+linkup.length,space,"DATA %s%s STATS\n",digest,linkup.invite);
         if (n<0 || (size_t)n>=space) { net_fail("Could not verify the game data."); return NULL; }
         linkup.length+=(unsigned)n;
     }
@@ -575,7 +607,7 @@ int net_open(const NetProfile *p,unsigned size) {
         } else
 #endif
         linkup.length=snprintf(linkup.sends,sizeof linkup.sends,
-                               "HELLO 7 %s %s %u %u %u %u %u%s\n",p->key,encoded,size,
+                               "HELLO 7 %s %s %u %u %u %u %u%s STATS\n",p->key,encoded,size,
                                p->team.front,p->team.rear,p->team.kart,mode,linkup.invite);
         linkup.view.mode=mode;
         linkup.selected=p->team;
@@ -593,8 +625,15 @@ int net_open(const NetProfile *p,unsigned size) {
 void net_poll(OnlineView *view) {
     pthread_mutex_lock(&lock);
     unsigned cursor=view->phase==linkup.view.phase ? view->cursor : 0;
+    unsigned focus=view->focus,show=view->show_stats;
+    if (view->phase!=NET_VOTE || linkup.view.phase!=NET_VOTE || !focus ||
+        focus>linkup.view.count || focus>view->count ||
+        strcmp(view->players[focus-1].name,linkup.view.players[focus-1].name) ||
+        !same_team(view->players[focus-1].team,linkup.view.players[focus-1].team)) focus=0;
     *view=linkup.view;
     view->cursor=cursor;
+    view->focus=focus;
+    view->show_stats=focus && show;
     view->match_tick=linkup.consumed;
     pthread_mutex_unlock(&lock);
 }
@@ -697,6 +736,7 @@ int net_input(uint16_t local,uint16_t frame[8]) {
 
 void net_race_sample(int x,int z,unsigned rank) {
     pthread_mutex_lock(&lock);
+    linkup.sampled=true;
     linkup.x=x;
     linkup.z=z;
     linkup.rank=rank;
@@ -706,7 +746,7 @@ void net_race_sample(int x,int z,unsigned rank) {
 void net_check(unsigned state) {
     pthread_mutex_lock(&lock);
     if (linkup.view.phase==NET_RACE) {
-        if (linkup.reviewed) {
+        if (linkup.reviewed || linkup.sampled) {
             size_t room=sizeof linkup.sends-linkup.length;
             int n=snprintf(linkup.sends+linkup.length,room,"SYNC %u %u %d %d %u\n",
                            linkup.consumed,state,linkup.x,linkup.z,linkup.rank);

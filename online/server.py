@@ -29,6 +29,8 @@ CODE_DIGITS = 8
 PRIVATE_RESULTS_SECONDS = 6
 VS, BALLOON, SHINE, BOMB = 3, 4, 7, 6
 BATTLES = (BALLOON, SHINE, BOMB)
+CAREER_MODES = (VS, *BATTLES)
+EMPTY_RECORD = (0,)*12
 
 # Native GM4E01 driver and kart IDs. The heavier driver sets the class
 # (0 light, 1 medium, 2 heavy). Parade Kart can carry any pair.
@@ -82,6 +84,8 @@ class Player:
         self.team = None
         self.hex_names = False
         self.profile = self.install = None
+        self.wants_stats = False
+        self.career = EMPTY_RECORD
         self.reset_round()
 
     def reset_round(self):
@@ -96,6 +100,37 @@ class Player:
         self.missed = self.reserve = 0
         self.last_gap = self.last_growth = -120
         self.last_check = -30
+        self.position = None
+        self.distance = 0
+
+    def measure(self, tick, x, z):
+        # The game's ground plane uses centimetres. Integrate consecutive
+        # half-second checkpoints only, excluding large respawn jumps.
+        if self.position is not None:
+            previous, px, pz = self.position
+            length = math.hypot(x-px, z-pz)
+            if tick == previous+30 and length <= 5000:
+                self.distance += round(length)
+        self.position = tick, x, z
+
+    def record(self, mode, won, ticks):
+        fields = list(self.career)
+        index = 2*CAREER_MODES.index(mode)
+        fields[index] += 1
+        fields[index+1] += int(won)
+        fields[8] += self.distance
+        fields[9] += ticks
+        fields[10] = fields[10]+1 if won else 0
+        fields[11] = max(fields[10], fields[11])
+        return tuple(fields)
+
+    def stats_line(self, seat):
+        # Never send an account key or installation identifier. Distances
+        # stay in cm in storage so short matches add up without rounding.
+        values = list(EMPTY_RECORD if self.cpu else self.career)
+        values[8] = round(values[8]/1609.344)  # hundredths of a mile
+        values[9] = round(values[9]*TICK_SECONDS)
+        return f"CAREER {seat} " + " ".join(map(str, values))
 
     def sample(self, tick):
         # Only the relay fills gaps. Every console sees the exact same
@@ -176,23 +211,31 @@ class Room:
             # Seat zero is the host. The next player inherits the controls
             # if the host leaves before launch.
             player.send(f"ROOM {self.code} {self.mode}")
-            self.state()
+            self.state(stats=True)
             return
         now = time.monotonic()
         if len(self.players) == 2:
             self.vote_deadline = self.deadline = now + 60
         if len(self.players) == self.size:
             self.deadline = min(self.vote_deadline, now + 5)
-        self.state()
+        self.state(stats=True)
 
-    def state(self):
+    def state(self, stats=False):
         left = max(0, math.ceil(self.deadline - time.monotonic()))
         choices = " ".join(map(str, self.choices))
         suffix = "" if self.mode == VS else f" {self.mode}"
         # Protocol 5 changes the name encoding only. Send each client its
         # own rendition of the same seats, including any CPU replacements.
         rosters = {}
+        # Send a complete snapshot before the corresponding roster, only
+        # on membership changes, results and a fresh private ballot.
+        records = None
         for i, p in enumerate(self.players):
+            if stats and p.wants_stats and not p.cpu:
+                if records is None:
+                    records = [peer.stats_line(j) for j, peer in enumerate(self.players)]
+                for record in records:
+                    p.send(record)
             if p.hex_names not in rosters:
                 rosters[p.hex_names] = " ".join(q.status(p.hex_names) for q in self.players)
             p.send(f"STATE {self.phase} {left} {i} {self.size} {len(self.players)} "
@@ -219,7 +262,7 @@ class Room:
             if len(self.players) == 1:
                 self.vote_deadline = 0
             self.deadline = self.vote_deadline
-            self.state()
+            self.state(stats=True)
         elif self.phase in (LOAD, RACE) and not player.cpu:
             self.replace([player])
         # Keep the final standings in seat order until results end.
@@ -324,6 +367,8 @@ class Room:
                 for p in self.players:
                     p.reset_round()
                 self.new_ballot(self.course)
+                self.state(stats=True)
+                return
             else:
                 self.close(None if self.phase == RESULTS else "TIMEOUT")
                 return
@@ -401,21 +446,28 @@ class Room:
             return False
         seat = active[0].finish
         # No profile rows for aborted races. Apply all awards together once.
+        updates = []
         try:
             with self.db:
                 for i, p in enumerate(self.players):
                     if not p.cpu:
-                        p.xp = min(MAX_XP, p.xp + (50 if i == seat else 25))
-                        self.db.execute("INSERT OR REPLACE INTO profiles VALUES (?, ?)", (p.key, p.xp))
+                        xp = min(MAX_XP, p.xp + (50 if i == seat else 25))
+                        record = p.record(self.mode, i == seat, self.tick)
+                        self.db.execute("INSERT OR REPLACE INTO profiles VALUES (?, ?)", (p.key, xp))
+                        self.db.execute("INSERT OR REPLACE INTO careers VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                                        (p.key, *record))
+                        updates.append((p,xp,record))
         except sqlite3.Error:
             self.close("STORAGE")
             return True
+        for p,xp,record in updates:
+            p.xp, p.career = xp, record
         self.stop_clock()
         if self.review:
             self.review.finish(self.tick, "finished", seat)
         self.phase = RESULTS
         self.deadline = time.monotonic() + (PRIVATE_RESULTS_SECONDS if self.code else 60)
-        self.state()
+        self.state(stats=True)
         return True
 
     def command(self, p, words):
@@ -459,14 +511,17 @@ class Room:
             self.pad(p, number(words[1], 0xffffffff), number(words[2], 65535))
         elif self.phase == RACE and words[0] == "SYNC" and len(words) in (3, 6):
             tick = number(words[1], 0xffffffff)
-            if self.review:
+            if self.review or (p.wants_stats and len(words)==6):
                 if len(words) != 6 or tick != p.last_check + 30:
                     raise Invalid("MISSING_CHECK")
                 if not all(re.fullmatch("-?[0-9]{1,7}", v) and abs(int(v)) <= 1000000 for v in words[3:5]):
                     raise Invalid("POSITION")
                 rank = number(words[5], self.size)
                 p.last_check = tick
-                self.review.sample(self.players.index(p), tick, int(words[3]), int(words[4]), rank)
+                x,z = int(words[3]), int(words[4])
+                p.measure(tick,x,z)
+                if self.review:
+                    self.review.sample(self.players.index(p), tick, x, z, rank)
             self.check(tick, number(words[2], 0xffffffff), p)
         elif self.phase == RACE and len(words) == 2 and words[0] == "FINISH":
             self.finish(p, number(words[1], self.size - 1))
@@ -479,6 +534,13 @@ class Relay:
         self.db = db
         self.store = store
         db.execute("CREATE TABLE IF NOT EXISTS profiles (key BLOB PRIMARY KEY, xp INTEGER NOT NULL)")
+        db.execute("""CREATE TABLE IF NOT EXISTS careers (
+            key BLOB PRIMARY KEY, races INTEGER NOT NULL, race_wins INTEGER NOT NULL,
+            balloon INTEGER NOT NULL, balloon_wins INTEGER NOT NULL,
+            shine INTEGER NOT NULL, shine_wins INTEGER NOT NULL,
+            blast INTEGER NOT NULL, blast_wins INTEGER NOT NULL,
+            distance_cm INTEGER NOT NULL, ticks INTEGER NOT NULL,
+            streak INTEGER NOT NULL, best_streak INTEGER NOT NULL)""")
         self.keys = set()
         self.rooms = set()
         self.clients = 0
@@ -524,6 +586,9 @@ class Relay:
         # Direct LAN clients have no separate DATA line.
         if words[:2] == ["HELLO", "7"] and len(words) > 9:
             words, invite = words[:9], words[9:]
+        if invite and invite[-1] == "STATS":
+            player.wants_stats = True
+            invite = invite[:-1]
         if (len(words) < 5 or words[0] != "HELLO" or len(words) != {"3": 5, "4": 8, "5": 8, "6": 9, "7": 9, "8": 10}.get(words[1])
                 or not re.fullmatch("[0-9a-f]{32}", words[2])
                 or not re.fullmatch("[2-8]", words[4])):
@@ -562,6 +627,8 @@ class Relay:
             raise Invalid("DUPLICATE")
         row = self.db.execute("SELECT xp FROM profiles WHERE key=?", (key,)).fetchone()
         player.xp = row[0] if row else 0
+        row = self.db.execute("SELECT * FROM careers WHERE key=?", (key,)).fetchone()
+        player.career = tuple(row[1:]) if row else EMPTY_RECORD
         player.key = key
         size = int(words[4])
         # An older client always uses fixed teams. Mixing the two layouts
@@ -609,7 +676,7 @@ class Relay:
                     invite = None
                     if words[:2] == ["HELLO","8"]:
                         proof = await asyncio.wait_for(reader.readline(), 3)
-                        if not re.fullmatch(rb"DATA [0-9a-f]{64}(?: HOST| JOIN [0-9]{8})?\n", proof):
+                        if not re.fullmatch(rb"DATA [0-9a-f]{64}(?: HOST| JOIN [0-9]{8})?(?: STATS)?\n", proof):
                             raise Invalid("HELLO")
                         manifest, *invite = proof[5:-1].decode("ascii").split(" ")
                     room = self.join(player, words, manifest, invite)

@@ -206,18 +206,25 @@ static void footer(Surface s,const OnlineView *v)
         button(s,1215,985,CIRCLE); text(s,1256,995,27,white,"Back");
         return;
     }
-    if (phase==NET_CODE || (vote && v->room)) {
+    if (phase==NET_CODE || (vote && v->focus)) {
         int code=phase==NET_CODE;
-        button(s,95,985,DPAD); text(s,135,995,27,white,"Choose");
-        button(s,375,985,CROSS); text(s,415,995,27,white,code ? "Select" : "Vote");
-        if (code) {
-            button(s,670,985,SQUARE); text(s,710,995,27,white,"Delete digit");
-        } else if (!v->seat && v->count>=2) {
-            button(s,670,985,TRIANGLE);
-            text(s,710,995,27,gold,battle_mode(v->mode) ? "Start battle" : "Start race");
+        button(s,95,985,DPAD); text(s,135,995,27,white,code ? "Choose" : "Player");
+        button(s,375,985,CROSS);
+        text(s,415,995,27,white,code ? "Select" : v->show_stats ? "Close stats" : "View stats");
+        button(s,720,985,SQUARE); text(s,760,995,27,white,code ? "Delete digit" : "Back to vote");
+        button(s,1115,985,CIRCLE); text(s,1155,995,27,white,"Back");
+        return;
+    }
+    if (vote) {
+        button(s,75,985,DPAD); text(s,114,995,26,white,"Choose");
+        button(s,299,985,CROSS); text(s,338,995,26,white,"Vote");
+        button(s,480,985,SQUARE); text(s,519,995,26,white,"Players");
+        if (v->room && !v->seat && v->count>=2) {
+            button(s,740,985,TRIANGLE);
+            text(s,780,995,26,gold,battle_mode(v->mode) ? "Start battle" : "Start race");
         }
         button(s,1115,985,CIRCLE);
-        text(s,1155,995,27,white,code ? "Back" : "Leave room");
+        text(s,1155,995,26,white,v->room ? "Leave room" : "Cancel");
         return;
     }
     if (select) {
@@ -229,15 +236,15 @@ static void footer(Surface s,const OnlineView *v)
         button(s,swap,985,SQUARE);
         text(s,swap+40,995,26,white,"Swap drivers");
     }
-    if (vote || picking) {
+    if (picking) {
         button(s,95,985,DPAD);
         text(s,134,995,29,white,"Choose");
     }
-    if (select || vote || picking) {
+    if (select || picking) {
         button(s,725,985,CROSS);
         const char *find=v->room==ROOM_CREATE ? "Create room" : v->room==ROOM_JOIN ? "Join room" :
                          battle_mode(v->mode) ? "Find a battle" : "Find a race";
-        text(s,765,995,29,white,select ? find : picking ? "Confirm" : "Vote");
+        text(s,765,995,29,white,select ? find : "Confirm");
     }
     button(s,1115,985,CIRCLE);
     text(s,1155,995,29,white,phase==NET_RESULTS ? (v->room ? "Leave room" : "Return to game") :
@@ -528,11 +535,26 @@ static void quick_match(Surface s,const OnlineView *v)
     team_summary(s,v->players[0].team,3);
 }
 
+static void record_ratio(const Career *record,char *dst,size_t cap)
+{
+    uint64_t wins=0,played=0;
+    for (int m=0;m<4;m++) {
+        wins+=record->wins[m];
+        played+=record->played[m];
+    }
+    if (!played || wins>played) snprintf(dst,cap,"--");
+    else if (wins==played) snprintf(dst,cap,"%llu:0",(unsigned long long)wins);
+    else {
+        uint64_t ratio=(wins*100+(played-wins)/2)/(played-wins);
+        snprintf(dst,cap,"%llu.%02u",(unsigned long long)(ratio/100),(unsigned)(ratio%100));
+    }
+}
+
 static void roster(Surface s,const OnlineView *v,unsigned size)
 {
     int local=v->phase==NET_CONNECT;
     char buf[48];
-    text(s,852,262,41,white,v->phase==NET_RESULTS ? "Racer levels" :
+    text(s,852,262,41,white,v->phase==NET_RESULTS ? "Online records" :
          v->phase==NET_VOTE ? "Players" :
          battle_mode(v->mode) ? "Players" : "Starting grid");
     snprintf(buf,sizeof buf,"%u / %u",local ? 1 : v->count,size);
@@ -548,8 +570,10 @@ static void roster(Surface s,const OnlineView *v,unsigned size)
         int present=local ? i==0 : i<v->count;
         int cpu=(v->cpu_mask & (1u<<i))!=0;
         int me=present && !cpu && i==(local ? 0 : v->seat);
-        panel(s,852,y,520,h,me ? sky : 0xff1b5193);
-        panel(s,855,y+3,514,h-6,me ? 0xff0f438f : navy);
+        int focus=v->phase==NET_VOTE && v->focus==i+1 && present;
+        if (focus) chevron(s,814,y+h/2-18,36,10,gold);
+        panel(s,852,y,520,h,focus ? gold : me ? sky : 0xff1b5193);
+        panel(s,855,y+3,514,h-6,focus ? 0xff21467b : me ? 0xff0f438f : navy);
         int badge=compact ? 890 : 909;
         dot(s,badge,y+h/2,compact ? 24 : 35,ink);
         dot(s,badge,y+h/2,compact ? 21 : 31,present ? seats[i] : 0xff28528c);
@@ -567,13 +591,26 @@ static void roster(Surface s,const OnlineView *v,unsigned size)
         if (!name[0]) strcpy(name,cpu ? "CPU" : "Racer");
         // On taller rows the icons can sit beside the course, leaving
         // the full first line for a sixteen-character display name.
-        int name_width=(compact ? 1151 : 1256)-label;
-        text(s,label,baseline,fit(name,compact ? 24 : size==2 ? 35 : 29,name_width),white,name);
+        int results=v->phase==NET_RESULTS && !cpu;
+        int name_width=(results ? 1137 : compact ? 1151 : 1256)-label;
+        int font=fit(name,compact ? 24 : size==2 ? 35 : 29,name_width);
+        text(s,label,baseline,font,white,name);
+        if (results) {
+            char ratio[24];
+            record_ratio(&v->careers[i],ratio,sizeof ratio);
+            snprintf(buf,sizeof buf,"W/L %s",ratio);
+            int x=label+ui_label_width(font,name)+14;
+            int w=1264-x;
+            if (w>115) w=115;
+            panel(s,x,baseline-21,w,26,0xff154987);
+            centered(s,x+w/2,baseline-1,fit(buf,20,w-8),white,buf);
+        }
         if (valid_team(player->team)) {
-            int iy=compact ? y+h/2 : lower-5;
-            icon(s,1174,iy,32,player->team.front,0,0);
-            icon(s,1209,iy,32,player->team.rear,0,0);
-            icon(s,1244,iy,32,player->team.kart,1,0);
+            int iy=compact ? (results ? lower-6 : y+h/2) : lower-5;
+            int dim=compact && results ? 22 : 32;
+            icon(s,1174,iy,dim,player->team.front,0,0);
+            icon(s,1209,iy,dim,player->team.rear,0,0);
+            icon(s,1244,iy,dim,player->team.kart,1,0);
         }
         if (cpu) {
             panel(s,1271,y+h/2-16,81,32,ice);
@@ -606,10 +643,73 @@ static void roster(Surface s,const OnlineView *v,unsigned size)
     }
 }
 
+static void player_card(Surface s,const OnlineView *v,unsigned seat)
+{
+    const Racer *p=&v->players[seat];
+    const Career *c=&v->careers[seat];
+    unsigned played=0,wins=0;
+    char name[RACER_NAME_MAX+1],value[3][32],summary[48];
+    for (int i=0;i<4;i++) {
+        played+=c->played[i];
+        wins+=c->wins[i];
+    }
+    snprintf(name,sizeof name,"%.*s",RACER_NAME_MAX,p->name);
+    box(s,65,312,715,526,0xff217ddb);
+    box(s,69,316,707,518,navy);
+    box(s,69,316,707,94,0xff104696);
+    dot(s,119,363,31,seats[seat]);
+    snprintf(summary,sizeof summary,"P%u",seat+1);
+    centered(s,119,372,24,white,summary);
+    text(s,167,360,fit(name,36,398),white,name);
+    snprintf(summary,sizeof summary,"Lv. %u     %u XP",p->level,p->xp);
+    text(s,167,391,21,ice,summary);
+    if (valid_team(p->team)) {
+        icon(s,603,362,52,p->team.front,0,0);
+        icon(s,661,362,52,p->team.rear,0,0);
+        icon(s,721,362,52,p->team.kart,1,0);
+    }
+    record_ratio(c,value[0],sizeof value[0]);
+    unsigned rate=played ? (unsigned)(((uint64_t)wins*1000+played/2)/played) : 0;
+    if (played) snprintf(value[1],sizeof value[1],"%u.%u%%",rate/10,rate%10);
+    else strcpy(value[1],"--");
+    snprintf(value[2],sizeof value[2],"%u.%02u",c->miles100/100,c->miles100%100);
+    static const char *const titles[]={"W/L ratio","Win rate","Miles driven"};
+    for (int j=0;j<3;j++) {
+        int x=89+j*226;
+        box(s,x,429,214,103,ink);
+        centered(s,x+107,462,22,ice,titles[j]);
+        centered(s,x+107,511,fit(value[j],39,191),j ? white : gold,value[j]);
+    }
+    text(s,95,581,24,ice,"Mode");
+    centered(s,344,581,23,ice,"Wins");
+    centered(s,437,581,23,ice,"Losses");
+    box(s,91,593,390,2,0xff215198);
+    box(s,498,553,2,253,0xff215198);
+    static const char *const labels[]={"Matches","Win streak","Best streak","Play time"};
+    unsigned fields[]={played,c->streak,c->best,0};
+    for (int j=0;j<4;j++) {
+        int y=627+j*49;
+        unsigned mode=online_mode_at(j);
+        mode_symbol(s,116,y-8,mode);
+        text(s,146,y,fit(mode_name(mode),22,153),white,mode_name(mode));
+        snprintf(summary,sizeof summary,"%u",c->wins[j]);
+        centered(s,344,y,fit(summary,23,76),white,summary);
+        snprintf(summary,sizeof summary,"%u",c->played[j]-c->wins[j]);
+        centered(s,437,y,fit(summary,23,76),white,summary);
+        text(s,518,y,21,ice,labels[j]);
+        if (j==3) snprintf(summary,sizeof summary,"%uh %um",c->seconds/3600,(c->seconds/60)%60);
+        else snprintf(summary,sizeof summary,"%u",fields[j]);
+        int size=fit(summary,22,112);
+        text(s,753-ui_label_width(size,summary),y,size,gold,summary);
+    }
+}
+
 static void choices(Surface s,const OnlineView *v)
 {
     int battle=battle_mode(v->mode);
-    text(s,74,262,v->room ? 37 : 43,white,battle ? "Vote for an arena" : "Vote for a course");
+    int card=v->show_stats && v->focus && v->focus<=v->count && v->focus<=CAPACITY;
+    text(s,74,262,v->room ? 37 : 43,white,card ? "Player stats" :
+         battle ? "Vote for an arena" : "Vote for a course");
     if (v->room) {
         char code[16];
         snprintf(code,sizeof code,"%.4s %.4s",v->code,v->code+4);
@@ -622,6 +722,10 @@ static void choices(Surface s,const OnlineView *v)
         panel(s,620,197,152,94,gold);
         centered(s,696,228,20,ink,battle ? "BATTLE IN" : "RACE IN");
         centered(s,696,273,fit(left,40,126),ink,left);
+    }
+    if (card) {
+        player_card(s,v,v->focus-1);
+        return;
     }
     for (unsigned i=0;i<4;++i) {
         int selected=i==v->cursor;
@@ -784,6 +888,9 @@ UiRect online_draw(const OnlineView *v,uint32_t *pixels,int stride)
             } else tip=v->count<2 ? "You're the host. Share the room code with a friend to start." :
                                     "You're the host. Start when everyone has joined and voted.";
         }
+        if (v->phase==NET_VOTE && v->focus)
+            tip=v->show_stats ? "Completed online matches only. Mileage is estimated. Up and Down switch players." :
+                               "Press Cross to view this player's online record.";
         if (v->phase==NET_RESULTS) tip="Every 100 XP earns a level, up to level 100.";
         char next[96];
         if (v->phase==NET_RESULTS && v->room) {

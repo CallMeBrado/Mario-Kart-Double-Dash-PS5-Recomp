@@ -112,6 +112,9 @@ static void rematch(NetProfile *profile,unsigned id,unsigned capacity)
         wait_for(NET_VOTE,2);
         assert(!strcmp(view.code,profile->code) && view.size==capacity && view.mode==profile->mode);
         assert(view.seat==id-1 && !view.scores_ready && !view.cpu_mask && !view.finish_seconds);
+        unsigned m=0;
+        while (m<4 && online_mode_at(m)!=view.mode) m++;
+        assert(m<4 && view.careers[0].played[m]==round && view.careers[0].wins[m]==round);
         assert(!net_cpus() && !net_ticks() && !net_ports() && !view.players[id-1].vote);
         for (int j=0;j<4;j++) assert(view.choices[j]!=last);
         net_vote(4);
@@ -138,6 +141,9 @@ static void rematch(NetProfile *profile,unsigned id,unsigned capacity)
         net_battle_scores(scores,4,1);
         net_finish(round);
         wait_for(NET_RESULTS,2);
+        assert(view.careers[0].played[m]==round+1 && view.careers[0].wins[m]==1);
+        assert(view.careers[1].wins[m]==round && view.careers[0].best==1);
+        assert(view.careers[0].streak==1-round && view.careers[1].streak==round);
         assert(view.winner==round && !strcmp(view.code,profile->code));
         assert(view.players[0].xp==(round ? 75 : 50) && view.players[1].xp==(round ? 75 : 25));
     }
@@ -232,6 +238,7 @@ int main(int argc, char **argv)
         net_finish(winner);
         wait_for(NET_RESULTS, size);
         assert(!net_ports() && view.winner == winner && roster(done + 1, size) == winner);
+        assert(view.careers[winner].streak==done+1 && view.careers[winner].best==done+1);
         assert(view.mode == plan.mode && view.scores_ready == battle_mode(plan.mode));
         if (view.scores_ready) {
             assert(view.holder == holder && view.target == 4);
