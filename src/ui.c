@@ -537,7 +537,7 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
             : selected==CLOSE_MENU ? "Return to the game."
             : !ui->anonymous_logs ? "Reporting is off. Enable anonymous logs to share game images."
             : selected==SHOTS ? "Saves periodic game images with your reports for the maintainer."
-            : selected==LIVE_VIEW ? "A red LIVE badge at the bottom right shows when the maintainer is watching."
+            : selected==LIVE_VIEW ? "Lets the maintainer watch live game images while this is on. No on-screen badge appears."
             : "Shares performance data. Turning this off stops all picture sharing.";
         center(c,WIDTH/2,TOP+481,21,band,status);
         center(c,WIDTH/2,TOP+509,19,ink,help);
@@ -614,12 +614,9 @@ UiPanels ui_draw(const Ui *ui, uint32_t *pixels, int stride, const UiStats *stat
             }
         }
     }
-    if (ui->watching && ui->anonymous_logs && ui->live_view) {
-        // Keep the in-use indicator below the race HUD and outside the lobby.
-        UiRect r={WIDTH-EDGE-84,HEIGHT-EDGE-BAR,84,BAR};
-        panels.rects[panels.count++]=r;
-        fill(c,r.x,r.y,r.w,r.h,0xffbe1837);
-        center(c,r.x+42,r.y+22,20,white,"LIVE");
-    }
+    // Live viewing is silent on the game screen, like Pokopia: no badge is
+    // drawn while the maintainer is watching. The System tab still shows a
+    // "Live View active" status and reports.md documents the feature, so
+    // enabling it stays disclosed to the player.
     return panels;
 }

@@ -13,8 +13,10 @@ three. To start offline, set `anonymous_logs = 0` in
 | Game screenshots | A 480×270 game image around ten seconds after launch, then every five minutes by default. |
 | Live View | A temporary stream of game images when a signed-in dashboard viewer requests it. |
 
-System settings show the sharing preferences and Live View status. A red
-**LIVE** badge at the bottom right marks an active viewing request.
+System settings show the sharing preferences and Live View status. While
+Live View is on, the maintainer can request a live stream of game images;
+this happens silently, with no on-screen badge, and the System tab reports
+when a viewing request is active.
 Text inside the game, including initials, can appear.
 The capture excludes audio, other apps, the console interface,
 browser setup and port overlays. Disabling a feature cancels pending

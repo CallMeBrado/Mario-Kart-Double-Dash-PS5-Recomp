@@ -239,12 +239,10 @@ static void test_draw(void)
     ui.screenshots=ui.live_view=1;
     ui.show_fps=0;
     assert(ui_draw(&ui,p,STRIDE,&stats).count==0);
+    // Live viewing is silent: nothing is drawn on the game screen, even while
+    // the maintainer is watching. No badge, like Pokopia.
     ui.watching=1;
-    panels=ui_draw(&ui,p,STRIDE,&stats);
-    assert(panels.count==1);
-    UiRect live=panels.rects[0];
-    assert(live.x>1680 && live.x+live.w==1920-12 && live.y+live.h==1080-12);
-    assert(p[live.y*STRIDE+live.x]==0xffbe1837);
+    assert(ui_draw(&ui,p,STRIDE,&stats).count==0);
     ui.live_view=0;
     assert(ui_draw(&ui,p,STRIDE,&stats).count==0);
     ui.live_view=1;
