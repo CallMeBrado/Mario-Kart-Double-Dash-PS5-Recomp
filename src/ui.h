@@ -20,7 +20,7 @@ typedef struct {
     int max_anisotropy, stick_x, stick_y, gpu;
     int screenshots, live_view, watching;
     Tuning tune;
-    int binding,listen;
+    int binding,listen,pause_guide;
 } Ui;
 
 typedef struct {

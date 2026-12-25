@@ -246,6 +246,10 @@ static std::shared_ptr<gx::Batch> latest(bool &midpoint) {
     if (feed.pending) {
         // TexData IDs are monotonic. Earlier creations remain valid through
         // this draw, then the renderer releases all dead IDs in submit().
+        // A binding change can replace an existing prompt without retiring
+        // its ID. Never upload an older, coalesced version over the new one.
+        if (!feed.changes.empty())
+            for (const auto &t:feed.pending->new_textures) feed.changes.erase(t->id);
         for (auto &[id,t]:feed.changes) {
             if (t) feed.pending->new_textures.push_back(std::move(t));
             else feed.pending->dead_textures.push_back(id);
@@ -351,13 +355,16 @@ void guest_tuning(const Tuning *t) {
     tuning::hud.store(t->hud_scale|(t->hud_x<<8)|(t->hud_y<<16),std::memory_order_relaxed);
 }
 
+int guest_pause_guide(void) {
+    return tuning::pause_guide.load(std::memory_order_relaxed);
+}
+
 void guest_set_pads(const AppPad pads[4]) {
     const unsigned ports=net_ports();
     const unsigned tuning=controls.load(std::memory_order_relaxed);
     // The player-count screen reserves Triangle for Online Play. Keep
     // navigation available even when a driving action uses that button.
-    const uint64_t mapping=::tuning::driving.load(std::memory_order_relaxed) ?
-                           ::tuning::bindings.load(std::memory_order_relaxed) : 0;
+    const uint64_t mapping=::tuning::current_bindings();
     for (unsigned i = 0; i < 4; ++i) {
         PadState p=game_pad(pads[i],tuning&255,tuning>>8,mapping);
         if (ports) {

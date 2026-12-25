@@ -4,6 +4,10 @@
 enum { BIND_COUNT=12 };
 /* DualSense bit positions. The port controls themselves remain on raw input. */
 static const unsigned char default_keys[BIND_COUNT]={14,13,15,12,11,8,9,3,4,5,6,7};
+static inline unsigned bound_key(uint64_t word,unsigned action) {
+    unsigned key=(word>>(4*action))&15;
+    return key ? key : default_keys[action];
+}
 typedef struct {
     unsigned char keys[BIND_COUNT];
     int swap_sticks,right_dead,trigger;

@@ -30,8 +30,10 @@ Press the new button or cancel with the touchpad. Occupied buttons swap
 assignments. Default layout restores the original buttons, stick tuning
 and trigger threshold. You can also swap sticks, adjust the right stick
 dead zone and change the trigger activation threshold. The port and online
-menus retain their navigation controls. Original in-game button artwork
-continues to show the default DualSense layout.
+menus retain their navigation controls. Race prompts, the pause diagram
+and its guide lines follow the active assignments, including swapped
+sticks. With custom controls a legend below the pause menu shows the
+actual pause, select, up and down buttons.
 
 **Audio** adjusts music, engine loops and other sounds before master
 volume. **View** changes the driving camera's field of view and distance

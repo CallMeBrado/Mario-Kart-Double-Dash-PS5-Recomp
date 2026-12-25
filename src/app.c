@@ -407,7 +407,7 @@ static void save_frame(const uint32_t *pixels,int stride,const char *name) {
         if (capture && gl_display_capture(capture,1920,0)) {
             // The GL readback contains just the game. Include the online
             // panel in requested local captures as it appears on screen.
-            if (app.ui.open) ui_draw(&app.ui,capture,1920,&app.stats);
+            if (app.ui.open || app.ui.pause_guide) ui_draw(&app.ui,capture,1920,&app.stats);
             else {
                 const OnlineView *view=online_view();
                 const NetTag *tags=view->phase==NET_RACE ? net_display_tags(view->seed) : NULL;
@@ -587,6 +587,7 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
             filters ? 2 : app.ui.anti_aliasing,filters ? 2 : app.ui.sharpness);
         if (!app.ui.gpu) picture_apply(app.ui.picture,dst,stride,app.stats.layout!=FRAME_STANDARD);
         vi = guest_retraces();
+        app.ui.pause_guide=guest_pause_guide();
         gx = guest_presented();
         interp = guest_interpolated();
         if (app.menu.active) menu_progress(dst,stride,now,vi,gx,interp);

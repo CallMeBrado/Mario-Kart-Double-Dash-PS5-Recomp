@@ -31,6 +31,7 @@ void guest_set_pads(const AppPad pads[4]);
 /* Zero means software, otherwise the highest OpenGL anisotropy factor. */
 int guest_options(int volume,int dead_zone,int sensitivity,int interpolate,int anisotropy);
 void guest_tuning(const Tuning *settings);
+int guest_pause_guide(void);
 #ifdef __PROSPERO__
 /* Called on the UI thread only after a successful boot. */
 int ps5_capture_pad(int captured);

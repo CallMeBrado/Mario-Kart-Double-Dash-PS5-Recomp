@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "prompts.h"
+#include "tuning.h"
 #include "gx/render.h"
 #include <cmath>
 #include <cstring>
@@ -20,14 +21,14 @@ class Guides {
                 (base+4)*gx::packed_stride(gx::draw_ntex(s))<=int64_t(b.packed.size())));
     }
 
-    static void route(gx::Batch &b,const gx::Cmd *cmd,bool coop) {
+    static void route(gx::Batch &b,const gx::Cmd *cmd,bool coop,uint64_t map) {
         // Work in the diagram's original coordinate system. The pad quad
         // provides both axes, including the pause menu's animated transform.
         const auto *v=b.verts.data()+cmd->vfirst;
         auto segment=[&](float x,float y,float u,float w) {
             const auto &c=*++cmd;
             const unsigned stride=gx::packed_stride(gx::draw_ntex(b.states[c.state]));
-            const float dx=u-x,dy=w-y,r=1.f/std::sqrt(dx*dx+dy*dy);
+            const float dx=u-x,dy=w-y,r=1.f/std::sqrt(std::max(1.f,dx*dx+dy*dy));
             for (int i=0;i<4;++i) {
                 // Only the top half of the 8x8 strip is opaque. Overlap
                 // adjacent ends by one pixel to keep the elbows closed.
@@ -44,34 +45,40 @@ class Guides {
                 }
             }
         };
-        // L2 and R2 sit behind the bumpers at the top of the diagram.
-        if (coop) segment(201,128,251,128);
+        // Centers in the existing 167 x 122 DualSense pane. Keep the
+        // animated panel endpoints and split long leaders into elbows.
+        struct Pin { float x,y; };
+        constexpr Pin pins[]={{},{275,184},{327,184},{342,140},
+            {251,151},{260,161},{251,171},{242,161},{251,128},{347,128},
+            {247,134},{356,133},{350,148},{362,161},{350,174},{338,161}};
+        auto pin=[&](int action) { return pins[bound_key(map,action)]; };
+        auto left=pin(5),right=pin(6),swap=pin(4),item=pin(3),other=pin(2);
+        auto brake=pin(1),gas=pin(0),stick=pins[map&(1ull<<62) ? 2 : 1];
+        if (coop) segment(201,128,left.x,left.y);
         else {
-            segment(201,114,237,114);
-            segment(237,114,251,128);
+            segment(201,114,left.x-14,114);
+            segment(left.x-14,114,left.x,left.y);
         }
         const int top=coop ? 121 : 104;
-        segment(201,top,322,top);
-        segment(322,top,347,128);
-        segment(201,coop?205:199,275,182);
-        // Approach R1 from the outside so it stays distinct from R2.
-        segment(356,133,368,133);
-        segment(368,133,376,125);
+        segment(201,top,right.x-25,top);
+        segment(right.x-25,top,right.x,right.y);
+        segment(201,coop?205:199,stick.x,stick.y);
+        segment(swap.x,swap.y,swap.x+10,swap.y);
+        segment(swap.x+10,swap.y,376,125);
         segment(376,125,coop?376:407,coop?110:72);
-        // Triangle and Square share the item panel.
-        segment(355,146,375,141);
+        segment(item.x,item.y,375,141);
         segment(375,141,406,126);
-        segment(343,157,375,150);
+        segment(other.x,other.y,375,150);
         segment(375,150,406,137);
-        // Route Circle between Square and Cross to reach the bottom panel.
-        segment(358,160,349,160);
-        segment(349,160,342,167);
-        segment(342,167,342,coop?274:260);
-        segment(353,173,coop?407:415,coop?208:235);
+        segment(brake.x,brake.y,brake.x-8,brake.y+7);
+        segment(brake.x-8,brake.y+7,342,199);
+        segment(342,199,342,coop?274:260);
+        segment(gas.x,gas.y,coop?407:415,coop?208:235);
     }
 
 public:
-    void apply(gx::Batch &b) {
+    bool apply(gx::Batch &b,uint64_t map) {
+        bool shown=false;
         for (const auto &t:b.new_textures) {
             if (pad==t->id) pad=0;
             if (line==t->id) line=0;
@@ -85,12 +92,16 @@ public:
             size_t next=i+1;
             while (next<b.cmds.size() && quad(b,b.cmds[next],line)) ++next;
             const size_t n=next-i-1;
-            if (n==15 || n==16) route(b,&b.cmds[i],n==15);
+            if (n==15 || n==16) {
+                route(b,&b.cmds[i],n==15,map);
+                shown=true;
+            }
         }
         for (auto id:b.dead_textures) {
             if (id==pad) pad=0;
             if (id==line) line=0;
         }
+        return shown;
     }
 };
 }

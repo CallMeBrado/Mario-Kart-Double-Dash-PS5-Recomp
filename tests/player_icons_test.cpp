@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "player_icons.h"
 #include "prompts.h"
+#include "tuning.h"
+#include "tuning_runtime.h"
 #include "gx/render.h"
 #include <cassert>
+#include <cmath>
 #include <cstring>
 
 namespace gx { Batch::~Batch()=default; }
@@ -41,6 +44,42 @@ static void buttons() {
     assert(t[3]->levels[0][t[3]->width/2+t[3]->width*t[3]->height/2]!=0);
 }
 
+static void rebound() {
+    Tuning t{};
+    std::memcpy(t.keys,default_keys,sizeof t.keys);
+    gx::Batch b;
+    b.new_textures={sprite(110,32,32,0xd9bf097d38c295b5ULL),
+                    sprite(111,32,32,0xaad5c47d89e3fd81ULL),
+                    sprite(112,32,32,0x96226dd7b9b749cdULL)};
+    tuning::driving=true;
+    tuning::bindings=control_word(&t);
+    player_icons::apply(b);
+    const auto cross=b.new_textures[0]->levels[0],circle=b.new_textures[1]->levels[0],
+               stick=b.new_textures[2]->levels[0];
+    b.new_textures.clear();
+    std::swap(t.keys[0],t.keys[1]);
+    t.swap_sticks=1;
+    tuning::bindings=control_word(&t);
+    player_icons::apply(b);
+    unsigned seen=0;
+    for (const auto &tx:b.new_textures) {
+        if (tx->id==110) {assert(tx->levels[0]==circle); seen|=1;}
+        if (tx->id==111) {assert(tx->levels[0]==cross); seen|=2;}
+        if (tx->id==112) {assert(tx->levels[0]!=stick); seen|=4;}
+    }
+    assert(seen==7);
+    b.new_textures.clear();
+    player_icons::apply(b);
+    assert(b.new_textures.empty());
+    b.dead_textures={110,111,112};
+    player_icons::apply(b);
+    tuning::driving=false;
+    tuning::bindings=0;
+    b.dead_textures.clear();
+    player_icons::apply(b);
+    for (const auto &tx:b.new_textures) assert(tx->id<110 || tx->id>112);
+}
+
 static void diagram(unsigned lines) {
     gx::Batch b;
     auto pad=sprite(7,176,128,0xa3b625e5d8f95423ULL);
@@ -72,6 +111,7 @@ static void diagram(unsigned lines) {
     player_icons::apply(b);
     assert(b.new_textures.front()!=pad);
     const bool valid=lines==15 || lines==16;
+    assert(tuning::pause_guide.load()==valid);
     auto *p=b.verts[4].pos;
     auto *gpu=b.packed.data()+6*stride;
     assert((p[0]<0)==valid && std::memcmp(p,gpu,8)==0);
@@ -79,12 +119,29 @@ static void diagram(unsigned lines) {
     b.new_textures.clear();
     b.verts[1].pos[0]=334;
     float x=p[0];
-    b.dead_textures={7,8};
     player_icons::apply(b);
     assert(p[0]==2*x && std::memcmp(p,gpu,8)==0);
+    if (valid) {
+        float old=b.verts[5].pos[0];
+        Tuning t{};
+        std::memcpy(t.keys,default_keys,sizeof t.keys);
+        std::swap(t.keys[5],t.keys[6]);
+        t.swap_sticks=1;
+        tuning::bindings=control_word(&t);
+        player_icons::apply(b);
+        assert(b.verts[5].pos[0]>old && tuning::current_bindings()==control_word(&t));
+        for (unsigned i=4;i<b.verts.size();i++) {
+            auto *pos=b.verts[i].pos;
+            assert(std::isfinite(pos[0]) && std::isfinite(pos[1]));
+            assert(!std::memcmp(pos,b.packed.data()+(i+2)*stride,8));
+        }
+    }
+    b.dead_textures={7,8};
+    player_icons::apply(b);
     p[0]=0;
     player_icons::apply(b);
-    assert(!p[0]);
+    assert(!p[0] && !tuning::pause_guide.load() && !tuning::current_bindings());
+    tuning::bindings=0;
 }
 
 static void dialogs() {
@@ -104,6 +161,7 @@ static void dialogs() {
 
 int main() {
     buttons();
+    rebound();
     dialogs();
     for (unsigned n:{14,15,16,17}) diagram(n);
     gx::Batch batch;

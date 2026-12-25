@@ -39,7 +39,7 @@ inline PadState game_pad(AppPad p, int dead_zone=15, int sensitivity=100,uint64_
         if (p.r2) raw=(raw&~0x200u)|(p.r2>=threshold ? 0x200u : 0);
         p.buttons=0;
         for (int i=0;i<BIND_COUNT;i++)
-            if (raw & (1u<<((binding>>(4*i))&15))) p.buttons|=1u<<default_keys[i];
+            if (raw & (1u<<bound_key(binding,i))) p.buttons|=1u<<default_keys[i];
         const unsigned l=(binding>>20)&15,r=(binding>>24)&15;
         const unsigned lt=p.l2,rt=p.r2;
         p.l2=l==8 ? lt : l==9 ? rt : (p.buttons&0x100 ? 255 : 0);

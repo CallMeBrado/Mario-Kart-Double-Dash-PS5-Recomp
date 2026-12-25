@@ -690,6 +690,17 @@ UiPanels ui_draw(const Ui *ui, uint32_t *pixels, int stride, const UiStats *stat
     UiPanels panels = {0};
     Canvas c = {pixels, stride};
     if (ui->open) panels.rects[panels.count++] = menu(c, ui, stats);
+    else if (ui->pause_guide && (memcmp(ui->tune.keys,default_keys,BIND_COUNT) || ui->tune.swap_sticks)) {
+        char line[120];
+        const unsigned char *keys=ui->tune.keys;
+        snprintf(line,sizeof line,"Pause   %s      /      Select   %s      /      Navigate   %s  +  %s",
+                 physical[keys[7]],physical[keys[0]],physical[keys[8]],physical[keys[10]]);
+        int width=ui_label_width(22,line)+48;
+        UiRect r={(WIDTH-width)/2,1033,width,39};
+        panels.rects[panels.count++]=r;
+        fill(c,r.x,r.y,r.w,r.h,0xff06173f);
+        center(c,WIDTH/2,r.y+27,22,white,line);
+    }
     float rendered = ui_rendered_fps(stats);
     if (ui->show_fps && rendered>0.f) {
         char fps[11];

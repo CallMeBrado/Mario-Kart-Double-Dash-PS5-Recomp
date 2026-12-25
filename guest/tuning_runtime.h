@@ -7,6 +7,11 @@ namespace tuning {
 inline std::atomic<uint64_t> bindings{};
 inline std::atomic<unsigned> sound{0x646464},camera{0x6464},hud{0x323264};
 inline std::atomic<bool> driving{};
+inline std::atomic<bool> pause_guide{};
+inline uint64_t current_bindings() {
+    return driving.load(std::memory_order_relaxed) || pause_guide.load(std::memory_order_relaxed)
+           ? bindings.load(std::memory_order_relaxed) : 0;
+}
 
 inline unsigned channel(unsigned format,unsigned base,bool loop) {
     // US GM4E01: the streamed stereo ring and bgm_0.aw instrument bank

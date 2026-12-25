@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "prompts.h"
 #include "prompt_lines.h"
+#include "tuning_runtime.h"
 #include "gx/render.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <initializer_list>
+#include <unordered_map>
 
 namespace prompts {
 namespace {
@@ -18,7 +20,13 @@ void replace(uint8_t *p, const char (&from)[N], const char (&to)[M]) {
     std::memset(p+M,0,N-M);
 }
 
-enum Key { Cross, Circle, Square, Triangle, L2, R2, LeftStick, R1, Title, Lan };
+enum Key { Cross, Circle, Square, Triangle, R1, L2, R2, LeftStick, Title, Lan,
+           L1, L3, R3, Options, Up, Right, Down, Left, RightStick };
+Key mapped(Key original,uint64_t word) {
+    static constexpr Key keys[]={Cross,L3,R3,Options,Up,Right,Down,Left,L2,R2,L1,R1,Triangle,Circle,Cross,Square};
+    if (original==LeftStick) return word&(1ULL<<62) ? RightStick : LeftStick;
+    return original<=R2 ? keys[bound_key(word,unsigned(original))] : original;
+}
 struct Sprite { uint64_t hash; unsigned w,h; Key key; };
 // Content IDs are shared by the different character, map and course menus.
 // Match the game's decoded art, never a texture slot or an arbitrary letter.
@@ -64,11 +72,19 @@ float marking(Key key,float x,float y) {
     case Square: return std::abs(std::max(u,v)-6.4f)-1.45f;
     case Triangle: return stroke(u,y,{{0,-8},{8,6},{0,6}})-1.45f;
     case LeftStick: return stroke(x,y,{{-3,-6},{-3,6},{4,6}})-1.65f;
-    case L2: case R2: case R1: {
-        float letter=key==L2 ? stroke(x,y,{{-7,-5.5f},{-7,5.5f},{-1,5.5f}}) :
+    case RightStick: return stroke(x,y,{{-4,6},{-4,-6},{2,-6},{5,-3},{5,0},{2,2},{-4,2},{0,2},{5,6}})-1.5f;
+    case Up: case Down: case Left: case Right: {
+        if (key==Left || key==Right) std::swap(x,y);
+        if (key==Down || key==Right) y=-y;
+        return std::min(segment(x,y,{0,-7},{0,7}),segment(std::abs(x),y,{0,-7},{6,-1}))-1.6f;
+    }
+    case Options: return std::max(u-7.f,std::min(v,std::abs(v-5.f))-1.2f);
+    case L1: case L3: case R3: case L2: case R2: case R1: {
+        float letter=key==L2 || key==L1 || key==L3 ? stroke(x,y,{{-7,-5.5f},{-7,5.5f},{-1,5.5f}}) :
             stroke(x,y,{{-8,5.5f},{-8,-5.5f},{-3,-5.5f},{-1,-3.5f},{-1,-1},
                         {-3,1},{-8,1},{-5,1},{-1,5.5f}});
-        float digit=key==R1 ? stroke(x,y,{{3,-3},{6,-5.5f},{6,5.5f}}) :
+        float digit=key==R1 || key==L1 ? stroke(x,y,{{3,-3},{6,-5.5f},{6,5.5f}}) :
+            key==L3 || key==R3 ? stroke(x,y,{{3,-5.5f},{8,-5.5f},{9,-3},{7,0},{4,0},{7,0},{9,3},{8,5.5f},{3,5.5f}}) :
             stroke(x,y,{{2.5f,-4},{4,-5.5f},{7,-5.5f},{9,-3.5f},{9,-2},
                         {2.5f,4},{2.5f,5.5f},{9,5.5f}});
         return std::min(letter,digit)-1.35f;
@@ -83,7 +99,7 @@ uint32_t gray(float value,float alpha) {
 
 uint32_t button(Key key,float x,float y,float scale) {
     float d=length(x,y)-15.75f;
-    if (key==L2 || key==R2 || key==R1) {
+    if (key==L2 || key==R2 || key==R1 || key==L1) {
         float u=std::abs(x)-10.5f,v=std::abs(y)-6;
         d=length(std::max(0.f,u),std::max(0.f,v))+std::min(0.f,std::max(u,v))-5.25f;
     }
@@ -142,7 +158,7 @@ void title(gx::TexData &out,int scale) {
     s(393);
 }
 
-void render(const gx::TexData &src,gx::TexData &out,Key key,int scale) {
+void render(const gx::TexData &src,gx::TexData &out,Key original,Key key,int scale) {
     // LAN has a single baked instruction. Keep its original PRESS and TO
     // ENTER lettering on either side of the new Cross icon.
     if (key==Lan) scale=1;
@@ -150,7 +166,7 @@ void render(const gx::TexData &src,gx::TexData &out,Key key,int scale) {
     out.height=src.height*scale;
     auto &pixels=out.levels.emplace_back(out.width*out.height);
     if (key==Title) return title(out,scale);
-    const float size=scale*(key==R1 ? 1.4f : key==Lan ? 1.45f : 1.f);
+    const float size=scale*(original==R1 ? 1.4f : key==Lan ? 1.45f : 1.f);
     for (unsigned y=0;y<out.height;++y) for (unsigned x=0;x<out.width;++x) {
         auto &pixel=pixels[y*out.width+x];
         if (key==Lan && (x<256 || x>=304)) {
@@ -185,16 +201,43 @@ bool is_button(const gx::TexData &t) {
 void apply(gx::Batch &batch,int height) {
     // Only the receiver (or the synchronous fallback) consumes batches.
     static Guides guides;
-    guides.apply(batch);
-    for (auto &tex:batch.new_textures) for (const auto &s:sprites) {
-        if (tex->hash!=s.hash || tex->width!=s.w || tex->height!=s.h) continue;
-        if (tex->levels.empty() || tex->levels.front().size()!=s.w*s.h) break;
+    const auto word=tuning::bindings.load(std::memory_order_relaxed);
+    const bool guide=guides.apply(batch,word);
+    tuning::pause_guide.store(guide,std::memory_order_relaxed);
+    const auto active=guide || tuning::driving.load(std::memory_order_relaxed) ? word : 0;
+    struct Cached { const Sprite *sprite; Key face; };
+    static std::unordered_map<uint32_t,Cached> live;
+    static uint64_t previous;
+    auto redraw=[&](const gx::TexData &source,Key original,Key face) {
         auto out=std::make_shared<gx::TexData>();
-        out->id=tex->id;
-        out->hash=tex->hash;
-        render(*tex,*out,s.key,std::clamp((height+447)/448,2,5));
-        tex=std::move(out);
-        break;
+        out->id=source.id;
+        out->hash=source.hash;
+        render(source,*out,original,face,std::clamp((height+447)/448,2,5));
+        return out;
+    };
+    for (auto &tex:batch.new_textures) {
+        live.erase(tex->id);
+        for (const auto &s:sprites) {
+            if (tex->hash!=s.hash || tex->width!=s.w || tex->height!=s.h) continue;
+            if (tex->levels.empty() || tex->levels.front().size()!=s.w*s.h) break;
+            const Key face=mapped(s.key,active);
+            if (s.key<=LeftStick) live[tex->id]={&s,face};
+            tex=redraw(*tex,s.key,face);
+            break;
+        }
     }
+    // GX retains an ID across settings changes and across scenes. Replace
+    // just the affected faces in the receiver's texture stream.
+    if (active!=previous) for (auto &[id,entry]:live) {
+        const Sprite &s=*entry.sprite;
+        Key face=mapped(s.key,active);
+        if (entry.face==face) continue;
+        gx::TexData src{};
+        src.id=id; src.hash=s.hash; src.width=s.w; src.height=s.h;
+        batch.new_textures.push_back(redraw(src,s.key,face));
+        entry.face=face;
+    }
+    previous=active;
+    for (auto id:batch.dead_textures) live.erase(id);
 }
 }
