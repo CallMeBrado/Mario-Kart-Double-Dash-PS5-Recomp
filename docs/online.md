@@ -229,16 +229,20 @@ all consoles end on the same update. The usual finish still ends the race
 sooner if only one kart remains. The countdown is independent of the
 60-second lobby timer. Battles end when a player meets the mode's goal.
 
-Before loading, empty seats are removed. After voting closes, a CPU takes
-over a disconnected player's team and kart. VS uses the game's computer
-driver. Battle bots chase the nearest rival or the Shine and try to evade
-pursuers while carrying it. A match can continue with one human player.
+Before loading, empty seats are removed. Once the first human reaches
+the starting grid, the relay waits eight seconds for the other consoles.
+On the next server check, a CPU takes over any seat still loading.
+Disconnects after voting also hand the player's team and kart to a CPU.
+VS uses the game's computer driver. Battle bots chase the nearest rival
+or the Shine and try to evade pursuers while carrying it. A match can
+continue with one human player.
 A relay outage or a detected simulation mismatch ends online
 play. A clean disconnect triggers immediate CPU takeover. On a short
 interruption, the relay holds the player's last controls for up to six
 ticks, then lets the kart coast. After 1.15 seconds without controller samples,
 the relay assigns that seat to a CPU on the next tick. All consoles use
-the same cutover tick. The disconnected player must join another match.
+the same cutover tick. Private rooms let the player reconnect between
+rounds. In public matchmaking, the player must join another match.
 
 The relay waits for all remaining clients to agree on the winner. VS and
 battles share the same level and XP. Each connected player earns 25 XP and

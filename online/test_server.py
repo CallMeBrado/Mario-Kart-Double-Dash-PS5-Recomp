@@ -4,11 +4,13 @@ import asyncio
 import secrets
 import sqlite3
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from server import HOLD_TICKS, MAX_AHEAD, MAX_RESERVE, STALL_SECONDS, Invalid, Player, Relay, selected_team
+from server import (GRID_WAIT_SECONDS, HOLD_TICKS, MAX_AHEAD, MAX_RESERVE,
+                    STALL_SECONDS, Invalid, Player, Relay, selected_team)
 
 
 class BufferTest(unittest.TestCase):
@@ -578,6 +580,49 @@ class MatchTest(unittest.IsolatedAsyncioTestCase):
             self.send(p, f"PAD 0 {10+i}")
         for p in (a, c):
             self.assertEqual(await self.read(p), "FRAME 0 10 0 12")
+
+    async def test_silent_loaders_replaced_before_grid_timeout(self):
+        (a, b, c, d), seed = await self.loading(4)
+        room, = self.relay.rooms
+        self.assertFalse(room.grid_deadline)
+        self.send(a, "READY")
+        await self.until(lambda: room.players[0].ready)
+        limit = room.grid_deadline
+        self.assertGreater(limit, time.monotonic())
+        self.assertLessEqual(limit, time.monotonic() + GRID_WAIT_SECONDS)
+        self.assertLess(GRID_WAIT_SECONDS + 1, 10)
+        self.send(a, "READY")
+        self.send(c, "READY")
+        await self.until(lambda: room.players[2].ready)
+        self.assertEqual(limit, room.grid_deadline)
+        room.heartbeat()
+        self.assertEqual(room.phase, 3)
+        for p in (a, b, c, d):
+            await self.state(p, 3)
+        room.grid_deadline = time.monotonic() - .01
+        room.heartbeat()
+        for p in (a, c):
+            self.assertEqual(await self.read(p), "BOT 0 1")
+            self.assertEqual(await self.read(p), "BOT 0 3")
+            self.assertEqual((await self.state(p, 4))[6:8], seed)
+            self.send(p, "PAD 0 42")
+        for p in (a, c):
+            self.assertEqual(await self.read(p), "FRAME 0 42 0 42 0")
+
+    async def test_ready_player_leaves_before_other_players_load(self):
+        (a, b, c), _ = await self.loading(3)
+        room, = self.relay.rooms
+        self.send(a, "READY")
+        await self.until(lambda: room.grid_deadline)
+        a[1].close()
+        await self.until(lambda: room.players[0].cpu)
+        self.assertFalse(room.grid_deadline)
+        for p in (b, c):
+            self.assertEqual(await self.read(p), "BOT 0 0")
+            await self.state(p, 3)
+            self.send(p, "READY")
+        for p in (b, c):
+            await self.state(p, 4)
 
     async def test_pending_inputs_replaced(self):
         a, b, c = await self.race(3)

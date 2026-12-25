@@ -22,6 +22,9 @@ MAX_CLIENTS = 128
 MAX_AHEAD = 8
 MAX_XP = 9999
 STALL_SECONDS = 1.15
+# A ready client waits 10 seconds. Leave room for a one-second heartbeat
+# and delivery of the roster and race start.
+GRID_WAIT_SECONDS = 8
 TICK_SECONDS = 1.0 / 59.94
 GRID_GRACE = 0.15
 HISTORY = 96
@@ -472,21 +475,29 @@ class Room:
             if self.cup:
                 self.review.event(0, "Grand Prix", None, f"Cup {self.cup}, race {self.round}/{self.rounds}")
         self.phase = LOAD
+        self.grid_deadline = 0
         self.deadline = time.monotonic() + 120
 
     def start_if_ready(self):
-        if all(p.ready for p in self.players):
-            self.phase = RACE
-            now = time.monotonic()
-            self.deadline = now + 10
-            if self.protocol == 7:
-                for p in self.players:
-                    p.last_input = now
-                # READY can precede delivery of the start message by a
-                # full round trip. Prime each seat before starting the
-                # clock, with a bounded fallback if a client disappears.
-                self.next_frame = now + GRID_GRACE
-                self.timer = asyncio.get_running_loop().call_later(GRID_GRACE, self.advance)
+        if not all(p.ready for p in self.players):
+            # Pre-filled CPU seats must not start a timer before a human
+            # reaches the grid. A retry must not extend another peer's wait.
+            if not any(p.ready and not p.cpu for p in self.players):
+                self.grid_deadline = 0
+            elif not self.grid_deadline:
+                self.grid_deadline = time.monotonic() + GRID_WAIT_SECONDS
+            return
+        self.phase = RACE
+        now = time.monotonic()
+        self.deadline = now + 10
+        if self.protocol == 7:
+            for p in self.players:
+                p.last_input = now
+            # READY can precede delivery of the start message by a
+            # full round trip. Prime each seat before starting the
+            # clock, with a bounded fallback if a client disappears.
+            self.next_frame = now + GRID_GRACE
+            self.timer = asyncio.get_running_loop().call_later(GRID_GRACE, self.advance)
 
     def advance(self):
         # Deadlines are relative to the previous target, not the arrival
@@ -516,6 +527,13 @@ class Room:
 
     def heartbeat(self):
         now = time.monotonic()
+        if self.phase == LOAD and self.grid_deadline and now >= self.grid_deadline:
+            stalled = [p for p in self.players if not p.ready]
+            if self.review:
+                for p in stalled:
+                    self.review.event(0, "Loading timeout", self.players.index(p))
+            self.replace(stalled)
+            return
         if self.managed and self.phase==VOTE:
             self.expire()
             for peer in self.players:
