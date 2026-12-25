@@ -132,6 +132,27 @@ int main(int argc,char **argv)
     assert(changed(&battle,1130,200,235,72));
     battle.population=-2;
     assert(changed(&battle,1130,200,235,72));
+    OnlineView mine=view;
+    mine.phase=NET_MODE;
+    mine.cursor=4;
+    assert(changed(&mine,70,846,540,68));
+    draw(&mine,out,"modes-stats");
+    mine.phase=NET_MY_STATS;
+    mine.players[0].level=0;
+    draw(&mine,out,"stats-loading");
+    strcpy(mine.error,"Could not load your stats. Check your connection and try again.");
+    assert(changed(&mine,460,570,520,60));
+    draw(&mine,out,"stats-error");
+    mine.error[0]=0;
+    mine.players[0].level=8;
+    draw(&mine,out,"stats-empty");
+    mine.careers[0]=(Career){.played={24,10,5,6},.wins={16,8,2,1},
+                              .miles100=8475,.seconds=7899,.streak=3,.best=7};
+    assert(changed(&mine,89,429,214,103));
+    draw(&mine,out,"my-stats");
+    mine.players[0].level=100;
+    mine.players[0].xp=9999;
+    assert(changed(&mine,574,374,174,9));
     OnlineView room=view;
     room.phase=NET_CODE;
     room.room=ROOM_JOIN;
@@ -312,7 +333,7 @@ int main(int argc,char **argv)
     draw(&view,out,"error");
     /* Check bounded fields even if a caller supplies an invalid snapshot. */
     memset(&view,255,sizeof view);
-    for (unsigned i=NET_SEARCH;i<=NET_CODE;++i) {
+    for (unsigned i=NET_SEARCH;i<=NET_MY_STATS;++i) {
         view.phase=i;
         draw(&view,NULL,NULL);
     }

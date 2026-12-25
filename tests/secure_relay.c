@@ -100,6 +100,11 @@ int main(int argc,char **argv)
         wait_for(NET_RESULTS);
         assert(view.winner==0 && !view.cpu_mask && net_ticks()==32);
         for (unsigned i=0;i<8;i++) assert(view.players[i].xp==(i ? 25 : 50));
+        unsigned winner=view.seat==view.winner;
+        assert(net_my_stats(&p));
+        wait_for(NET_MY_STATS);
+        assert(!view.count && !net_ports() && view.players[0].xp==(winner ? 50 : 25));
+        assert(view.careers[0].played[0]==1 && view.careers[0].wins[0]==winner);
     }
     net_close();
     return 0;

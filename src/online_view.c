@@ -98,7 +98,7 @@ static void racer_banner(Surface s,const OnlineView *v)
     if (!name[0]) strcpy(name,"Racer");
     if (v->last_level)
         snprintf(progress,sizeof progress,"Last seen   Lv. %u   %u XP",v->last_level,v->last_xp);
-    else strcpy(progress,"XP updates when you join");
+    else strcpy(progress,"View XP in My Stats");
 
     panel(s,940,49,481,94,ink);
     panel(s,940,49,7,94,sky);
@@ -156,7 +156,8 @@ static void header(Surface s,const OnlineView *v)
         racer_banner(s,v);
     else {
         panel(s,1080,62,345,70,ink);
-        const char *title=v->room && (v->phase==NET_ERROR || v->phase==NET_CONNECT)
+        const char *title=v->phase==NET_MY_STATS ? "My Stats" :
+                         v->room && (v->phase==NET_ERROR || v->phase==NET_CONNECT)
                         ? "Private room" : mode_name(v->mode);
         centered(s,1250,110,fit(title,38,318),white,title);
     }
@@ -198,10 +199,20 @@ static void footer(Surface s,const OnlineView *v)
     int picking=phase>=NET_DRIVER && phase<=NET_MODE;
     box(s,0,928,W,3,sky);
     box(s,0,931,W,108,navy);
+    if (phase==NET_MY_STATS) {
+        if (v->players[0].level || v->error[0]) {
+            button(s,94,985,CROSS);
+            text(s,135,995,29,white,v->error[0] ? "Try again" : "Refresh");
+        }
+        button(s,1170,985,CIRCLE); text(s,1211,995,29,white,"Back");
+        return;
+    }
     if (phase==NET_MODE) {
         button(s,82,985,DPAD); text(s,123,995,27,white,"Choose");
-        button(s,306,985,CROSS); text(s,347,995,27,white,"Public");
-        button(s,516,985,SQUARE); text(s,557,995,27,white,"Create room");
+        button(s,306,985,CROSS); text(s,347,995,27,white,v->cursor>=4 ? "View stats" : "Public");
+        if (v->cursor<4) {
+            button(s,516,985,SQUARE); text(s,557,995,27,white,"Create room");
+        }
         button(s,840,985,TRIANGLE); text(s,881,995,27,white,"Join by code");
         button(s,1215,985,CIRCLE); text(s,1256,995,27,white,"Back");
         return;
@@ -340,20 +351,22 @@ static void team_summary(Surface s,RaceTeam t,int step)
     text(s,889,253,39,white,"Your team");
     for (int i=0;i<3;i++) {
         int active=step==i, y=302+181*i;
+        // Backing out midway through selection can leave an incompatible kart.
+        int picked=step>=i && !(step==3 && i==2 && !valid_team(t));
         unsigned id=picks[i];
         uint32_t accent=active ? gold : step>i ? sky : 0xff345a94;
         panel(s,885,y,467,162,accent);
         panel(s,889,y+4,459,154,navy);
         dot(s,972,y+81,66,ink);
-        if (step>=i) icon(s,972,y+81,108,id,i==2,0);
+        if (picked) icon(s,972,y+81,108,id,i==2,0);
         else centered(s,972,y+98,52,0xff6186c8,"?");
         text(s,1066,y+46,23,accent,roles[i]);
-        if (step>=i) {
+        if (picked) {
             const char *name=team_name(id,i==2);
             text(s,1066,y+94,fit(name,34,257),white,name);
             const char *kind=i==2 ? weight(id==PARADE_KART ? 3 : kart_weight(id)) : weight(driver_weight(id));
             text(s,1066,y+130,23,ice,kind);
-        } else text(s,1066,y+99,26,ice,"Up next");
+        } else text(s,1066,y+99,26,ice,step==3 ? "Choose a kart" : "Up next");
     }
 }
 
@@ -463,7 +476,14 @@ static void mode_picker(Surface s,const OnlineView *v)
         mode_symbol(s,x+353,y+206,mode);
         centered(s,x+484,y+215,24,white,i ? "2 to 4 players" : "2 to 8 racers");
     }
-    centered(s,W/2,889,25,ice,"Choose a mode to play or host. Joining by code uses the host's mode.");
+    int stats=v->cursor>=4;
+    uint32_t fore=stats ? ink : white;
+    box(s,70,846,1300,68,stats ? white : 0xff217ddb);
+    box(s,74,850,1292,60,stats ? gold : navy);
+    for (int j=0;j<3;j++) box(s,103+j*13,883-j*9,9,12+j*9,stats ? ink : sky);
+    text(s,163,891,32,fore,"My Stats");
+    text(s,371,889,24,stats ? navy : ice,"Your online race and battle record");
+    chevron(s,1313,865,30,8,stats ? ink : sky);
 }
 
 static void code_picker(Surface s,const OnlineView *v)
@@ -658,12 +678,20 @@ static void player_card(Surface s,const OnlineView *v,unsigned seat)
     box(s,69,316,707,518,navy);
     box(s,69,316,707,94,0xff104696);
     dot(s,119,363,31,seats[seat]);
-    snprintf(summary,sizeof summary,"P%u",seat+1);
+    if (v->phase==NET_MY_STATS) strcpy(summary,"You");
+    else snprintf(summary,sizeof summary,"P%u",seat+1);
     centered(s,119,372,24,white,summary);
     text(s,167,360,fit(name,36,398),white,name);
     snprintf(summary,sizeof summary,"Lv. %u     %u XP",p->level,p->xp);
     text(s,167,391,21,ice,summary);
-    if (valid_team(p->team)) {
+    if (v->phase==NET_MY_STATS) {
+        unsigned progress=p->level>=100 ? 100 : p->xp%100;
+        if (p->level>=100) strcpy(summary,"Max level");
+        else snprintf(summary,sizeof summary,"%u XP to Lv. %u",100-progress,p->level+1);
+        centered(s,661,357,21,white,summary);
+        box(s,574,374,174,9,ink);
+        box(s,574,374,174*progress/100,9,gold);
+    } else if (valid_team(p->team)) {
         icon(s,603,362,52,p->team.front,0,0);
         icon(s,661,362,52,p->team.rear,0,0);
         icon(s,721,362,52,p->team.kart,1,0);
@@ -702,6 +730,22 @@ static void player_card(Surface s,const OnlineView *v,unsigned seat)
         int size=fit(summary,22,112);
         text(s,753-ui_label_width(size,summary),y,size,gold,summary);
     }
+}
+
+static void my_stats(Surface s,const OnlineView *v)
+{
+    if (!v->players[0].level) {
+        centered(s,W/2,536,42,white,v->error[0] ? "Stats unavailable" : "Loading your stats...");
+        if (v->error[0]) centered(s,W/2,610,28,ice,v->error);
+        return;
+    }
+    text(s,74,253,42,white,"Online record");
+    player_card(s,v,0);
+    team_summary(s,v->players[0].team,3);
+    unsigned played=0;
+    for (int i=0;i<4;i++) played+=v->careers[0].played[i];
+    centered(s,720,889,26,ice,played ? "Completed online matches only. Mileage is estimated." :
+             "Finish your first online race or battle to start your record.");
 }
 
 static void choices(Surface s,const OnlineView *v)
@@ -858,10 +902,11 @@ UiRect online_draw(const OnlineView *v,uint32_t *pixels,int stride)
         chevron(s,1339,188,30,8,gold);
         return (UiRect){LEFT+1040,172,348,64};
     }
-    if (v->phase==NET_OFF || v->phase==NET_RACE || v->phase>NET_CODE) return (UiRect){0};
+    if (v->phase==NET_OFF || v->phase==NET_RACE || v->phase>NET_MY_STATS) return (UiRect){0};
     header(s,v);
     if (v->phase==NET_ERROR) message(s,v);
     else if (v->phase==NET_MODE) mode_picker(s,v);
+    else if (v->phase==NET_MY_STATS) my_stats(s,v);
     else if (v->phase==NET_CODE) code_picker(s,v);
     else if (v->phase>=NET_DRIVER && v->phase<=NET_KART) picker(s,v);
     else {

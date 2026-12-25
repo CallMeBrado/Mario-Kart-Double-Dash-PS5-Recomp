@@ -24,6 +24,8 @@ static int foreground=1;
 static const char *account="Local Player-1";
 static unsigned reported,starts,roster_size=1,ballot;
 static int reject_code;
+static unsigned lookups,lookup_phase;
+static int reading;
 
 static int read_user(int32_t owner,char *name) {
     if (owner!=foreground) return 0;
@@ -40,8 +42,23 @@ int net_open(const NetProfile *profile,unsigned size) {
     ++opens;
     return 1;
 }
-void net_close(void) {}
+int net_my_stats(const NetProfile *p) {
+    assert(!strcmp(p->key,submitted.key));
+    lookups++;
+    reading=1;
+    return 1;
+}
+void net_close(void) { reading=0; }
 void net_poll(OnlineView *v) {
+    if (reading) {
+        v->phase=lookup_phase;
+        if (lookup_phase==NET_MY_STATS) {
+            v->players[0].level=4;
+            v->players[0].xp=375;
+            v->careers[0].played[2]=7;
+        }
+        return;
+    }
     assert(opens);
     if (reject_code) { v->phase=NET_ERROR; return; }
     v->phase=reported ? NET_VOTE : NET_CONNECT;
@@ -295,6 +312,33 @@ int main(void) {
     assert(v->phase==NET_CODE);
     tap(BACK); tap(OK);
     assert(v->phase==NET_DRIVER && v->room==ROOM_PUBLIC && !v->code[0]);
+    unsigned before=opens;
+    tap(BACK); tap(RIGHT); tap(DOWN); tap(DOWN);
+    assert(v->phase==NET_MODE && v->cursor==5);
+    tap(ORBIS_PAD_BUTTON_SQUARE);
+    assert(v->phase==NET_MODE && !lookups);
+    lookup_phase=NET_CONNECT;
+    tap(OK); tap(OK);
+    assert(v->phase==NET_MY_STATS && !v->players[0].level && lookups==1);
+    tap(BACK); assert(!reading && v->phase==NET_MODE && v->cursor==5);
+    tap(DOWN); assert(v->cursor==1);
+    tap(UP); tap(OK);
+    lookup_phase=NET_ERROR;
+    input(0);
+    assert(v->phase==NET_MY_STATS && v->error[0] && lookups==2);
+    lookup_phase=NET_MY_STATS;
+    tap(OK);
+    assert(!v->error[0] && v->last_xp==375 && v->players[0].level==4);
+    assert(v->careers[0].played[2]==7 && !v->count && v->drivers==drivers);
+    tap(OK); assert(lookups==4 && v->phase==NET_MY_STATS);
+    tap(BACK); tap(UP); assert(v->phase==NET_MODE && v->cursor==3);
+    tap(OK);
+    assert(v->phase==NET_DRIVER && v->mode==MODE_BOMB && opens==before);
+    start(); assert(v->last_xp==375 && v->last_level==4);
+    tap(BACK); tap(UP); tap(OK);
+    foreground=2;
+    input(0);
+    assert(v->phase==NET_ERROR && !reading && !v->careers[0].played[2] && !v->players[0].name[0]);
     online_stop();
     assert(!unlink(one) && !unlink(two));
     assert(!unlink("online-install.key"));

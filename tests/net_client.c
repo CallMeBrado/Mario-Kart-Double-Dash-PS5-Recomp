@@ -180,6 +180,17 @@ int main(int argc, char **argv)
     snprintf(profile.key, sizeof profile.key, "%032x", id);
     profile.mode = atoi(argv[4]);
     unsigned size = battle_mode(profile.mode) ? 4 : 8;
+    if (done==6) {
+        assert(net_my_stats(&profile));
+        wait_for(id ? NET_MY_STATS : NET_ERROR,0);
+        assert(!net_ports() && !net_ticks() && !view.room);
+        if (id) {
+            assert(view.players[0].xp==(id==8 ? 100 : 50));
+            assert(view.careers[0].played[0]==2 && view.careers[0].wins[0]==(id==8 ? 2 : 0));
+        } else assert(!view.players[0].level && !view.careers[0].played[0]);
+        net_close();
+        return 0;
+    }
     if (done==5) { rematch(&profile,id,size); return 0; }
     if (done==4) {
         int count=-1;

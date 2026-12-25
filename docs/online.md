@@ -10,6 +10,7 @@ one full-screen camera per console. Local split screen stays separate.
 At **How many players?** press **Triangle** to open Online Play.
 Select a mode with **Cross** for public matchmaking or **Square** to host.
 Press **Triangle** again to join a private room by code.
+Select **[My Stats](#player-stats)** below the four modes to see your own record.
 
 The green **online** count shows connected players across public and private
 lobbies and matches on the selected server. It excludes CPU karts and
@@ -74,8 +75,8 @@ game build for automatic returns.
    alias. **Square** swaps the starting driver and partner.
    **Circle** returns to kart selection.
    Press **Cross** on **Find a race** or **Find a battle** to enter matchmaking.
-   Before this step the menu only checks the server's player count. The
-   port remembers the last team
+   Before this step the menu checks the server's player count and only
+   requests your record if you open **My Stats**. The port remembers the last team
    in `profiles/<user>/online-team.txt` and rechecks it against the active
    save on each visit. The memory card is unchanged.
 3. Choose one of the four pictures with the D-pad or left stick. Cross casts or changes
@@ -116,6 +117,11 @@ Leaving before results forfeits the match's XP.
 The separate Grand Prix card and unlocks do not supply or store online XP.
 
 ## Player stats
+
+From **VS Race**, press **Up** once and **Cross** to open **My Stats**.
+This reads the signed-in user's record from the selected server without
+joining a room or counting you as an online player. Press **Cross** to
+refresh or retry a failed lookup. **Circle** returns to mode selection.
 
 On a public or private ballot, press **Square** or move right past the
 last map. Highlight a player with the D-pad or left stick and press
@@ -158,8 +164,8 @@ selection and joining, check the refreshed preview and press Cross again.
 Your online key stays the same when you change names. Two users with
 identical names keep separate progress. The last confirmed level and XP
 are cached in `profiles/<user>/online-profile.txt` for the pre-race preview.
-The first visit shows a placeholder until you join. Each lobby refreshes
-the value from the relay, which remains the authority for XP.
+**My Stats** and each lobby refresh the preview from the relay, which
+remains the authority for XP.
 
 ## Host with Docker and Nginx Proxy Manager
 
@@ -245,8 +251,9 @@ This legacy connection is unencrypted. Use it only on a trusted network.
 192.168.1.20 31942 RoadRunner
 ```
 
-The game reads this file on entering Online Play. It connects only after
-**Find a race** or **Find a battle**. It creates `profiles/<user>/online.key`
+The game reads this file on entering Online Play. Checking the player count
+uses no profile key. Opening **My Stats** sends only the profile key over
+the same connection type used for matches. The game creates `profiles/<user>/online.key`
 for each local user. Keep it private and back it up with that profile. Deleting
 it creates a new identity on the next visit. The relay stores a digest of
 the key and cumulative XP in `build/online-server/profiles.sqlite3` by default.

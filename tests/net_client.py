@@ -67,6 +67,10 @@ async def test(root):
     for done, racers in enumerate((range(1, 9), range(8, 0, -1), [8])):
         with closing(sqlite3.connect(root / "relay.sqlite3")) as db:
             await run_clients(root, Relay(db).client, racers, done)
+    with closing(sqlite3.connect(root / "relay.sqlite3")) as db:
+        relay = Relay(db)
+        await run_clients(root, relay.client, [1,8], 6)
+        assert not relay.keys and not relay.rooms and not db.total_changes
     for mode in (4, 7, 6):  # Balloon Battle, Shine Thief, Bob-omb Blast
         with closing(sqlite3.connect(":memory:")) as db:
             await run_clients(root, Relay(db).client, range(1, 5), 0, mode)
@@ -115,6 +119,14 @@ async def test(root):
 
     await run_clients(root, invalid, [0], 0)
     await run_clients(root, timeout, [0], 1)
+    await run_clients(root, invalid, [0], 6)
+    for bad in [b"CAREER 0 1 1", b"MY_STATS 10000 1 1", b"MY_STATS 25 1 2"]:
+        async def invalid_stats(reader, writer):
+            assert await reader.readline() == b"MY_STATS " + b"0"*32 + b"\n"
+            writer.write(bad + b" 0"*10 + b"\n")
+            writer.close()
+
+        await run_clients(root, invalid_stats, [0], 6)
 
     # V6 requires arena IDs in 1–6 and a matching mode suffix.
     for last, suffix in [(7, " 4"), (6, " 7"), (6, "")]:

@@ -137,16 +137,49 @@ static void load_preview(void) {
     fclose(f);
 }
 
+static void cache_xp(const Racer *me) {
+    if (me->level!=player.level || me->xp!=player.xp) {
+        player.level=me->level;
+        player.xp=me->xp;
+        save_preview();
+    }
+}
+
 static void poll_profile(void) {
     net_poll(&screen);
-    if ((screen.phase==NET_VOTE || screen.phase==NET_RESULTS) && screen.seat<screen.count) {
-        const Racer *me=&screen.players[screen.seat];
-        if (me->level!=player.level || me->xp!=player.xp) {
-            player.level=me->level;
-            player.xp=me->xp;
-            save_preview();
+    if ((screen.phase==NET_VOTE || screen.phase==NET_RESULTS) && screen.seat<screen.count)
+        cache_xp(&screen.players[screen.seat]);
+}
+
+static void my_stats(unsigned press) {
+    // Keep the menu cursor, local team, name preference and unlocks intact.
+    Racer *me=&screen.players[0];
+    if (press&ORBIS_PAD_BUTTON_CIRCLE) {
+        net_close();
+        screen.phase=NET_MODE;
+        screen.error[0]=0;
+        return;
+    }
+    if (screen.phase==NET_MODE || me->level || screen.error[0]) {
+        if (!(press&ORBIS_PAD_BUTTON_CROSS)) return;
+        screen.phase=NET_MY_STATS;
+        screen.error[0]=0;
+        me->level=me->xp=0;
+        screen.careers[0]=(Career){0};
+        if (net_my_stats(&profile)) return;
+    } else {
+        OnlineView reply={0};
+        net_poll(&reply);
+        if (reply.phase==NET_CONNECT) return;
+        if (reply.phase==NET_MY_STATS) {
+            screen.careers[0]=reply.careers[0];
+            screen.last_level=me->level=reply.players[0].level;
+            screen.last_xp=me->xp=reply.players[0].xp;
+            cache_xp(me);
+            return;
         }
     }
+    strcpy(screen.error,"Could not load your stats. Check your connection and try again.");
 }
 
 static void changed_user(void) {
@@ -319,6 +352,10 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
         changed_user();
         return 1;
     }
+    if (screen.phase==NET_MY_STATS) {
+        my_stats(press);
+        return 1;
+    }
     if (screen.phase==NET_CONNECT || (screen.phase>=NET_SEARCH && screen.phase<=NET_RACE) ||
         (screen.phase==NET_RESULTS && screen.room))
         poll_profile();
@@ -419,8 +456,10 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
         return 1;
     }
     if (screen.phase==NET_MODE) {
-        if (press&(ORBIS_PAD_BUTTON_UP|ORBIS_PAD_BUTTON_DOWN)) screen.cursor^=2;
-        else if (press&(ORBIS_PAD_BUTTON_LEFT|ORBIS_PAD_BUTTON_RIGHT)) screen.cursor^=1;
+        // The bottom row is one wide button. Remember the column on return.
+        if (press&(ORBIS_PAD_BUTTON_UP|ORBIS_PAD_BUTTON_DOWN))
+            screen.cursor=(screen.cursor+(press&ORBIS_PAD_BUTTON_UP ? 4 : 2))%6;
+        else if (screen.cursor<4 && (press&(ORBIS_PAD_BUTTON_LEFT|ORBIS_PAD_BUTTON_RIGHT))) screen.cursor^=1;
         else if (press&ORBIS_PAD_BUTTON_TRIANGLE) {
             screen.phase=NET_CODE;
             screen.room=ROOM_JOIN;
@@ -428,6 +467,8 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
             screen.size=8;
             screen.code[0]=0;
             screen.cursor=0;
+        } else if (screen.cursor>=4) {
+            my_stats(press);
         } else if (press&(ORBIS_PAD_BUTTON_CROSS|ORBIS_PAD_BUTTON_SQUARE)) {
             screen.room=press&ORBIS_PAD_BUTTON_SQUARE ? ROOM_CREATE : ROOM_PUBLIC;
             screen.mode=online_mode_at(screen.cursor);

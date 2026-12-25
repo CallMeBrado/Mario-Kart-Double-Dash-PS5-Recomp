@@ -41,7 +41,7 @@ static struct {
     unsigned reserve,last_starved,trim_us;
     int x,z;
     unsigned rank;
-    bool reviewed,sampled;
+    bool reviewed,sampled,stats_only;
     bool room_confirmed;
     char invite[ROOM_DIGITS+7];
     uint16_t frames[HISTORY][8];
@@ -141,9 +141,12 @@ static bool message(char *line) {
     // The relay sends the complete set before a roster change or result.
     // Publish it atomically with STATE so the stats cannot move to a
     // different player when a seat is vacated.
-    if (!strcmp(v[0],"CAREER")) {
-        unsigned i;
-        if (n!=14 || !number(v[1],7,&i) || i!=linkup.records) return false;
+    if (linkup.stats_only || !strcmp(v[0],"CAREER")) {
+        unsigned i=0,xp=0;
+        if (n!=14) return false;
+        if (linkup.stats_only) {
+            if (strcmp(v[0],"MY_STATS") || !number(v[1],9999,&xp)) return false;
+        } else if (!number(v[1],7,&i) || i!=linkup.records) return false;
         Career *record=&linkup.pending[i];
         unsigned wins=0;
         for (int m=0;m<4;m++) {
@@ -155,7 +158,12 @@ static bool message(char *line) {
             !number(v[11],UINT32_MAX,&record->seconds) ||
             !number(v[13],wins,&record->best) ||
             !number(v[12],record->best,&record->streak)) return false;
-        linkup.records++;
+        if (linkup.stats_only) {
+            old->careers[0]=*record;
+            old->players[0].xp=xp;
+            old->players[0].level=1+xp/100;
+            old->phase=NET_MY_STATS;
+        } else linkup.records++;
         return true;
     }
     if (n==2 && !strcmp(v[0],"ERROR")) {
@@ -437,7 +445,7 @@ static void *worker(void *unused) {
 #ifdef MKDD_WSS
     RaceWS *ws=NULL;
 #ifdef MKDD_GUEST
-    if (*linkup.hostname) {
+    if (linkup.reviewed) {
         char digest[65];
         if (!disc_path || !online_manifest(disc_path,digest,&cancelled)) {
             net_fail("Could not verify the game data. Check your disc image.");
@@ -555,14 +563,16 @@ void net_close(void) {
     started=false;
 }
 
-int net_open(const NetProfile *p,unsigned size) {
+static int open_connection(const NetProfile *p,unsigned size,bool stats_only) {
     net_close();
-    if (p->room>ROOM_JOIN || (p->room==ROOM_JOIN && !valid_code(p->code))) return 0;
     const unsigned mode=p->mode ? p->mode : MODE_VS;
-    if (p->room && size!=(battle_mode(mode) ? 4u : 8u)) return 0;
-    if (mode!=MODE_VS && (!battle_mode(mode) || size!=4)) return 0;
-    if (!valid_team(p->team) || size<2 || size>8 || !p->port || p->port>65535 || !net_valid_name(p->name) ||
-        strlen(p->key)!=32 || strspn(p->key,"abcdef0123456789")!=32) return 0;
+    if (!p->port || p->port>65535 || strlen(p->key)!=32 || strspn(p->key,hex_digits)!=32) return 0;
+    if (!stats_only) {
+        if (p->room>ROOM_JOIN || (p->room==ROOM_JOIN && !valid_code(p->code))) return 0;
+        if (p->room && size!=(battle_mode(mode) ? 4u : 8u)) return 0;
+        if (mode!=MODE_VS && (!battle_mode(mode) || size!=4)) return 0;
+        if (!valid_team(p->team) || size<2 || size>8 || !net_valid_name(p->name)) return 0;
+    }
     pthread_mutex_lock(&lock);
     memset(&linkup,0,sizeof linkup);
     linkup.address.sin_family=AF_INET;
@@ -578,8 +588,10 @@ int net_open(const NetProfile *p,unsigned size) {
         }
 #endif
     } else valid=inet_pton(AF_INET,p->host,&linkup.address.sin_addr)==1 && linkup.address.sin_addr.s_addr;
-    if (valid) {
-        cancelled=false;
+    if (valid && stats_only) {
+        linkup.stats_only=true;
+        linkup.length=snprintf(linkup.sends,sizeof linkup.sends,"MY_STATS %s\n",p->key);
+    } else if (valid) {
         linkup.view.room=p->room;
         if (p->room==ROOM_CREATE) strcpy(linkup.invite," HOST");
         if (p->room==ROOM_JOIN) {
@@ -612,14 +624,25 @@ int net_open(const NetProfile *p,unsigned size) {
         linkup.view.mode=mode;
         linkup.selected=p->team;
         linkup.view.players[0].team=p->team;
-        linkup.view.phase=NET_CONNECT;
         linkup.view.size=size;
         strcpy(linkup.view.players[0].name,p->name);
+    }
+    if (valid) {
+        cancelled=false;
+        linkup.view.phase=NET_CONNECT;
         started=pthread_create(&thread,NULL,worker,NULL)==0;
         if (!started) linkup.view.phase=NET_OFF;
     }
     pthread_mutex_unlock(&lock);
     return started;
+}
+
+int net_open(const NetProfile *p,unsigned size) {
+    return open_connection(p,size,false);
+}
+
+int net_my_stats(const NetProfile *p) {
+    return open_connection(p,0,true);
 }
 
 void net_poll(OnlineView *view) {

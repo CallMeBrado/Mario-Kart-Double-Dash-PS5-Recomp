@@ -124,13 +124,14 @@ class Player:
         fields[11] = max(fields[10], fields[11])
         return tuple(fields)
 
-    def stats_line(self, seat):
+    def stats_line(self, seat=None):
         # Never send an account key or installation identifier. Distances
         # stay in cm in storage so short matches add up without rounding.
         values = list(EMPTY_RECORD if self.cpu else self.career)
         values[8] = round(values[8]/1609.344)  # hundredths of a mile
         values[9] = round(values[9]*TICK_SECONDS)
-        return f"CAREER {seat} " + " ".join(map(str, values))
+        prefix = f"MY_STATS {self.xp}" if seat is None else f"CAREER {seat}"
+        return prefix + " " + " ".join(map(str, values))
 
     def sample(self, tick):
         # Only the relay fills gaps. Every console sees the exact same
@@ -582,6 +583,12 @@ class Relay:
         self.failed_codes.pop(who, None)
         return room
 
+    def load_record(self, player, key):
+        row = self.db.execute("SELECT xp FROM profiles WHERE key=?", (key,)).fetchone()
+        player.xp = row[0] if row else 0
+        row = self.db.execute("SELECT * FROM careers WHERE key=?", (key,)).fetchone()
+        player.career = tuple(row[1:]) if row else EMPTY_RECORD
+
     def join(self, player, words, manifest=None, invite=None):
         # Direct LAN clients have no separate DATA line.
         if words[:2] == ["HELLO", "7"] and len(words) > 9:
@@ -625,10 +632,7 @@ class Relay:
             player.team = selected_team(words[5:8])
         if key in self.keys:
             raise Invalid("DUPLICATE")
-        row = self.db.execute("SELECT xp FROM profiles WHERE key=?", (key,)).fetchone()
-        player.xp = row[0] if row else 0
-        row = self.db.execute("SELECT * FROM careers WHERE key=?", (key,)).fetchone()
-        player.career = tuple(row[1:]) if row else EMPTY_RECORD
+        self.load_record(player, key)
         player.key = key
         size = int(words[4])
         # An older client always uses fixed teams. Mixing the two layouts
@@ -671,6 +675,15 @@ class Relay:
                     if words == ["COUNT"]:
                         player.send(f"ONLINE {self.population()}")
                         await writer.drain()
+                        return
+                    if words[0] == "MY_STATS":
+                        # Prove ownership with the same secret used to join.
+                        # A lookup never creates a profile or enters a room.
+                        if len(words) != 2 or not re.fullmatch("[0-9a-f]{32}", words[1]):
+                            raise Invalid("FORMAT")
+                        self.load_record(player, hashlib.sha256(words[1].encode("ascii")).digest())
+                        player.send(player.stats_line())
+                        await asyncio.wait_for(writer.drain(), timeout=2)
                         return
                     manifest = None
                     invite = None

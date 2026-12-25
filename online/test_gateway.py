@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Loopback tests. Run python -B online/test_gateway.py after installing requirements."""
 import asyncio
+import hashlib
 import sqlite3
 import unittest
 from unittest.mock import patch
@@ -78,6 +79,27 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
         await one.close()
         await pending.close()
         await self.count_online(1)
+
+    async def test_my_stats(self):
+        self.relay.store = Store(self.db)
+        token = "d" * 32
+        key = hashlib.sha256(token.encode()).digest()
+        self.db.execute("INSERT INTO profiles VALUES (?, 175)", (key,))
+        self.db.execute("INSERT INTO careers VALUES (?,3,2,1,0,4,1,2,2,160934,60,2,3)", (key,))
+        writes = self.db.total_changes
+        for request, expected in [
+                (token, b"MY_STATS 175 3 2 1 0 4 1 2 2 100 1 2 3"),
+                ("a"*32, b"MY_STATS 0" + b" 0"*12),
+                ("Racer", b"ERROR FORMAT"),
+                (token+" HOST", b"ERROR FORMAT")]:
+            ws = await self.open()
+            await ws.send(f"MY_STATS {request}\n")
+            self.assertEqual(await self.read(ws, expected), expected.split())
+            with self.assertRaises(ConnectionClosed):
+                await asyncio.wait_for(ws.recv(), 2)
+            self.assertFalse(self.relay.keys or self.relay.rooms)
+            self.assertEqual(self.db.total_changes, writes)
+            await self.count_online(0)
 
     async def test_http_and_upgrade(self):
         reader, writer = await asyncio.open_connection("127.0.0.1", self.port)

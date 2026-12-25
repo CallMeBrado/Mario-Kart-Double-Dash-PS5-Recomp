@@ -148,8 +148,8 @@ async def exercise(root, upstream, certificate):
     await asyncio.wait_for(asyncio.gather(*requests), 5)
     paths = await asyncio.wait_for(asyncio.gather(*posts), 5)
     assert paths == ([*replies, "/cancel"] if valid else []), paths
-    assert names == ["kart.test"] * (len(racers) + (len(paths) if valid else 1)), names
-    assert len(requests) == (8 if valid else 0), certificate
+    assert names == ["kart.test"] * (2*len(racers) + (len(paths) if valid else 0)), names
+    assert len(requests) == (16 if valid else 0), certificate
 
 
 async def test(root):
