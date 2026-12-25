@@ -11,6 +11,7 @@ At **How many players?** press **Triangle** to open Online Play.
 Select a mode with **Cross** for public matchmaking or **Square** to host.
 Press **Triangle** again to join a private room by code.
 Select **[My Stats](#player-stats)** below the four modes to see your own record.
+Select **[Grand Prix](#online-grand-prix)** next to it to host a private cup.
 
 The green **online** count shows connected players across public and private
 lobbies and matches on the selected server. It excludes CPU karts and
@@ -64,6 +65,41 @@ Public matchmaking never fills a private room. Each round awards XP and
 has its own integrity checks and race review. Everyone needs the updated
 game build for configurable rooms.
 
+### Online Grand Prix
+
+Select **Grand Prix** in Online Play, choose your team, then confirm **Create
+room**. Share the eight-digit code. Up to eight players can race together.
+Friends join with **Triangle** on the mode screen. Everyone in the room
+needs the cup update.
+
+The room starts with Mushroom Cup. Press **L1**, highlight **Cup** and
+use **Left/Right** to choose Mushroom, Flower, Star, Special, All-Cup Tour
+or Custom Cup. The four standard cups use their original course order.
+All-Cup Tour starts at Luigi Circuit, shuffles the middle fourteen courses
+and ends at Rainbow Road. The server picks one order for everyone.
+You can also switch an existing room to **Grand Prix** under **Game mode**.
+
+For **Custom Cup**, press **Cross** to open the course grid. Pick 2–16
+different courses in race order. **Cross** adds or removes a course.
+**Square** removes the last pick. Press **Triangle** to apply the cup or
+**Circle** to go back. A custom route stays with the room until you
+change it or everyone leaves.
+
+The schedule replaces voting. Browse previews with the D-pad or left stick.
+**Cross** returns to the next course. **Triangle** starts each race for the
+host. Changing the rules restarts the championship. Players who join between
+races start at zero points.
+
+Every console reports the finishing order, including CPUs. The relay
+requires agreement on every position. At the finish countdown limit,
+unfinished karts use their current race positions. First through eighth
+earn **10, 8, 6, 4, 3, 2, 1 and 0** points. A tie goes to the driver with
+more wins, then the better finish in the latest race. The final podium
+shows the top three remaining participants. The room keeps its code for
+the next cup and clears the standings. Multiplayer races count toward
+online VS stats. Solo practice earns no XP or career stats. Online cups
+do not change local Grand Prix trophies or unlocks.
+
 ### Room settings
 
 Press **L1** on the private ballot. Everyone can see the settings. The host
@@ -73,11 +109,12 @@ next start, players see the confirmed rules below the vote.
 
 | Setting | Choices |
 | --- | --- |
-| Game mode | VS Race, Balloon Battle, Shine Thief or Bob-omb Blast |
-| Engine class | 50cc, 100cc, 150cc or Mirror for VS |
-| Items | Standard, No items, Basic or Frantic for VS |
+| Game mode | VS Race, Grand Prix, Balloon Battle, Shine Thief or Bob-omb Blast |
+| Engine class | 50cc, 100cc, 150cc or Mirror for VS and Grand Prix |
+| Items | Standard, No items, Basic or Frantic for VS and Grand Prix |
 | CPU opponents | Off, a maximum number of CPUs, or Fill grid |
 | Races or Battles | 1–16 rounds per set |
+| Cup | Preset or custom schedule in Grand Prix |
 
 The default is one round, no added CPUs and, for VS, 100cc with standard
 items. Battle uses each arena mode's original engine and item rules. A
@@ -90,7 +127,7 @@ starts, up to eight karts in VS or four in battle. Starting alone with
 CPUs is practice and earns no XP or career stats. Disconnect replacements
 still work with CPU opponents set to Off.
 
-Each round has a fresh vote and the host starts it with **Triangle**.
+In VS and Battle, each round has a fresh vote and the host starts it with **Triangle**.
 Results show round wins for the set. The most wins takes the set, with
 ties shared. After the final round the same room opens voting for a new
 set with the same rules. Only current participants count toward the final

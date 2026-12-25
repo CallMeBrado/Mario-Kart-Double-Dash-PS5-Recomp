@@ -83,6 +83,12 @@ In a private room, press **L1** to inspect the [room settings](online.md#room-se
 The host uses Up and Down to select a rule, Left and Right to change it,
 Cross to apply or Circle to cancel.
 
+**Grand Prix** hosts a private championship. Press L1 in the room to
+choose a cup. In the custom editor, Cross adds or removes the highlighted
+course, Square removes the last pick and Triangle applies the route.
+On the schedule, the D-pad browses courses, Cross returns to the next
+course and Triangle starts the race for the host.
+
 On **Quick Match**, Triangle switches between your local PS5 name and an
 alias, Square swaps drivers and Cross joins the lobby. Press Cross on a
 course or arena to vote or change your vote. On the ballot, press Square

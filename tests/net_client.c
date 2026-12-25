@@ -19,6 +19,12 @@ static void wait_for(unsigned phase, unsigned count)
     for (unsigned i = 0; i < 10000; ++i) {
         net_poll(&view);
         if (view.phase == phase && view.count == count) {
+            if (view.series.rules.cup) {
+                unsigned id=view.series.rules.tracks[view.series.round-1];
+                if (phase!=NET_VOTE) assert(view.track==id);
+                for (unsigned j=0;j<4;j++) assert(view.choices[j]==id);
+                return;
+            }
             if (phase == NET_VOTE) {
                 for (unsigned j = 0; j < 4; ++j) {
                     ballot[j] = view.choices[j];
@@ -167,6 +173,40 @@ static void rematch(NetProfile *profile,unsigned id,unsigned capacity)
     net_close();
 }
 
+static void championship(NetProfile *p) {
+    p->room=ROOM_CREATE;
+    p->create_gp=1;
+    assert(net_open(p,8));
+    wait_for(NET_VOTE,1);
+    assert(view.series.rules.cup==CUP_MUSHROOM && view.series.rules.tracks[0]==1);
+    RoomRules r={MODE_VS,2,0,7,2,CUP_CUSTOM,{16,3}};
+    net_set_rules(&r,view.series.revision);
+    for (unsigned i=0;i<2000 && view.series.rules.cup!=CUP_CUSTOM;i++) {
+        usleep(1000);
+        net_poll(&view);
+    }
+    assert(view.series.rules.cup==CUP_CUSTOM);
+    for (unsigned race=0;race<2;race++) {
+        wait_for(NET_VOTE,1);
+        assert(view.series.round==race+1 && view.series.points[0]==race*10);
+        assert(view.series.rules.tracks[race]==r.tracks[race]);
+        net_start_room();
+        wait_for(NET_LOAD,8);
+        assert(view.track==r.tracks[race] && view.series.practice && view.cpu_mask==254);
+        assert(net_grid());
+        uint16_t frame[8];
+        assert(net_input(1,frame));
+        unsigned places[8];
+        for (unsigned j=0;j<8;j++) places[j]=race ? 8-j : j+1;
+        net_finish_race(race ? 7 : 0,places);
+        wait_for(NET_RESULTS,8);
+        assert(!memcmp(view.series.places,places,sizeof places));
+        assert(view.series.points[0]==10 && view.series.points[7]==race*10);
+        assert(!view.players[0].xp && !view.careers[0].played[0]);
+    }
+    net_close();
+}
+
 int main(int argc, char **argv)
 {
     assert(argc == 5);
@@ -197,6 +237,7 @@ int main(int argc, char **argv)
     snprintf(profile.key, sizeof profile.key, "%032x", id);
     profile.mode = atoi(argv[4]);
     unsigned size = battle_mode(profile.mode) ? 4 : 8;
+    if (done==7) { championship(&profile); return 0; }
     if (done==6) {
         assert(net_my_stats(&profile));
         wait_for(id ? NET_MY_STATS : NET_ERROR,0);

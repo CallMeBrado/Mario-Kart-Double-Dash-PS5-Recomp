@@ -325,11 +325,12 @@ void __wrap_fn_8019F74C(CPU *c) {
                 }
                 return __real_fn_8019F74C(c);
             }
-            unsigned done=0,ranks=0,first=0,check=0;
+            unsigned done=0,ranks=0,first=0,check=0,places[8]{};
             for (unsigned i=0;i<run.plan.size;i++) {
                 const auto k=mem_r32(mgr+0x48+4*i);
                 if (!valid(k)) { net_fail("Kart data unavailable."); break; }
                 const unsigned rank=mem_r32(k+0x88);
+                places[i]=rank;
                 done+=mem_r8(k+0x29)!=0;
                 if (rank && rank<=run.plan.size) ranks|=1u<<(rank-1);
                 if (rank==1) first=i;
@@ -347,7 +348,7 @@ void __wrap_fn_8019F74C(CPU *c) {
                 net_fail("Could not verify the finishing order.");
             } else if (expired || (done+1>=run.plan.size && ranked)) {
                 net_countdown(0);
-                net_finish(first);
+                net_finish_race(first,places);
                 // The native game would wait for all but the last kart.
                 // Leave the unfinished race behind the results panel.
                 if (expired || run.plan.private_room) leave_race(c);

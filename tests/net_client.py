@@ -74,8 +74,8 @@ async def test(root):
     for mode in (4, 7, 6):  # Balloon Battle, Shine Thief, Bob-omb Blast
         with closing(sqlite3.connect(":memory:")) as db:
             await run_clients(root, Relay(db).client, range(1, 5), 0, mode)
-    async def rematch(mode):
-        sub = root / str(mode)
+    async def rematch(mode, cup=False):
+        sub = root / ("grand-prix" if cup else str(mode))
         sub.mkdir()
         os.link(root / "client", sub / "client")
         with closing(sqlite3.connect(":memory:")) as db:
@@ -88,12 +88,15 @@ async def test(root):
                             room.heartbeat()
             ticker = asyncio.create_task(heartbeat())
             try:
-                await run_clients(sub, relay.client, [1, 2], 5, mode)
+                if cup:
+                    await run_clients(sub, relay.client, [1], 7)
+                else:
+                    await run_clients(sub, relay.client, [1, 2], 5, mode)
             finally:
                 ticker.cancel()
                 await asyncio.gather(ticker, return_exceptions=True)
 
-    await asyncio.gather(*(rematch(mode) for mode in (3,4,6,7)))
+    await asyncio.gather(rematch(3,cup=True), *(rematch(mode) for mode in (3,4,6,7)))
     with closing(sqlite3.connect(":memory:")) as db:
         await asyncio.wait_for(handoff(root, Relay(db)), 15)
     with closing(sqlite3.connect(":memory:")) as db:
@@ -137,7 +140,7 @@ async def test(root):
             writer.close()
 
         await run_clients(root, invalid_battle, [0], 0, 4)
-    print("Native relay tests passed for eight racers, all three battles, XP reload, partial grid, CPU handoff and errors.")
+    print("Native relay tests passed for eight racers, custom Grand Prix, all three battles, XP reload, partial grid, CPU handoff and errors.")
 
 
 if __name__ == "__main__":

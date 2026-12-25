@@ -127,6 +127,37 @@ static bool number(const char *s,unsigned limit,unsigned *value) {
     return true;
 }
 
+static bool cup_record(RoomSeries *a,char **v,unsigned seats) {
+    RoomRules *r=&a->rules;
+    if (r->mode!=MODE_VS || !number(v[0],CUP_CUSTOM,&r->cup) || !r->cup ||
+        r->rounds<2 || strlen(v[1])!=r->rounds ||
+        (r->cup<=CUP_SPECIAL && r->rounds!=4) || (r->cup==CUP_ALL && r->rounds!=16))
+        return false;
+    unsigned seen=0;
+    for (unsigned i=0;i<r->rounds;i++) {
+        const char *digit=strchr(hex_digits,v[1][i]);
+        if (!digit) return false;
+        unsigned id=1+(unsigned)(digit-hex_digits);
+        if ((seen&(1u<<id)) || (r->cup<=CUP_SPECIAL && id!=4*(r->cup-1)+i+1) ||
+            (r->cup==CUP_ALL && (i==0 || i==15) && id!=i+1)) return false;
+        seen|=1u<<id;
+        r->tracks[i]=id;
+    }
+    bool results=strcmp(v[2],"-")!=0;
+    if (results && strlen(v[2])!=seats) return false;
+    seen=0;
+    for (unsigned i=0;i<seats;i++) {
+        if (!number(v[3+i],10*(a->round-1+results),&a->points[i])) return false;
+        if (results) {
+            unsigned place=v[2][i]-'0';
+            if (!place || place>seats || (seen&(1u<<place))) return false;
+            seen|=1u<<place;
+            a->places[i]=place;
+        }
+    }
+    return true;
+}
+
 /* Validate a complete line, including count and seat, before publishing it.
  * All server strings except the restricted display names stay off the UI. */
 static bool message(char *line) {
@@ -192,6 +223,8 @@ static bool message(char *line) {
         // The following STATE commits the rules, teams and scores together.
         RoomSeries a={0};
         RoomRules *r=&a.rules;
+        unsigned fields=n;
+        for (unsigned i=11;i<n;i++) if (!strcmp(v[i],"CUP")) { n=i; break; }
         if (!linkup.room_confirmed || linkup.rule_count || n<11 || n>18 ||
             !number(v[1],UINT32_MAX,&a.revision) || !a.revision ||
             !number(v[2],MODE_SHINE,&r->mode) || (r->mode!=MODE_VS && !battle_mode(r->mode)) ||
@@ -202,6 +235,7 @@ static bool message(char *line) {
             !number(v[7],r->rounds,&a.round) || !a.round ||
             !number(v[8],(1u<<(n-10))-1,&linkup.mask) || !number(v[9],1,&a.practice)) return false;
         for (unsigned i=0;i<n-10;i++) if (!number(v[10+i],a.round,&a.wins[i])) return false;
+        if (fields!=n && (fields!=n+4+(n-10) || !cup_record(&a,v+n+1,n-10))) return false;
         linkup.series=a;
         linkup.rule_count=n-10;
         return true;
@@ -271,9 +305,21 @@ static bool message(char *line) {
     const bool edited=s.room && old->phase==NET_VOTE && s.phase==NET_VOTE &&
                       s.series.revision>old->series.revision;
     const bool changing=edited && old->mode!=s.mode;
+    const bool schedule=edited && (s.series.rules.cup || old->series.rules.cup);
     const bool launching=s.room && old->phase==NET_VOTE && s.phase==NET_LOAD;
     if (s.room) {
         const unsigned capacity=battle ? 4 : 8;
+        const RoomRules *rules=&s.series.rules;
+        if (!edited && old->phase!=NET_CONNECT &&
+            (rules->cup!=old->series.rules.cup ||
+             (rules->cup && (!returning || s.series.round>1) &&
+              memcmp(rules->tracks,old->series.rules.tracks,sizeof rules->tracks)))) return false;
+        if (rules->cup) {
+            unsigned next=rules->tracks[s.series.round-1];
+            if ((s.phase==NET_RESULTS)!=(s.series.places[0]!=0) ||
+                (s.phase==NET_RESULTS && (old->winner>=s.count || s.series.places[old->winner]!=1)) ||
+                (s.phase>=NET_LOAD && s.track!=next)) return false;
+        }
         if (linkup.rule_count!=s.count || s.size>capacity || (s.cpu_mask&(1u<<s.seat)) ||
             (s.phase==NET_VOTE && (s.size!=capacity || s.cpu_mask || s.series.practice)) ||
             (!changing && s.mode!=old->mode) ||
@@ -304,10 +350,12 @@ static bool message(char *line) {
     if (returning && (s.size!=(battle ? 4u : 8u) || s.seconds)) return false;
     unsigned ballot=0;
     for (unsigned i=0;i<4;i++) {
-        if (!number(v[8+i],maps,&s.choices[i]) || !s.choices[i] ||
-            (ballot&(1u<<s.choices[i])) ||
-            (returning ? old->track==s.choices[i] :
-             !changing && old->phase!=NET_CONNECT && old->choices[i]!=s.choices[i])) return false;
+        if (!number(v[8+i],maps,&s.choices[i]) || !s.choices[i]) return false;
+        if (s.series.rules.cup) {
+            if (s.choices[i]!=s.series.rules.tracks[s.series.round-1]) return false;
+        } else if ((ballot&(1u<<s.choices[i])) ||
+            (!schedule && (returning ? old->track==s.choices[i] :
+             !changing && old->phase!=NET_CONNECT && old->choices[i]!=s.choices[i]))) return false;
         ballot|=1u<<s.choices[i];
     }
     if (s.phase==NET_VOTE ? s.track || s.seed : !(ballot&(1u<<s.track))) return false;
@@ -338,7 +386,7 @@ static bool message(char *line) {
             (old->phase>=NET_LOAD && old->phase<=NET_RACE &&
              !same_team(p->team,old->players[i].team))) return false;
         if (i==s.seat && strcmp(p->name,old->players[old->seat].name)) return false;
-        if ((returning || changing) && p->vote) return false;
+        if ((returning || changing || s.series.rules.cup) && p->vote) return false;
     }
     if (returning) {
         // Only the transport, confirmed room and selected team survive.
@@ -509,7 +557,7 @@ static void *worker(void *unused) {
         // files or paths leave the console.
         size_t space=sizeof linkup.sends-linkup.length;
         int n=snprintf(linkup.sends+linkup.length,space,"DATA %s%s STATS%s\n",digest,linkup.invite,
-                       *linkup.invite ? " RULES" : "");
+                       *linkup.invite ? " RULES CUPS" : "");
         if (n<0 || (size_t)n>=space) { net_fail("Could not verify the game data."); return NULL; }
         linkup.length+=(unsigned)n;
     }
@@ -648,7 +696,7 @@ static int open_connection(const NetProfile *p,unsigned size,bool stats_only) {
         linkup.length=snprintf(linkup.sends,sizeof linkup.sends,"MY_STATS %s\n",p->key);
     } else if (valid) {
         linkup.view.room=p->room;
-        if (p->room==ROOM_CREATE) strcpy(linkup.invite," HOST");
+        if (p->room==ROOM_CREATE) strcpy(linkup.invite,p->create_gp ? " HOSTGP" : " HOST");
         if (p->room==ROOM_JOIN) {
             strcpy(linkup.view.code,p->code);
             snprintf(linkup.invite,sizeof linkup.invite," JOIN %s",p->code);
@@ -675,7 +723,7 @@ static int open_connection(const NetProfile *p,unsigned size,bool stats_only) {
 #endif
         linkup.length=snprintf(linkup.sends,sizeof linkup.sends,
                                "HELLO 7 %s %s %u %u %u %u %u%s STATS%s\n",p->key,encoded,size,
-                               p->team.front,p->team.rear,p->team.kart,mode,linkup.invite,p->room ? " RULES" : "");
+                               p->team.front,p->team.rear,p->team.kart,mode,linkup.invite,p->room ? " RULES CUPS" : "");
         linkup.view.mode=mode;
         linkup.selected=p->team;
         linkup.view.players[0].team=p->team;
@@ -708,10 +756,11 @@ void net_poll(OnlineView *view) {
         view->series.revision==linkup.view.series.revision) {
         linkup.view.editing=view->editing;
         linkup.view.rule_cursor=view->rule_cursor;
+        linkup.view.course_cursor=view->course_cursor;
         linkup.view.draft=view->draft;
         linkup.view.rule_error|=view->rule_error;
     }
-    if (view->mode!=linkup.view.mode) cursor=focus=0;
+    if (view->mode!=linkup.view.mode || view->series.revision!=linkup.view.series.revision) cursor=focus=0;
     if (view->phase!=NET_VOTE || linkup.view.phase!=NET_VOTE || !focus ||
         focus>linkup.view.count || focus>view->count ||
         strcmp(view->players[focus-1].name,linkup.view.players[focus-1].name) ||
@@ -728,7 +777,7 @@ void net_poll(OnlineView *view) {
 
 void net_vote(unsigned track) {
     pthread_mutex_lock(&lock);
-    if (linkup.view.phase==NET_VOTE && track>=1 && track<=4 &&
+    if (linkup.view.phase==NET_VOTE && !linkup.view.series.rules.cup && track>=1 && track<=4 &&
         linkup.displayed_revision==linkup.view.series.revision)
         enqueue(linkup.view.room ? "VOTE %u %u\n" : "VOTE %u\n",track,linkup.view.series.revision);
     pthread_mutex_unlock(&lock);
@@ -744,12 +793,23 @@ void net_start_room(void) {
 }
 
 void net_set_rules(const RoomRules *r,unsigned revision) {
+    if (r->cup>CUP_CUSTOM || r->rounds>MAX_ROUNDS) return;
+    char extra[64]={0};
+    if (r->cup) {
+        unsigned len=2;
+        extra[0]=' ';
+        extra[1]='0'+r->cup;
+        if (r->cup==CUP_CUSTOM) for (unsigned i=0;i<r->rounds;i++) {
+            if (!r->tracks[i] || r->tracks[i]>16) return;
+            len+=snprintf(extra+len,sizeof extra-len," %u",r->tracks[i]);
+        }
+    }
     pthread_mutex_lock(&lock);
     const OnlineView *v=&linkup.view;
     if (v->phase==NET_VOTE && v->room && !v->seat && revision==v->series.revision) {
         size_t space=sizeof linkup.sends-linkup.length;
-        int n=snprintf(linkup.sends+linkup.length,space,"SET %u %u %u %u %u %u\n",
-                       revision,r->mode,r->engine,r->items,r->cpus,r->rounds);
+        int n=snprintf(linkup.sends+linkup.length,space,"SET %u %u %u %u %u %u%s\n",
+                       revision,r->mode,r->engine,r->items,r->cpus,r->rounds,extra);
         if (n<0 || (size_t)n>=space) fail("Could not send room settings.");
         else linkup.length+=(unsigned)n;
     }
@@ -880,12 +940,24 @@ void net_battle_scores(const unsigned *scores,unsigned target,int holder) {
     pthread_mutex_unlock(&lock);
 }
 
-void net_finish(unsigned winner) {
+void net_finish_race(unsigned winner,const unsigned places[8]) {
     pthread_mutex_lock(&lock);
     if (linkup.view.phase==NET_RACE && !linkup.finished && winner<linkup.view.size) {
         linkup.view.winner=winner;
         linkup.finished=true;
-        enqueue("FINISH %u\n",winner,0);
+        if (linkup.view.series.rules.cup) {
+            unsigned order=0;
+            for (unsigned i=0;i<linkup.view.size;i++) {
+                if (!places || !places[i] || places[i]>linkup.view.size) {
+                    fail("Could not verify the cup finishing order.");
+                    break;
+                }
+                order=order*10+places[i];
+            }
+            if (live()) enqueue("ORDER %u\n",order,0);
+        } else enqueue("FINISH %u\n",winner,0);
     }
     pthread_mutex_unlock(&lock);
 }
+
+void net_finish(unsigned winner) { net_finish_race(winner,NULL); }

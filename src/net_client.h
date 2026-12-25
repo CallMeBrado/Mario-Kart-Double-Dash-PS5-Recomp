@@ -7,7 +7,7 @@ typedef struct {
     unsigned port, secure;
     RaceTeam team;
     unsigned mode;
-    unsigned room;
+    unsigned room,create_gp;
     char code[ROOM_DIGITS+1];
 } NetProfile;
 void net_disc(const char *path);

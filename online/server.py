@@ -28,6 +28,8 @@ MAX_RESERVE = 3
 CODE_DIGITS = 8
 PRIVATE_RESULTS_SECONDS = 6
 MAX_ROUNDS = 16
+ALL_CUP, CUSTOM_CUP = 5, 6
+GP_POINTS = (10, 8, 6, 4, 3, 2, 1, 0)
 CPU_TEAMS = ((7,8,0),(1,2,3),(9,10,6),(5,6,2),(13,14,1),(11,12,4),(15,16,7))
 VS, BALLOON, SHINE, BOMB = 3, 4, 7, 6
 BATTLES = (BALLOON, SHINE, BOMB)
@@ -43,6 +45,20 @@ PARADE_KART = 20
 
 class Invalid(Exception):
     """One error code suitable for returning to the peer."""
+
+
+def cup_tracks(cup, custom=()):
+    if cup == CUSTOM_CUP:
+        if not 2 <= len(custom) <= MAX_ROUNDS or len(set(custom)) != len(custom) or min(custom)<1:
+            raise Invalid("CUP")
+        return tuple(custom)
+    if custom:
+        raise Invalid("CUP")
+    if cup == ALL_CUP:
+        return (1, *secrets.SystemRandom().sample(range(2,16),14), 16)
+    if 1 <= cup <= 4:
+        return tuple(range(4*cup-3, 4*cup+1))
+    return ()
 
 
 def number(token, limit):
@@ -88,6 +104,8 @@ class Player:
         self.profile = self.install = None
         self.wants_stats = False
         self.rules = False
+        self.cups = False
+        self.points = 0
         self.series_wins = 0
         self.career = EMPTY_RECORD
         self.reset_round()
@@ -193,6 +211,10 @@ class Room:
         self.rounds = self.round = 1
         self.revision = 0
         self.bot_wins = [0]*7
+        self.cups = False
+        self.cup = 0
+        self.tracks = ()
+        self.bot_points = [0]*7
         self.practice = False
         self.new_ballot()
 
@@ -205,7 +227,9 @@ class Room:
         pool = range(1, 17 if self.mode == VS else 7)
         if previous:
             pool = [track for track in pool if track != previous]
-        self.choices = secrets.SystemRandom().sample(pool, 4)
+        self.choices = ([self.tracks[self.round-1]]*4 if self.cup else
+                        secrets.SystemRandom().sample(pool, 4))
+        self.places = ()
         self.vote_deadline = self.blocked_since = 0
         self.deadline = self.course = self.seed = self.tick = 0
         self.checks = {}
@@ -213,26 +237,39 @@ class Room:
         self.next_frame = 0
 
     def configure(self, p, words):
-        if self.phase != VOTE or p is not self.players[0] or len(words) != 7:
+        if self.phase != VOTE or p is not self.players[0] or len(words) < 7:
             return
         if number(words[1], 0xffffffff) != self.revision:
             return
         mode, engine, items, cpus, rounds = (number(w, limit) for w, limit in
                                             zip(words[2:], (7, 3, 3, 7, MAX_ROUNDS)))
+        cup = 0
+        tracks = ()
+        if len(words)>7:
+            if not self.cups or mode!=VS:
+                raise Invalid("CUP")
+            cup = number(words[7], CUSTOM_CUP)
+            tracks = cup_tracks(cup, tuple(number(w,16) for w in words[8:]))
+            if not cup or rounds!=len(tracks):
+                raise Invalid("CUP")
         capacity = 8 if mode == VS else 4
         if (mode not in CAREER_MODES or cpus >= capacity or not rounds
                 or (mode != VS and (engine != 1 or items)) or len(self.players) > capacity):
             # Someone may have joined while the host was editing.
             p.send("RULES_BUSY")
             return
-        if (mode, engine, items, cpus, rounds) == (self.mode, self.engine, self.items, self.cpus, self.rounds):
+        schedule_changed = cup!=self.cup or (cup==CUSTOM_CUP and tracks!=self.tracks)
+        if not schedule_changed and (mode, engine, items, cpus, rounds) == (
+                self.mode, self.engine, self.items, self.cpus, self.rounds):
             return
         self.engine, self.items, self.cpus, self.rounds = engine, items, cpus, rounds
         self.round = 1
         self.bot_wins = [0]*7
+        self.bot_points = [0]*7
         for peer in self.players:
-            peer.series_wins = 0
-        if mode != self.mode:
+            peer.series_wins = peer.points = 0
+        if mode != self.mode or schedule_changed or cup:
+            self.cup, self.tracks = cup, tracks
             self.mode, self.capacity = mode, capacity
             for peer in self.players:
                 peer.vote = 0
@@ -276,6 +313,11 @@ class Room:
             wins = " ".join(str(peer.series_wins) for peer in self.players)
             rules = (f"RULES {self.revision} {self.mode} {self.engine} {self.items} {self.cpus} "
                      f"{self.rounds} {self.round} {bots} {int(self.practice)} {wins}")
+            if self.cup:
+                route = "".join(f"{x-1:x}" for x in self.tracks)
+                points = " ".join(str(peer.points) for peer in self.players)
+                places = "".join(map(str,self.places)) if self.phase == RESULTS else "-"
+                rules += f" CUP {self.cup} {route} {places} {points}"
         for i, p in enumerate(self.players):
             if p.cpu:
                 continue
@@ -329,7 +371,7 @@ class Room:
             p.writer.close()
             p.cpu = p.ready = True
             p.name = f"CPU_{self.players.index(p)+1}"
-            p.xp = p.vote = p.series_wins = 0
+            p.xp = p.vote = p.series_wins = p.points = 0
             p.pads.clear()
             p.finish = None
         if all(p.cpu for p in self.players):
@@ -351,7 +393,8 @@ class Room:
         votes = [p.vote for p in self.players]
         totals = [votes.count(slot) for slot in range(1, 5)]
         highest = max(totals)
-        self.course = secrets.choice([track for track, n in zip(self.choices, totals) if n == highest])
+        self.course = (self.tracks[self.round-1] if self.cup else
+                       secrets.choice([track for track, n in zip(self.choices, totals) if n == highest]))
         self.seed = secrets.randbelow(0xffffffff) + 1
         # Humans always have priority until launch. CPU seats own no
         # socket, account, vote or XP and never delay the ready check.
@@ -361,10 +404,13 @@ class Room:
             bot.name = f"CPU {i+1}"
             bot.team = CPU_TEAMS[i]
             bot.series_wins = self.bot_wins[i]
+            bot.points = self.bot_points[i]
             self.players.append(bot)
         self.size = len(self.players)
         if self.store:
             self.review = Review(self.store, self.mode, self.course, self.players)
+            if self.cup:
+                self.review.event(0, "Grand Prix", None, f"Cup {self.cup}, race {self.round}/{self.rounds}")
         self.phase = LOAD
         self.deadline = time.monotonic() + 120
 
@@ -424,9 +470,13 @@ class Room:
                 self.round = self.round % self.rounds + 1
                 self.practice = False
                 self.bot_wins = [0]*7
+                self.bot_points = [0]*7
                 if self.round > 1:
                     for i, bot in enumerate(p for p in self.players if p.writer is None):
                         self.bot_wins[i] = bot.series_wins
+                        self.bot_points[i] = bot.points
+                elif self.cup == ALL_CUP:
+                    self.tracks = cup_tracks(self.cup)
                 self.players = [p for p in self.players if not p.cpu and not p.writer.is_closing()]
                 if not self.players:
                     self.close()
@@ -434,7 +484,7 @@ class Room:
                 for p in self.players:
                     p.reset_round()
                     if self.round == 1:
-                        p.series_wins = 0
+                        p.series_wins = p.points = 0
                 self.new_ballot(self.course)
                 self.state(stats=True)
                 return
@@ -493,7 +543,7 @@ class Room:
         if len(self.checks) > history+1+MAX_AHEAD:
             del self.checks[min(self.checks)]
 
-    def finish(self, player, seat):
+    def finish(self, player, seat, places=()):
         if not self.tick:
             raise Invalid("ORDER")
         if self.review:
@@ -501,12 +551,15 @@ class Room:
                 raise Invalid("EARLY_FINISH")
             if self.tick-player.last_check > HISTORY:
                 raise Invalid("MISSING_CHECK")
-        if any(p.finish is not None and p.finish != seat for p in self.players):
+        if (self.places and self.places!=places) or any(
+                p.finish is not None and p.finish != seat for p in self.players):
             if self.review:
-                self.review.event(self.tick,"Disputed winner",None,"No XP awarded.",True)
+                self.review.event(self.tick,"Disputed order" if self.cup else "Disputed winner",None,
+                                  "No XP awarded.",True)
             self.close("DESYNC")
             return
         player.finish = seat
+        self.places = places
         self.award_if_finished()
 
     def award_if_finished(self):
@@ -532,11 +585,17 @@ class Room:
         for p,xp,record in updates:
             p.xp, p.career = xp, record
         self.players[seat].series_wins += 1
+        if self.cup:
+            for racer, place in zip(self.players, self.places):
+                racer.points += GP_POINTS[place-1]
+            if self.review:
+                self.review.event(self.tick, "Places by seat", None, " ".join(map(str,self.places)))
         self.stop_clock()
         if self.review:
             self.review.finish(self.tick, "finished", seat)
         self.phase = RESULTS
-        self.deadline = time.monotonic() + (PRIVATE_RESULTS_SECONDS if self.code else 60)
+        duration = (14 if self.round==self.rounds else 9) if self.cup else PRIVATE_RESULTS_SECONDS
+        self.deadline = time.monotonic() + (duration if self.code else 60)
         self.state(stats=True)
         return True
 
@@ -547,6 +606,8 @@ class Room:
             self.configure(p, words)
             return
         if self.custom and words[0] in ("VOTE", "START"):
+            if self.cup and words[0]=="VOTE":
+                return
             # Discard input for a previous ballot, including a vote
             # crossing a change from courses to arenas.
             if len(words) != (3 if words[0]=="VOTE" else 2) or number(words[-1], 0xffffffff) != self.revision:
@@ -562,6 +623,8 @@ class Room:
         # A retry or a final burst of queued inputs can cross the results
         # broadcast. Never reopen the race or grant a second award.
         if self.phase == RESULTS:
+            if self.cup and words == ["ORDER", "".join(map(str,self.places))]:
+                return
             if words == ["FINISH", str(p.finish)]:
                 return
             if words[0] in ("PAD", "SYNC") and (len(words) == 3 or
@@ -602,7 +665,12 @@ class Room:
                 if self.review:
                     self.review.sample(self.players.index(p), tick, x, z, rank)
             self.check(tick, number(words[2], 0xffffffff), p)
-        elif self.phase == RACE and len(words) == 2 and words[0] == "FINISH":
+        elif self.phase == RACE and len(words)==2 and words[0]=="ORDER" and self.cup:
+            if sorted(words[1]) != list("12345678"[:self.size]):
+                raise Invalid("ORDER")
+            places = tuple(map(int, words[1]))
+            self.finish(p, places.index(1), places)
+        elif self.phase == RACE and len(words) == 2 and words[0] == "FINISH" and not self.cup:
             self.finish(p, number(words[1], self.size - 1))
         else:
             raise Invalid("COMMAND")
@@ -634,13 +702,17 @@ class Relay:
     def private_room(self, player, request, size, protocol, mode):
         if protocol != 7:
             raise Invalid("HELLO")
-        if request == ["HOST"]:
+        if request == ["HOST"] or (request==["HOSTGP"] and player.cups and mode==VS):
             used = {r.code for r in self.rooms}
             for _ in range(16):
                 code = f"{secrets.randbelow(10**CODE_DIGITS):0{CODE_DIGITS}d}"
                 if code not in used:
                     room = Room(size, self.db, protocol, mode, self.store, code)
                     room.custom = player.rules
+                    room.cups = player.cups
+                    if request==["HOSTGP"]:
+                        room.cup, room.rounds, room.tracks = 1, 4, cup_tracks(1)
+                        room.new_ballot()
                     return room
             raise Invalid("BUSY")
         if len(request) != 2 or request[0] != "JOIN" or not re.fullmatch(r"[0-9]{8}", request[1]):
@@ -658,7 +730,7 @@ class Relay:
                 self.failed_codes.pop(next(iter(self.failed_codes)))
             self.failed_codes[who] = (until, attempts+1)
             raise Invalid("CODE")
-        if room.custom != player.rules:
+        if room.custom != player.rules or room.cups != player.cups:
             raise Invalid("UPDATE")
         if len(room.players) >= room.size:
             raise Invalid("FULL")
@@ -675,10 +747,15 @@ class Relay:
         # Direct LAN clients have no separate DATA line.
         if words[:2] == ["HELLO", "7"] and len(words) > 9:
             words, invite = words[:9], words[9:]
+        if invite and invite[-1] == "CUPS":
+            player.cups = True
+            invite = invite[:-1]
+            if not invite or invite[-1]!="RULES":
+                raise Invalid("HELLO")
         if invite and invite[-1] == "RULES":
             player.rules = True
             invite = invite[:-1]
-            if len(invite)<2 or invite[-1]!="STATS" or invite[0] not in ("HOST","JOIN"):
+            if len(invite)<2 or invite[-1]!="STATS" or invite[0] not in ("HOST","HOSTGP","JOIN"):
                 raise Invalid("HELLO")
         if invite and invite[-1] == "STATS":
             player.wants_stats = True
@@ -778,7 +855,7 @@ class Relay:
                     invite = None
                     if words[:2] == ["HELLO","8"]:
                         proof = await asyncio.wait_for(reader.readline(), 3)
-                        if not re.fullmatch(rb"DATA [0-9a-f]{64}(?: HOST| JOIN [0-9]{8})?(?: STATS(?: RULES)?)?\n", proof):
+                        if not re.fullmatch(rb"DATA [0-9a-f]{64}(?: HOST(?:GP)?| JOIN [0-9]{8})?(?: STATS(?: RULES(?: CUPS)?)?)?\n", proof):
                             raise Invalid("HELLO")
                         manifest, *invite = proof[5:-1].decode("ascii").split(" ")
                     room = self.join(player, words, manifest, invite)

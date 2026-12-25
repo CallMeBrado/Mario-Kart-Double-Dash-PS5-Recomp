@@ -335,7 +335,31 @@ void online_stop(void) {
     code_retry=false;
 }
 
+static void custom_cup(unsigned press) {
+    RoomRules *r=&screen.draft;
+    unsigned id=screen.course_cursor+1;
+    if (press&ORBIS_PAD_BUTTON_CIRCLE) screen.editing=1;
+    else if (press&ORBIS_PAD_BUTTON_LEFT) screen.course_cursor=(id+14)%16;
+    else if (press&ORBIS_PAD_BUTTON_RIGHT) screen.course_cursor=id%16;
+    else if (press&ORBIS_PAD_BUTTON_UP) screen.course_cursor=(id+11)%16;
+    else if (press&ORBIS_PAD_BUTTON_DOWN) screen.course_cursor=(id+3)%16;
+    else if (press&ORBIS_PAD_BUTTON_SQUARE) {
+        if (r->rounds) r->rounds--;
+    } else if (press&ORBIS_PAD_BUTTON_CROSS) {
+        unsigned i=0;
+        while (i<r->rounds && r->tracks[i]!=id) ++i;
+        if (i<r->rounds) {
+            for (++i;i<r->rounds;i++) r->tracks[i-1]=r->tracks[i];
+            r->rounds--;
+        } else if (r->rounds<MAX_ROUNDS) r->tracks[r->rounds++]=id;
+    } else if ((press&ORBIS_PAD_BUTTON_TRIANGLE) && r->rounds>=2) {
+        net_set_rules(r,screen.series.revision);
+        screen.editing=screen.rule_error=0;
+    }
+}
+
 static void room_settings(unsigned press) {
+    if (screen.editing==2 && !screen.seat) { custom_cup(press); return; }
     if (press&(ORBIS_PAD_BUTTON_CIRCLE|ORBIS_PAD_BUTTON_L1)) {
         screen.editing=screen.rule_error=0;
         return;
@@ -345,6 +369,11 @@ static void room_settings(unsigned press) {
     unsigned row=screen.rule_cursor;
     if (press&ORBIS_PAD_BUTTON_CROSS) {
         if (battle_mode(r->mode) && screen.count>4) return;
+        if (r->cup==CUP_CUSTOM) {
+            screen.editing=2;
+            screen.course_cursor=0;
+            return;
+        }
         net_set_rules(r,screen.series.revision);
         screen.editing=screen.rule_error=0;
     } else if (press&(ORBIS_PAD_BUTTON_UP|ORBIS_PAD_BUTTON_DOWN)) {
@@ -355,17 +384,31 @@ static void room_settings(unsigned press) {
         const bool next=press&ORBIS_PAD_BUTTON_RIGHT;
         unsigned capacity=battle_mode(r->mode) ? 4 : 8;
         if (row==0) {
-            unsigned i=0;
-            while (i<3 && online_mode_at(i)!=r->mode) i++;
-            r->mode=online_mode_at(i+(next ? 1 : 3));
+            const unsigned modes[]={MODE_VS,MODE_VS,MODE_BALLOON,MODE_SHINE,MODE_BOMB};
+            unsigned i=r->cup ? 1 : 0;
+            while (i<4 && modes[i]!=r->mode) i++;
+            i=(i+(next ? 1 : 4))%5;
+            if (r->cup || i==1) r->rounds=i==1 ? 4 : 1;
+            r->cup=i==1 ? CUP_MUSHROOM : CUP_NONE;
+            r->mode=modes[i];
             if (battle_mode(r->mode)) {
                 r->engine=1;
                 r->items=0;
                 if (r->cpus>3) r->cpus=3;
-            } else if (r->cpus==3) r->cpus=7;
+            } else if (capacity==4 && r->cpus==3) r->cpus=7;
         } else if (row==1) r->engine=(r->engine+(next ? 1 : 3))%4;
         else if (row==2) r->items=(r->items+(next ? 1 : 3))%4;
         else if (row==3) r->cpus=(r->cpus+(next ? 1 : capacity-1))%capacity;
+        else if (r->cup) {
+            r->cup=1+(r->cup+(next ? 0 : CUP_CUSTOM-2))%CUP_CUSTOM;
+            r->rounds=r->cup==CUP_ALL ? 16 : 4;
+            if (r->cup==CUP_CUSTOM) {
+                if (screen.series.rules.cup==CUP_CUSTOM) {
+                    r->rounds=screen.series.rules.rounds;
+                    memcpy(r->tracks,screen.series.rules.tracks,sizeof r->tracks);
+                } else r->rounds=0;
+            }
+        }
         else r->rounds=1+(r->rounds+(next ? 0 : MAX_ROUNDS-2))%MAX_ROUNDS;
     }
 }
@@ -439,7 +482,7 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
             return 1;
         }
         if ((press&ORBIS_PAD_BUTTON_SQUARE) ||
-            ((screen.cursor&1) && (press&ORBIS_PAD_BUTTON_RIGHT))) {
+            (!screen.series.rules.cup && (screen.cursor&1) && (press&ORBIS_PAD_BUTTON_RIGHT))) {
             screen.focus=screen.count>1 && !screen.seat ? 2 : 1;
             screen.show_stats=0;
             return 1;
@@ -488,7 +531,8 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
             }
             screen.phase=NET_MODE;
             screen.room=ROOM_PUBLIC;
-            screen.cursor=0;
+            screen.cursor=screen.create_gp ? 5 : 0;
+            screen.create_gp=0;
             while (screen.cursor<3 && online_mode_at(screen.cursor)!=screen.mode) screen.cursor++;
             return 1;
         }
@@ -501,10 +545,9 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
         return 1;
     }
     if (screen.phase==NET_MODE) {
-        // The bottom row is one wide button. Remember the column on return.
         if (press&(ORBIS_PAD_BUTTON_UP|ORBIS_PAD_BUTTON_DOWN))
             screen.cursor=(screen.cursor+(press&ORBIS_PAD_BUTTON_UP ? 4 : 2))%6;
-        else if (screen.cursor<4 && (press&(ORBIS_PAD_BUTTON_LEFT|ORBIS_PAD_BUTTON_RIGHT))) screen.cursor^=1;
+        else if (press&(ORBIS_PAD_BUTTON_LEFT|ORBIS_PAD_BUTTON_RIGHT)) screen.cursor^=1;
         else if (press&ORBIS_PAD_BUTTON_TRIANGLE) {
             screen.phase=NET_CODE;
             screen.room=ROOM_JOIN;
@@ -512,11 +555,12 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
             screen.size=8;
             screen.code[0]=0;
             screen.cursor=0;
-        } else if (screen.cursor>=4) {
+        } else if (screen.cursor==4) {
             my_stats(press);
         } else if (press&(ORBIS_PAD_BUTTON_CROSS|ORBIS_PAD_BUTTON_SQUARE)) {
-            screen.room=press&ORBIS_PAD_BUTTON_SQUARE ? ROOM_CREATE : ROOM_PUBLIC;
-            screen.mode=online_mode_at(screen.cursor);
+            screen.create_gp=screen.cursor==5;
+            screen.room=screen.create_gp || (press&ORBIS_PAD_BUTTON_SQUARE) ? ROOM_CREATE : ROOM_PUBLIC;
+            screen.mode=screen.create_gp ? MODE_VS : online_mode_at(screen.cursor);
             screen.size=battle_mode(screen.mode) ? 4 : 8;
             screen.cursor=driver_index(screen.players[0].team.front);
             screen.phase=NET_DRIVER;
@@ -540,6 +584,12 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
         } else if (screen.phase==NET_VOTE && screen.room && !screen.seat &&
                    (screen.count>=2 || screen.series.rules.cpus) && (press&ORBIS_PAD_BUTTON_TRIANGLE))
             net_start_room();
+        else if (screen.phase==NET_VOTE && screen.series.rules.cup) {
+            unsigned n=screen.series.rules.rounds;
+            if (press&(ORBIS_PAD_BUTTON_LEFT|ORBIS_PAD_BUTTON_UP)) screen.cursor=(screen.cursor+n-1)%n;
+            else if (press&(ORBIS_PAD_BUTTON_RIGHT|ORBIS_PAD_BUTTON_DOWN)) screen.cursor=(screen.cursor+1)%n;
+            else if (press&ORBIS_PAD_BUTTON_CROSS) screen.cursor=0;
+        }
         else if (screen.phase==NET_VOTE && (press&(ORBIS_PAD_BUTTON_UP|ORBIS_PAD_BUTTON_DOWN))) screen.cursor^=2;
         else if (screen.phase==NET_VOTE && (press&(ORBIS_PAD_BUTTON_LEFT|ORBIS_PAD_BUTTON_RIGHT))) screen.cursor^=1;
         else if (press&ORBIS_PAD_BUTTON_CROSS) {
@@ -555,6 +605,7 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
                 profile.team=screen.players[0].team;
                 profile.mode=screen.mode;
                 profile.room=screen.room;
+                profile.create_gp=screen.create_gp;
                 memcpy(profile.code,screen.code,sizeof profile.code);
                 if (profile.secure && !installation_key(data)) {
                     error("Could not open this installation's online identity.");

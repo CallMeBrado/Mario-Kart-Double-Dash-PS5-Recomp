@@ -187,6 +187,23 @@ int main(int argc,char **argv)
     rules.cpu_mask=0xf0;
     rules.track=1;
     draw(&rules,out,"set-results");
+    OnlineView gp=room;
+    gp.phase=NET_MODE; gp.cursor=5;
+    draw(&gp,out,"host-gp");
+    gp.phase=NET_VOTE; gp.cursor=0;
+    gp.series=(RoomSeries){.rules={MODE_VS,1,0,0,4,CUP_MUSHROOM,{1,2,3,4}},
+                        .round=2,.revision=3,.points={10,6,8,4},.wins={1,0,0,0}};
+    draw(&gp,out,"schedule");
+    gp.editing=2; gp.course_cursor=13;
+    gp.draft=(RoomRules){MODE_VS,1,0,0,4,CUP_CUSTOM,{5,16,14,3}};
+    draw(&gp,out,"course-editor");
+    gp.editing=0; gp.phase=NET_RESULTS; gp.winner=2;
+    gp.count=gp.size=8; gp.track=2;
+    for (unsigned i=0;i<8;i++) gp.series.places[i]=1+(i+6)%8;
+    gp.series.points[2]=18;
+    draw(&gp,out,"standings");
+    gp.series.round=4;
+    draw(&gp,out,"podium");
     room.seat=2;
     room.room=ROOM_JOIN;
     room.population=4;

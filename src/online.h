@@ -7,12 +7,15 @@ enum { RACER_NAME_MAX=16 };
 enum { ROOM_PUBLIC, ROOM_CREATE, ROOM_JOIN };
 enum { ROOM_DIGITS=8 };
 enum { MAX_ROUNDS=16 };
+enum { CUP_NONE, CUP_MUSHROOM, CUP_FLOWER, CUP_STAR, CUP_SPECIAL, CUP_ALL, CUP_CUSTOM };
 typedef struct {
     unsigned mode,engine,items,cpus,rounds;
+    unsigned cup,tracks[MAX_ROUNDS];
 } RoomRules;
 typedef struct {
     RoomRules rules;
     unsigned revision,round,practice,wins[8];
+    unsigned points[8],places[8];
 } RoomSeries;
 enum { MODE_VS=3, MODE_BALLOON=4, MODE_SHINE=7, MODE_BOMB=6 };
 static inline int battle_mode(unsigned mode) {
@@ -47,6 +50,7 @@ typedef struct {
     RoomSeries series;
     RoomRules draft;
     unsigned editing,rule_cursor,rule_error;
+    unsigned create_gp,course_cursor;
     unsigned cursor, winner, cpu_mask;
     unsigned choices[4]; /* One-based course IDs, in ballot order. */
     unsigned finish_seconds, match_tick;

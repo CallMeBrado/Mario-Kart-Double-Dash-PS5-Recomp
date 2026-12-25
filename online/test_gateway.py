@@ -19,7 +19,7 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
         self.db = sqlite3.connect(":memory:")
         self.addCleanup(self.db.close)
         self.relay = Relay(self.db)
-        if self._testMethodName.startswith("test_private_"):
+        if self._testMethodName.startswith("test_private_") or self._testMethodName=="test_battle_roster":
             # Check each individual broadcast in order. Drive heartbeat
             # explicitly so a periodic duplicate cannot mask a bad update.
             self.enterContext(patch("gateway.heartbeat", new=lambda relay: asyncio.sleep(3600)))
@@ -306,6 +306,69 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((room.size,room.players[5].series_wins),(8,1))
         self.assertFalse(room.practice)
         self.assertEqual(self.relay.population(),5)
+
+    async def test_private_grand_prix(self):
+        host = await self.private(1," HOSTGP STATS RULES CUPS")
+        code = (await self.read(host,b"ROOM "))[1].decode()
+        guest = await self.private(2,f" JOIN {code} STATS RULES CUPS")
+        await self.read(guest,b"ROOM ")
+        room, = self.relay.rooms
+        p,q = room.players
+        self.assertEqual((room.cup,room.tracks),(1,(1,2,3,4)))
+        for cup in range(1,6):
+            n = 16 if cup==5 else 4
+            room.command(p, f"SET {room.revision} 3 1 0 0 {n} {cup}".split())
+            if cup==5:
+                self.assertEqual(sorted(room.tracks),list(range(1,17)))
+                self.assertEqual((room.tracks[0],room.tracks[-1]),(1,16))
+            else:
+                self.assertEqual(room.tracks,tuple(range(4*cup-3,4*cup+1)))
+        room.command(q, f"SET {room.revision} 3 1 0 0 2 6 16 2".split())
+        self.assertEqual(room.cup,5)
+        room.command(p, f"SET {room.revision} 3 1 0 7 2 6 16 2".split())
+        for i,course in enumerate((16,2)):
+            room.command(q, f"VOTE 3 {room.revision}".split())
+            self.assertFalse(q.vote)
+            room.command(p, f"START {room.revision}".split())
+            self.assertEqual((room.course,room.size),(course,8))
+            for peer in (p,q):
+                room.command(peer,["READY"])
+            for peer in (p,q):
+                room.command(peer,["PAD","0","1"])
+            order = ["ORDER","12345678" if not i else "87654321"]
+            room.command(q,order)
+            self.assertEqual(room.phase,4)
+            room.command(p,order)
+            room.command(p,order)
+            self.assertEqual([x.points for x in room.players],
+                             [10,8,6,4,3,2,1,0] if not i else [10,9,8,7,7,8,9,10])
+            room.deadline = -1
+            room.heartbeat()
+        self.assertEqual((room.round,p.points,q.points,room.code),(1,0,0,code))
+        self.assertEqual((p.xp,q.xp),(75,50))
+        self.assertEqual(room.tracks,(16,2))
+        room.command(p,f"SET {room.revision} 3 1 0 0 3".split())
+        self.assertFalse(room.cup)
+        self.assertEqual(len(set(room.choices)),4)
+
+    async def test_private_disputed_order(self):
+        host = await self.private(1," HOSTGP STATS RULES CUPS")
+        code = (await self.read(host,b"ROOM "))[1].decode()
+        guest = await self.private(2,f" JOIN {code} STATS RULES CUPS")
+        await self.read(guest,b"ROOM ")
+        room, = self.relay.rooms
+        p,q = room.players
+        room.command(p,f"SET {room.revision} 3 1 0 1 4 1".split())
+        room.command(p,f"START {room.revision}".split())
+        for peer in (p,q):
+            room.command(peer,["READY"])
+        for peer in (p,q):
+            room.command(peer,["PAD","0","1"])
+        room.command(p,["ORDER","123"])
+        room.command(q,["ORDER","132"])
+        self.assertFalse(room.phase)
+        self.assertFalse(p.points or q.points or p.xp or q.xp)
+        self.assertFalse(self.db.execute("SELECT * FROM careers").fetchall())
 
     async def test_private_public_isolation_and_host_transfer(self):
         self.relay.store = Store(self.db)

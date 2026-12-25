@@ -38,6 +38,7 @@ void net_race_sample(int x,int z,unsigned rank);
 void net_countdown(unsigned seconds);
 void net_battle_scores(const unsigned *scores,unsigned target,int holder);
 void net_finish(unsigned winner);
+void net_finish_race(unsigned winner,const unsigned places[8]);
 
 #ifdef __cplusplus
 }
