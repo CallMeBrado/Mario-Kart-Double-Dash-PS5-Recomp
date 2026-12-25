@@ -150,6 +150,16 @@ int main(int argc,char **argv)
                               .miles100=8475,.seconds=7899,.streak=3,.best=7};
     assert(changed(&mine,89,429,214,103));
     draw(&mine,out,"my-stats");
+    OnlineView board=mine;
+    board.phase=NET_BOARD;
+    board.board=(Leaderboard){.ready=1,.count=8,.rank=2,.score=75,.total=15};
+    for (unsigned i=0;i<8;i++) {
+        strcpy(board.board.rows[i].name,view.players[i].name);
+        board.board.rows[i].rank=i+1;
+        board.board.rows[i].score=80-i*5;
+        board.board.rows[i].self=i==1;
+    }
+    draw(&board,out,"rankings");
     mine.players[0].level=100;
     mine.players[0].xp=9999;
     assert(changed(&mine,574,374,174,9));
@@ -367,7 +377,7 @@ int main(int argc,char **argv)
     draw(&view,out,"error");
     /* Check bounded fields even if a caller supplies an invalid snapshot. */
     memset(&view,255,sizeof view);
-    for (unsigned i=NET_SEARCH;i<=NET_MY_STATS;++i) {
+    for (unsigned i=NET_SEARCH;i<=NET_BOARD;++i) {
         view.phase=i;
         draw(&view,NULL,NULL);
     }

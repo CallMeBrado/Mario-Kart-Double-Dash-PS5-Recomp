@@ -40,6 +40,24 @@ class ReviewCases(unittest.TestCase):
         room = self.relay.join(p,fields.split(),proof,invite)
         return room,p
 
+    def test_titles_use_podium_tiebreak_and_publish_once(self):
+        flags = ["STATS","RULES","CUPS"]
+        room,a = self.join(1,size=8,invite=["HOSTGP",*flags])
+        _,b = self.join(2,size=8,invite=["JOIN",room.code,*flags])
+        room.command(a,f"SET {room.revision} 3 1 0 0 2 6 8 16".split())
+        for order in ("12","21"):
+            room.command(a,f"START {room.revision}".split())
+            room.phase=RACE
+            room.tick=720
+            a.last_check=b.last_check=720
+            for p in (a,b,b):
+                room.command(p,["ORDER",order])
+            room.deadline=-1
+            room.heartbeat()
+        for p in (a,b):
+            rows=self.db.execute("SELECT xp,wins,titles,vs FROM rankings WHERE key=?",(p.key,)).fetchall()
+            self.assertEqual(rows,[(75,1,int(p is b),1)]*2)
+
     def test_private_rounds_preserve_room_and_award_once(self):
         for mode in (3, 4, 6, 7):
             base = mode*10

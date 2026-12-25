@@ -101,6 +101,29 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.db.total_changes, writes)
             await self.count_online(0)
 
+    async def test_rankings(self):
+        for i in range(10):
+            key=hashlib.sha256(f"{i:032x}".encode()).digest()
+            for week in (0,500):
+                self.db.execute("INSERT INTO rankings VALUES (?,?,?,?,?,?,?,?,?,?)",
+                                (week,key,f"Racer {i}",100-i//2,9,2,3,2,1,3))
+        with patch("server.week_number",return_value=500):
+            for metric,value in enumerate([96,9,2,3,2,1,3]):
+                ws=await self.open()
+                await ws.send(f"BOARD {9:032x} {metric} 1 1\n")
+                rank=9 if not metric else 1
+                await self.read(ws,f"BOARD 1 10 {rank} {value}\n".encode())
+                for _ in range(2):
+                    row=await self.read(ws,b"ROW ")
+                    self.assertEqual(len(row),5)
+                await self.read(ws,b"END\n")
+        with patch("server.week_number",return_value=501):
+            ws=await self.open()
+            await ws.send(f"BOARD {9:032x} 0 1 0\n")
+            await self.read(ws,b"BOARD 0 0 0 0\n")
+            await self.read(ws,b"END\n")
+        await self.count_online(0)
+
     async def test_http_and_upgrade(self):
         reader, writer = await asyncio.open_connection("127.0.0.1", self.port)
         try:
@@ -346,6 +369,8 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
             room.heartbeat()
         self.assertEqual((room.round,p.points,q.points,room.code),(1,0,0,code))
         self.assertEqual((p.xp,q.xp),(75,50))
+        self.assertEqual(self.db.execute("SELECT xp,wins,titles,vs FROM rankings WHERE period=0 AND key=?",
+                                        (p.key,)).fetchone(),(75,1,0,1))
         self.assertEqual(room.tracks,(16,2))
         room.command(p,f"SET {room.revision} 3 1 0 0 3".split())
         self.assertFalse(room.cup)

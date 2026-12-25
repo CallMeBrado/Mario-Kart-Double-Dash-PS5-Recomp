@@ -76,6 +76,8 @@ then confirm your driver, partner and kart. Circle goes back one step.
 
 On the mode screen, press Up from **VS Race** and Cross to open **My Stats**
 without joining a lobby. Cross refreshes your record and Circle goes back.
+Press R1 on the mode screen for **World rankings**. Left and Right change
+category, Up and Down change page, and Square switches the time period.
 Square hosts a private room in the highlighted mode.
 Triangle opens the eight-digit keypad. Use Cross to select a digit and
 Square to delete one. The host starts with Triangle on the voting screen.

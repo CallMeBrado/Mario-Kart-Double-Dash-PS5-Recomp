@@ -163,7 +163,7 @@ static void header(Surface s,const OnlineView *v)
         racer_banner(s,v);
     else {
         panel(s,1080,62,345,70,ink);
-        const char *title=v->phase==NET_MY_STATS ? "My Stats" : v->series.rules.cup ? "Grand Prix" :
+        const char *title=v->phase==NET_BOARD ? "Rankings" : v->phase==NET_MY_STATS ? "My Stats" : v->series.rules.cup ? "Grand Prix" :
                          v->room && (v->phase==NET_ERROR || v->phase==NET_CONNECT)
                         ? "Private room" : mode_name(v->mode);
         centered(s,1250,110,fit(title,38,318),white,title);
@@ -206,6 +206,13 @@ static void footer(Surface s,const OnlineView *v)
     int picking=phase>=NET_DRIVER && phase<=NET_MODE;
     box(s,0,928,W,3,sky);
     box(s,0,931,W,108,navy);
+    if (phase==NET_BOARD) {
+        button(s,70,985,DPAD); text(s,108,995,25,white,"Category / page");
+        button(s,439,985,SQUARE); text(s,480,995,25,white,v->board.weekly ? "All time" : "This week");
+        button(s,798,985,CROSS); text(s,838,995,25,white,"Refresh");
+        button(s,1156,985,CIRCLE); text(s,1195,995,25,white,"Back");
+        return;
+    }
     if (phase==NET_MY_STATS) {
         if (v->players[0].level || v->error[0]) {
             button(s,94,985,CROSS);
@@ -487,6 +494,11 @@ static void mode_picker(Surface s,const OnlineView *v)
         {"Hit rivals with bombs","to fill your stars."}
     };
     text(s,70,248,46,white,"Choose a mode");
+    panel(s,708,204,370,64,navy);
+    box(s,737,217,58,39,white);
+    box(s,740,220,52,33,ink);
+    centered(s,766,245,23,white,"R1");
+    text(s,817,245,27,white,"World rankings");
     for (unsigned i=0;i<4;i++) {
         unsigned mode=online_mode_at(i);
         int x=70+662*(i%2),y=282+284*(i/2),w=0,h=0;
@@ -781,6 +793,54 @@ static void player_card(Surface s,const OnlineView *v,unsigned seat)
         int size=fit(summary,22,112);
         text(s,753-ui_label_width(size,summary),y,size,gold,summary);
     }
+}
+
+static void rankings(Surface s,const OnlineView *v)
+{
+    const Leaderboard *b=&v->board;
+    static const char *const metrics[BOARD_METRICS]={
+        "XP earned","Total wins","Grand Prix titles","VS Race wins",
+        "Balloon Battle wins","Shine Thief wins","Bob-omb Blast wins"
+    };
+    const uint32_t medals[]={gold,0xffc8e1ff,0xfff9995b};
+    char line[80];
+    text(s,70,249,44,white,"World rankings");
+    panel(s,995,195,353,72,gold);
+    centered(s,1170,242,30,ink,b->weekly ? "THIS WEEK" : "ALL TIME");
+    for (unsigned i=0;i<BOARD_METRICS;i++) {
+        int y=301+65*i,active=i==b->metric;
+        panel(s,70,y,421,56,active ? gold : navy);
+        text(s,102,y+38,27,active ? ink : white,metrics[i]);
+        if (active) chevron(s,451,y+14,28,7,ink);
+    }
+    box(s,68,774,428,78,0xff104696);
+    if (b->ready && b->rank) snprintf(line,sizeof line,"You    #%u    /    %u",b->rank,b->score);
+    else snprintf(line,sizeof line,"%s",b->ready ? "You're unranked" : "Your rank    --");
+    centered(s,282,824,fit(line,28,395),gold,line);
+    if (!b->ready || !b->count) {
+        centered(s,959,574,32,ice,v->error[0] ? "Rankings unavailable" :
+                 b->ready ? "No scores yet" : "Loading rankings...");
+    } else {
+        centered(s,621,327,22,ice,"Rank");
+        text(s,726,327,22,ice,"Player");
+        centered(s,1249,327,22,ice,b->metric==0 ? "XP" : b->metric==2 ? "Titles" : "Wins");
+        for (unsigned i=0;i<b->count && i<BOARD_ROWS;i++) {
+            unsigned rank=b->rows[i].rank;
+            int y=343+60*i;
+            box(s,553,y,803,54,b->rows[i].self ? sky : 0xff1a4c8c);
+            box(s,556,y+3,797,48,b->rows[i].self ? 0xff104696 : navy);
+            snprintf(line,sizeof line,"#%u",rank);
+            centered(s,621,y+36,fit(line,26,115),rank && rank<=3 ? medals[rank-1] : ice,line);
+            snprintf(line,sizeof line,"%.16s%s",b->rows[i].name,b->rows[i].self ? "   (You)" : "");
+            text(s,726,y+36,fit(line,28,417),white,line);
+            snprintf(line,sizeof line,"%u",b->rows[i].score);
+            centered(s,1249,y+36,fit(line,28,190),gold,line);
+        }
+        snprintf(line,sizeof line,"Page %u of %u",b->page+1,(b->total+BOARD_ROWS-1)/BOARD_ROWS);
+        centered(s,957,854,23,ice,line);
+    }
+    centered(s,720,898,24,ice,b->weekly ? "Weekly rankings reset on Monday at 00:00 UTC." :
+             "Left and Right change category. Up and Down change page.");
 }
 
 static void my_stats(Surface s,const OnlineView *v)
@@ -1156,11 +1216,12 @@ UiRect online_draw(const OnlineView *v,uint32_t *pixels,int stride)
         chevron(s,1339,188,30,8,gold);
         return (UiRect){LEFT+1040,172,348,64};
     }
-    if (v->phase==NET_OFF || v->phase==NET_RACE || v->phase>NET_MY_STATS) return (UiRect){0};
+    if (v->phase==NET_OFF || v->phase==NET_RACE || v->phase>NET_BOARD) return (UiRect){0};
     header(s,v);
     if (v->phase==NET_ERROR) message(s,v);
     else if (v->phase==NET_MODE) mode_picker(s,v);
     else if (v->phase==NET_MY_STATS) my_stats(s,v);
+    else if (v->phase==NET_BOARD) rankings(s,v);
     else if (v->phase==NET_CODE) code_picker(s,v);
     else if (v->phase==NET_VOTE && v->editing==2) course_editor(s,v);
     else if (v->phase==NET_RESULTS && v->series.rules.cup) championship(s,v);
@@ -1176,7 +1237,7 @@ UiRect online_draw(const OnlineView *v,uint32_t *pixels,int stride)
             else status(s,v,size);
         }
         const char *tip="Finish for 25 XP. Win for 25 more.";
-        if (v->phase==NET_SELECT) tip="Online play checks game data and records race activity, profile and install IDs for review.";
+        if (v->phase==NET_SELECT) tip="Finishes show your racer name on rankings. Game data, race activity and online IDs are checked for review.";
         if (v->phase==NET_LOAD) tip="Hold the touchpad during the match to leave.";
         if (v->phase==NET_VOTE) tip=v->count<2 ? "Waiting for racers. You can vote now." :
             battle_mode(v->mode) ? "The arena with the most votes wins. Ties are broken at random." :

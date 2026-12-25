@@ -105,6 +105,14 @@ int main(int argc,char **argv)
         wait_for(NET_MY_STATS);
         assert(!view.count && !net_ports() && view.players[0].xp==(winner ? 50 : 25));
         assert(view.careers[0].played[0]==1 && view.careers[0].wins[0]==winner);
+        Leaderboard b={0};
+        assert(net_board(&p,&b));
+        wait_for(NET_BOARD);
+        assert(view.board.ready && view.board.count==8 && view.board.total==8);
+        assert(view.board.rank==(winner ? 1 : 2) && view.board.score==(winner ? 50 : 25));
+        unsigned found=0;
+        for (unsigned i=0;i<8;i++) found+=view.board.rows[i].self;
+        assert(found==1);
     }
     net_close();
     return 0;

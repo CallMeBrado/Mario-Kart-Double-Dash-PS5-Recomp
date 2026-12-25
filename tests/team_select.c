@@ -25,6 +25,7 @@ static const char *account="Local Player-1";
 static unsigned reported,starts,roster_size=1,ballot;
 static int reject_code;
 static unsigned lookups,lookup_phase;
+static Leaderboard requested;
 static RoomRules rules;
 static int reading;
 
@@ -49,8 +50,21 @@ int net_my_stats(const NetProfile *p) {
     reading=1;
     return 1;
 }
+int net_board(const NetProfile *p,const Leaderboard *b) {
+    assert(p->key[0]);
+    requested=*b;
+    reading=2;
+    return 1;
+}
 void net_close(void) { reading=0; }
 void net_poll(OnlineView *v) {
+    if (reading==2) {
+        v->phase=NET_BOARD;
+        v->board=requested;
+        v->board.ready=1;
+        v->board.total=17;
+        return;
+    }
     if (reading) {
         v->phase=lookup_phase;
         if (lookup_phase==NET_MY_STATS) {
@@ -122,6 +136,12 @@ int main(void) {
     const RaceTeam initial={7,8,0};
     const OnlineView *v=online_view();
     start();
+    tap(BACK); tap(ORBIS_PAD_BUTTON_R1);
+    assert(v->phase==NET_BOARD && v->board.ready && !v->board.metric && !opens);
+    tap(LEFT); tap(ORBIS_PAD_BUTTON_SQUARE); tap(DOWN);
+    assert(v->board.metric==6 && v->board.weekly && v->board.page==1);
+    tap(RIGHT); assert(!v->board.metric && !v->board.page);
+    tap(BACK); tap(OK); assert(v->phase==NET_DRIVER && !reading);
     assert(same_team(team(),initial));
     char generated[RACER_NAME_MAX+1];
     strcpy(generated,v->players[0].name);

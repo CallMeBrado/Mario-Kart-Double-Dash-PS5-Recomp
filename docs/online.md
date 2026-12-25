@@ -186,6 +186,26 @@ the winner earns 25 more. Every 100 XP adds a level up to level 100.
 Leaving before results forfeits the match's XP.
 The separate Grand Prix card and unlocks do not supply or store online XP.
 
+## World rankings
+
+Press **R1** on the Online Play mode screen. **Left/Right** changes the
+category, **Up/Down** changes the page and **Square** switches between
+this week and all time. Press **Cross** to refresh or **Circle** to go back.
+You can see your place below the category list even on another page.
+Equal scores share a rank. Weekly results reset Monday at 00:00 UTC.
+
+The server publishes your chosen racer name and scores when you finish
+an online multiplayer match. Choose an alias on the team confirmation
+screen if you prefer. Rankings cover XP earned, total wins, Grand Prix
+titles, VS wins and each battle mode. GP races count as VS races. XP
+earned keeps accumulating on the board past the profile level cap.
+Solo practice and CPU slots do not score. Players with zero in a category
+are unranked there.
+
+All-time XP starts with your previously saved XP, and all-time wins start
+with your recorded wins. Old profiles appear as **Racer** until their
+next finish. Titles and weekly rankings start with the rankings update.
+
 ## Player stats
 
 From **VS Race**, press **Up** once and **Cross** to open **My Stats**.

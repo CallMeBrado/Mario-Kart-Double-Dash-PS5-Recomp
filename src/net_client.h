@@ -13,6 +13,7 @@ typedef struct {
 void net_disc(const char *path);
 int net_open(const NetProfile *profile, unsigned size);
 int net_my_stats(const NetProfile *profile);
+int net_board(const NetProfile *profile,const Leaderboard *request);
 void net_close(void);
 void net_poll(OnlineView *view);
 void net_vote(unsigned track);

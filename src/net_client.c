@@ -43,7 +43,7 @@ static struct {
     unsigned reserve,last_starved,trim_us;
     int x,z;
     unsigned rank;
-    bool reviewed,sampled,stats_only;
+    bool reviewed,sampled,stats_only,board_only,board_header;
     bool room_confirmed;
     char invite[ROOM_DIGITS+7];
     uint16_t frames[HISTORY][8];
@@ -171,6 +171,33 @@ static bool message(char *line) {
         *line++=0;
     }
     OnlineView *old=&linkup.view;
+    if (linkup.board_only) {
+        Leaderboard *b=&old->board;
+        if (!linkup.board_header) {
+            if (n!=5 || strcmp(v[0],"BOARD") || !number(v[1],b->page,&b->page) ||
+                !number(v[2],8000008,&b->total) || !number(v[3],b->total,&b->rank) ||
+                !number(v[4],UINT32_MAX,&b->score) || !!b->score!=!!b->rank ||
+                (b->page && b->page*BOARD_ROWS>=b->total)) return false;
+            linkup.board_header=true;
+            return true;
+        }
+        if (n==1 && !strcmp(v[0],"END")) {
+            unsigned left=b->total-b->page*BOARD_ROWS;
+            if (b->count!=(left<BOARD_ROWS ? left : BOARD_ROWS)) return false;
+            b->ready=1;
+            old->phase=NET_BOARD;
+            return true;
+        }
+        unsigned i=b->count;
+        if (n!=5 || strcmp(v[0],"ROW") || i>=BOARD_ROWS ||
+            !number(v[1],b->total,&b->rows[i].rank) || !b->rows[i].rank ||
+            !number(v[2],UINT32_MAX,&b->rows[i].score) || !b->rows[i].score ||
+            !number(v[3],1,&b->rows[i].self) || !decode_name(v[4],b->rows[i].name) ||
+            (i && b->rows[i].score>b->rows[i-1].score) ||
+            (b->rows[i].self && (b->rows[i].rank!=b->rank || b->rows[i].score!=b->score))) return false;
+        b->count++;
+        return true;
+    }
     // The relay sends the complete set before a roster change or result.
     // Publish it atomically with STATE so the stats cannot move to a
     // different player when a seat is vacated.
@@ -666,7 +693,7 @@ void net_close(void) {
     started=false;
 }
 
-static int open_connection(const NetProfile *p,unsigned size,bool stats_only) {
+static int open_connection(const NetProfile *p,unsigned size,bool stats_only,const Leaderboard *board) {
     net_close();
     const unsigned mode=p->mode ? p->mode : MODE_VS;
     if (!p->port || p->port>65535 || strlen(p->key)!=32 || strspn(p->key,hex_digits)!=32) return 0;
@@ -691,7 +718,12 @@ static int open_connection(const NetProfile *p,unsigned size,bool stats_only) {
         }
 #endif
     } else valid=inet_pton(AF_INET,p->host,&linkup.address.sin_addr)==1 && linkup.address.sin_addr.s_addr;
-    if (valid && stats_only) {
+    if (valid && board) {
+        linkup.board_only=true;
+        linkup.view.board=(Leaderboard){.page=board->page,.metric=board->metric,.weekly=board->weekly};
+        linkup.length=snprintf(linkup.sends,sizeof linkup.sends,"BOARD %s %u %u %u\n",
+                               p->key,board->metric,board->weekly,board->page);
+    } else if (valid && stats_only) {
         linkup.stats_only=true;
         linkup.length=snprintf(linkup.sends,sizeof linkup.sends,"MY_STATS %s\n",p->key);
     } else if (valid) {
@@ -741,11 +773,16 @@ static int open_connection(const NetProfile *p,unsigned size,bool stats_only) {
 }
 
 int net_open(const NetProfile *p,unsigned size) {
-    return open_connection(p,size,false);
+    return open_connection(p,size,false,NULL);
 }
 
 int net_my_stats(const NetProfile *p) {
-    return open_connection(p,0,true);
+    return open_connection(p,0,true,NULL);
+}
+
+int net_board(const NetProfile *p,const Leaderboard *request) {
+    return request && request->metric<BOARD_METRICS && request->weekly<2 &&
+           request->page<=1000000 && open_connection(p,0,true,request);
 }
 
 void net_poll(OnlineView *view) {

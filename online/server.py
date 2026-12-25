@@ -30,6 +30,8 @@ PRIVATE_RESULTS_SECONDS = 6
 MAX_ROUNDS = 16
 ALL_CUP, CUSTOM_CUP = 5, 6
 GP_POINTS = (10, 8, 6, 4, 3, 2, 1, 0)
+METRICS = ("xp", "wins", "titles", "vs", "balloon", "shine", "blast")
+PAGE_SIZE = 8
 CPU_TEAMS = ((7,8,0),(1,2,3),(9,10,6),(5,6,2),(13,14,1),(11,12,4),(15,16,7))
 VS, BALLOON, SHINE, BOMB = 3, 4, 7, 6
 BATTLES = (BALLOON, SHINE, BOMB)
@@ -65,6 +67,24 @@ def number(token, limit):
     if len(token) > 10 or not token.isdigit() or int(token) > limit:
         raise Invalid("RANGE")
     return int(token)
+
+
+def week_number():
+    # Unix day zero was Thursday. Monday 00:00 UTC begins a new week.
+    return (int(time.time())//86400 + 3)//7
+
+
+def update_ranks(db, player, mode, won, champion, week):
+    wins = [int(won and mode==m) for m in CAREER_MODES]
+    for period in (0, week):
+        db.execute("""INSERT INTO rankings VALUES (?,?,?,?,?,?,?,?,?,?)
+                    ON CONFLICT(period,key) DO UPDATE SET
+                    name=excluded.name, xp=xp+excluded.xp, wins=wins+excluded.wins,
+                    titles=titles+excluded.titles, vs=vs+excluded.vs,
+                    balloon=balloon+excluded.balloon, shine=shine+excluded.shine,
+                    blast=blast+excluded.blast""",
+                   (period, player.key, player.name, 50 if won else 25,
+                    int(won), int(champion), *wins))
 
 
 def display_name(token, extended):
@@ -567,10 +587,19 @@ class Room:
         if not active or any(p.finish is None or p.writer.is_closing() for p in active):
             return False
         seat = active[0].finish
+        champion = None
+        if self.cup and self.round == self.rounds:
+            # Use the same countback as the podium, including this race.
+            champion = max(range(self.size), key=lambda i: (
+                self.players[i].points + GP_POINTS[self.places[i]-1],
+                self.players[i].series_wins + (seat==i), -self.places[i]))
         # No profile rows for aborted races. Apply all awards together once.
         updates = []
         try:
             with self.db:
+                week = week_number()
+                if not self.practice:
+                    self.db.execute("DELETE FROM rankings WHERE period>0 AND period<?", (week,))
                 for i, p in enumerate(self.players):
                     if not p.cpu and not self.practice:
                         xp = min(MAX_XP, p.xp + (50 if i == seat else 25))
@@ -578,6 +607,7 @@ class Room:
                         self.db.execute("INSERT OR REPLACE INTO profiles VALUES (?, ?)", (p.key, xp))
                         self.db.execute("INSERT OR REPLACE INTO careers VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                                         (p.key, *record))
+                        update_ranks(self.db, p, self.mode, i==seat, i==champion, week)
                         updates.append((p,xp,record))
         except sqlite3.Error:
             self.close("STORAGE")
@@ -692,6 +722,49 @@ class Relay:
         self.rooms = set()
         self.clients = 0
         self.failed_codes = {}
+        with db:
+            db.execute("""CREATE TABLE IF NOT EXISTS rankings (
+                period INTEGER NOT NULL, key BLOB NOT NULL, name TEXT NOT NULL,
+                xp INTEGER NOT NULL, wins INTEGER NOT NULL, titles INTEGER NOT NULL,
+                vs INTEGER NOT NULL, balloon INTEGER NOT NULL, shine INTEGER NOT NULL, blast INTEGER NOT NULL,
+                PRIMARY KEY(period,key))""")
+            # Old profiles didn't retain a public name. The next completed
+            # match replaces the generic label with the chosen racer name.
+            db.execute("""INSERT OR IGNORE INTO rankings
+                SELECT 0, p.key, 'Racer', p.xp,
+                       coalesce(c.race_wins+c.balloon_wins+c.shine_wins+c.blast_wins,0), 0,
+                       coalesce(c.race_wins,0), coalesce(c.balloon_wins,0),
+                       coalesce(c.shine_wins,0), coalesce(c.blast_wins,0)
+                FROM profiles p LEFT JOIN careers c ON c.key=p.key""")
+            for column in METRICS:
+                db.execute(f"CREATE INDEX IF NOT EXISTS leaders_{column} ON rankings(period,{column} DESC,key)")
+
+    def leaderboard(self, p, words):
+        if len(words)!=5 or not re.fullmatch("[0-9a-f]{32}",words[1]):
+            raise Invalid("FORMAT")
+        key = hashlib.sha256(words[1].encode("ascii")).digest()
+        metric = number(words[2], len(METRICS)-1)
+        period = week_number() if number(words[3],1) else 0
+        page = number(words[4], 1000000)
+        # Only names, scores and ranks leave the relay. Tied scores share
+        # a rank, with stable row order when moving between pages.
+        column = METRICS[metric]
+        bounds = f"FROM rankings WHERE period=? AND {column}>0"
+        total = self.db.execute(f"SELECT count(*) {bounds}", (period,)).fetchone()[0]
+        page = min(page, max(0,total-1)//PAGE_SIZE)
+        own = self.db.execute(f"SELECT {column} {bounds} AND key=?", (period,key)).fetchone()
+        def rank(score):
+            return 1+self.db.execute(f"SELECT count(*) {bounds} AND {column}>?", (period,score)).fetchone()[0]
+        p.send(f"BOARD {page} {total} {rank(own[0]) if own else 0} {own[0] if own else 0}")
+        rows = self.db.execute(f"""SELECT name,{column},key {bounds}
+                                ORDER BY {column} DESC,key LIMIT ? OFFSET ?""",
+                               (period,PAGE_SIZE,page*PAGE_SIZE))
+        for i,(name,score,who) in enumerate(rows):
+            if not i or score!=last_score:
+                place = rank(score) if not i else page*PAGE_SIZE+i+1
+            last_score = score
+            p.send(f"ROW {place} {score} {int(key==who)} {name.encode('ascii').hex()}")
+        p.send("END")
 
     def population(self):
         # Count admitted humans once. Handshakes, probes and abandoned
@@ -838,6 +911,10 @@ class Relay:
                     raise Invalid("RATE")
                 words = line[:-1].decode("ascii").split(" ")
                 if room is None:
+                    if words[0] == "BOARD":
+                        self.leaderboard(player, words)
+                        await asyncio.wait_for(writer.drain(), timeout=2)
+                        return
                     if words == ["COUNT"]:
                         player.send(f"ONLINE {self.population()}")
                         await writer.drain()

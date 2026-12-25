@@ -182,6 +182,39 @@ static void my_stats(unsigned press) {
     strcpy(screen.error,"Could not load your stats. Check your connection and try again.");
 }
 
+static void rankings(unsigned press) {
+    Leaderboard *b=&screen.board;
+    if (press&ORBIS_PAD_BUTTON_CIRCLE) {
+        net_close();
+        screen.phase=NET_MODE;
+        screen.error[0]=0;
+        return;
+    }
+    if (screen.phase!=NET_BOARD) {
+        screen.phase=NET_BOARD;
+        *b=(Leaderboard){0};
+    } else if (press&(ORBIS_PAD_BUTTON_LEFT|ORBIS_PAD_BUTTON_RIGHT)) {
+        b->metric=(b->metric+(press&ORBIS_PAD_BUTTON_LEFT ? BOARD_METRICS-1 : 1))%BOARD_METRICS;
+        b->page=0;
+    } else if (press&ORBIS_PAD_BUTTON_SQUARE) {
+        b->weekly^=1;
+        b->page=0;
+    } else if (b->ready && (press&ORBIS_PAD_BUTTON_UP) && b->page) b->page--;
+    else if (b->ready && (press&ORBIS_PAD_BUTTON_DOWN) && (b->page+1)*BOARD_ROWS<b->total) b->page++;
+    else if (!(press&ORBIS_PAD_BUTTON_CROSS)) {
+        if (b->ready || screen.error[0]) return;
+        OnlineView reply={0};
+        net_poll(&reply);
+        if (reply.phase==NET_CONNECT) return;
+        if (reply.phase==NET_BOARD) *b=reply.board;
+        else strcpy(screen.error,"Could not load rankings.");
+        return;
+    }
+    b->ready=0;
+    screen.error[0]=0;
+    if (!net_board(&profile,b)) strcpy(screen.error,"Could not load rankings.");
+}
+
 static void changed_user(void) {
     online_stop();
     error("PS5 user changed. Relaunch the game with the profile you want to use.");
@@ -428,6 +461,10 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
     }
     if (screen.phase!=NET_ERROR && (user!=player.owner || (read_user && !read_user(user,NULL)))) {
         changed_user();
+        return 1;
+    }
+    if (screen.phase==NET_BOARD || (screen.phase==NET_MODE && (press&ORBIS_PAD_BUTTON_R1))) {
+        rankings(press);
         return 1;
     }
     if (screen.phase==NET_MY_STATS) {

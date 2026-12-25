@@ -501,7 +501,7 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
     const OnlineView *online=online_view();
     if (app.stage==RUNNING) {
         unsigned menu_buttons=buttons;
-        if ((online->phase==NET_MODE || online->phase==NET_DRIVER || online->phase==NET_PARTNER ||
+        if ((online->phase==NET_MODE || online->phase==NET_BOARD || online->phase==NET_DRIVER || online->phase==NET_PARTNER ||
              online->phase==NET_KART || online->phase==NET_VOTE || online->phase==NET_CODE) &&
             pads[0].connected && !(buttons&0xf0)) {
             int x=(int)pads[0].lx-128, y=(int)pads[0].ly-128;

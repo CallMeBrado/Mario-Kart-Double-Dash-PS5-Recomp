@@ -28,8 +28,13 @@ static inline unsigned online_mode_at(unsigned cursor) {
 enum {
     NET_OFF, NET_SEARCH, NET_VOTE, NET_LOAD, NET_RACE, NET_RESULTS,
     NET_HINT, NET_SELECT, NET_CONNECT, NET_ERROR, NET_DRIVER, NET_PARTNER, NET_KART, NET_MODE, NET_CODE,
-    NET_MY_STATS
+    NET_MY_STATS, NET_BOARD
 };
+enum { BOARD_METRICS=7, BOARD_ROWS=8 };
+typedef struct {
+    unsigned metric,weekly,page,total,rank,score,count,ready;
+    struct { char name[RACER_NAME_MAX+1]; unsigned rank,score,self; } rows[BOARD_ROWS];
+} Leaderboard;
 typedef struct {
     char name[RACER_NAME_MAX+1];
     unsigned level, xp, vote;
@@ -51,6 +56,7 @@ typedef struct {
     RoomRules draft;
     unsigned editing,rule_cursor,rule_error;
     unsigned create_gp,course_cursor;
+    Leaderboard board;
     unsigned cursor, winner, cpu_mask;
     unsigned choices[4]; /* One-based course IDs, in ballot order. */
     unsigned finish_seconds, match_tick;
