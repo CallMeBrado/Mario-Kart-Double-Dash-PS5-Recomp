@@ -9,7 +9,11 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { UI_W=1920, UI_H=1080 };
+enum { UI_W=1920, UI_H=1080, TAG_W=320, TAG_H=64, TAG_SEATS=8 };
+typedef struct {
+    uint32_t copy[TAG_SEATS][TAG_H][TAG_W];
+    uint32_t premult[TAG_H][TAG_W];
+} TagAtlas;
 typedef struct {
     GLuint fbo,color,pbo;
     GLsync fence;
@@ -22,6 +26,9 @@ static struct {
     EGLContext context;
     int width,height,hz,ready,game,wide,aa,sharp;
     GLuint program,vao,ui,scene,linear,read_fbo,read_tex;
+    GLuint tag_program,tag_texture;
+    GLint tag_rect;
+    TagAtlas *tags;
     void (GLAD_API_PTR *storage)(GLenum,GLsizei,GLenum,GLsizei,GLsizei);
     GLint mode,filter,picture;
     PictureFactors factors;
@@ -70,10 +77,20 @@ static const char fragment[] =
     "}"
     "color=vec4(mode==2?c.bgr:c,1);}";
 
-static int program(void)
+/* Restrict linear filtering to texel centers inside the occupied portion
+ * of this seat's slot. Adjacent slots and stale text must never bleed in. */
+static const char tag_fragment[] =
+    "#version 330 core\n"
+    "in vec2 uv; out vec4 color; uniform sampler2D img; uniform vec4 tag;"
+    "void main(){"
+    "vec2 p=clamp(vec2(uv.x,1.-uv.y)*tag.xy,vec2(.5),tag.xy-.5);"
+    "p.y+=tag.z;"
+    "color=texture(img,p/vec2(textureSize(img,0))).bgra*tag.w;}";
+
+static int link_program(GLuint *out,const char *source)
 {
-    g.program=glCreateProgram();
-    const char *code[]={vertex,fragment};
+    *out=glCreateProgram();
+    const char *code[]={vertex,source};
     GLint ok=0;
     for (int i=0;i<2;++i) {
         GLuint sh=glCreateShader(i ? GL_FRAGMENT_SHADER : GL_VERTEX_SHADER);
@@ -87,12 +104,24 @@ static int program(void)
             glDeleteShader(sh);
             return 0;
         }
-        glAttachShader(g.program,sh);
+        glAttachShader(*out,sh);
         glDeleteShader(sh);
     }
-    glLinkProgram(g.program);
-    glGetProgramiv(g.program,GL_LINK_STATUS,&ok);
-    if (!ok) return 0;
+    glLinkProgram(*out);
+    glGetProgramiv(*out,GL_LINK_STATUS,&ok);
+    return ok;
+}
+
+static int program(void)
+{
+    if (!link_program(&g.program,fragment) || !link_program(&g.tag_program,tag_fragment)) return 0;
+    g.tag_rect=glGetUniformLocation(g.tag_program,"tag");
+    g.tags=calloc(1,sizeof *g.tags);
+    if (g.tags) {
+        glGenTextures(1,&g.tag_texture);
+        glBindTexture(GL_TEXTURE_2D,g.tag_texture);
+        glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,TAG_W,TAG_H*TAG_SEATS,0,GL_RGBA,GL_UNSIGNED_BYTE,g.tags->copy);
+    }
     g.mode=glGetUniformLocation(g.program,"mode");
     g.filter=glGetUniformLocation(g.program,"filters");
     g.picture=glGetUniformLocation(g.program,"picture");
@@ -120,6 +149,7 @@ void gl_display_shutdown(void)
     }
     free(g.scratch);
     free(g.ui_copy);
+    free(g.tags);
     memset(&g,0,sizeof g);
 }
 
@@ -287,6 +317,88 @@ void gl_display_overlay(const uint32_t *pixels,int x,int y,int w,int h)
     glDrawArrays(GL_TRIANGLES,0,3);
     glDisable(GL_SCISSOR_TEST);
     glBindSampler(0,0);
+}
+
+static void upload_tag(const uint32_t *pixels,unsigned seat,int w,int h)
+{
+    TagAtlas *a=g.tags;
+    int y=0;
+    while (y<h && !memcmp(a->copy[seat][y],pixels+y*TAG_W,w*4)) ++y;
+    if (y==h) return;
+
+    /* Premultiply once when the name changes, before linear sampling, to
+     * keep colored edges clean against fully transparent padding. */
+    int first=y;
+    for (;y<h;++y) {
+        memcpy(a->copy[seat][y],pixels+y*TAG_W,w*4);
+        const uint8_t *src=(const uint8_t *)(pixels+y*TAG_W);
+        uint8_t *dst=(uint8_t *)a->premult[y];
+        for (int i=0;i<w*4;i+=4) {
+            unsigned alpha=src[i+3];
+            for (int c=0;c<3;++c) dst[i+c]=(src[i+c]*alpha+127)/255;
+            dst[i+3]=alpha;
+        }
+    }
+    GLint unpack,row,skip_x,skip_y;
+    glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING,&unpack);
+    glGetIntegerv(GL_UNPACK_ROW_LENGTH,&row);
+    glGetIntegerv(GL_UNPACK_SKIP_PIXELS,&skip_x);
+    glGetIntegerv(GL_UNPACK_SKIP_ROWS,&skip_y);
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER,0);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH,TAG_W);
+    glPixelStorei(GL_UNPACK_SKIP_PIXELS,0);
+    glPixelStorei(GL_UNPACK_SKIP_ROWS,0);
+    glTexSubImage2D(GL_TEXTURE_2D,0,0,seat*TAG_H+first,w,h-first,GL_RGBA,GL_UNSIGNED_BYTE,a->premult[first]);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH,row);
+    glPixelStorei(GL_UNPACK_SKIP_PIXELS,skip_x);
+    glPixelStorei(GL_UNPACK_SKIP_ROWS,skip_y);
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER,unpack);
+}
+
+void gl_display_tag(const uint32_t *pixels,unsigned seat,int x,int y,int w,int h,int opacity)
+{
+    if (!g.ready || !g.game || !g.tags || !pixels || seat>=TAG_SEATS || opacity<=0 ||
+        w<=0 || w>TAG_W || h<=0 || h>TAG_H || x<0 || x>UI_W-w || y<0 || y>UI_H-h) return;
+    if (opacity>255) opacity=255;
+
+    /* The display pass already owns the default framebuffer and VAO. Keep
+     * its bindings, viewport and the GX renderer's blend factors intact. */
+    GLint viewport[4],active,texture,sampler,shader,eq_rgb,eq_a,src_rgb,src_a,dst_rgb,dst_a;
+    GLboolean blend=glIsEnabled(GL_BLEND);
+    glGetIntegerv(GL_VIEWPORT,viewport);
+    glGetIntegerv(GL_ACTIVE_TEXTURE,&active);
+    glActiveTexture(GL_TEXTURE0);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D,&texture);
+    glGetIntegerv(GL_SAMPLER_BINDING,&sampler);
+    glGetIntegerv(GL_CURRENT_PROGRAM,&shader);
+    glGetIntegerv(GL_BLEND_EQUATION_RGB,&eq_rgb);
+    glGetIntegerv(GL_BLEND_EQUATION_ALPHA,&eq_a);
+    glGetIntegerv(GL_BLEND_SRC_RGB,&src_rgb);
+    glGetIntegerv(GL_BLEND_SRC_ALPHA,&src_a);
+    glGetIntegerv(GL_BLEND_DST_RGB,&dst_rgb);
+    glGetIntegerv(GL_BLEND_DST_ALPHA,&dst_a);
+
+    glBindTexture(GL_TEXTURE_2D,g.tag_texture);
+    upload_tag(pixels,seat,w,h);
+    glBindSampler(0,g.linear);
+    glUseProgram(g.tag_program);
+    glUniform4f(g.tag_rect,w,h,seat*TAG_H,opacity/255.f);
+    glEnable(GL_BLEND);
+    glBlendEquation(GL_FUNC_ADD);
+    glBlendFunc(GL_ONE,GL_ONE_MINUS_SRC_ALPHA);
+    int x0=x*g.width/UI_W,x1=(x+w)*g.width/UI_W;
+    int y0=y*g.height/UI_H,y1=(y+h)*g.height/UI_H;
+    glViewport(x0,g.height-y1,x1-x0,y1-y0);
+    glDrawArrays(GL_TRIANGLES,0,3);
+
+    glViewport(viewport[0],viewport[1],viewport[2],viewport[3]);
+    glBlendFuncSeparate(src_rgb,dst_rgb,src_a,dst_a);
+    glBlendEquationSeparate(eq_rgb,eq_a);
+    if (!blend) glDisable(GL_BLEND);
+    glUseProgram(shader);
+    glBindSampler(0,sampler);
+    glBindTexture(GL_TEXTURE_2D,texture);
+    glActiveTexture(active);
 }
 
 int gl_display_swap(const uint32_t *pixels)

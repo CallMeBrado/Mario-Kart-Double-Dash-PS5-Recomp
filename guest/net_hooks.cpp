@@ -4,6 +4,7 @@
 #include "finish_clock.h"
 #include "runtime.h"
 #include "battle_rules.h"
+#include "nameplates.h"
 #include <initializer_list>
 
 // Only the GM4E01 game thread touches guest memory. Native VS and battle
@@ -233,6 +234,11 @@ void __wrap_fn_8019F74C(CPU *c) {
             net_fail("Race setup changed. Return to player selection.");
         } else if (phase==17) {
             if (!run.grid) run.grid=net_grid();
+            if (run.grid) {
+                NetTag labels[8]{};
+                tags::project(c,c->r[3],run.plan.seat,run.plan.size,run.plan.mode,labels);
+                net_tags(run.plan.seed,labels);
+            }
             if (arena(run.plan)) {
                 if (run.grid) {
                     unsigned check=0;

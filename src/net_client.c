@@ -413,6 +413,7 @@ void net_poll(OnlineView *view) {
     unsigned cursor=view->phase==linkup.view.phase ? view->cursor : 0;
     *view=linkup.view;
     view->cursor=cursor;
+    view->match_tick=linkup.consumed;
     pthread_mutex_unlock(&lock);
 }
 

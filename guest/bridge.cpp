@@ -53,6 +53,28 @@ extern "C" void __wrap_fn_8000A260(CPU *cpu) {
 namespace gx {
 uint32_t present_count() { return frames.load(); }
 }
+// Keep projected positions with the batch through coalescing, repeats and
+// midpoint replay. Only the game thread may read the live camera.
+struct TagFrame {
+    unsigned seed;
+    NetTag points[8];
+};
+static std::mutex tag_mutex;
+static TagFrame current_tags,display_tags;
+void net_tags(unsigned seed,const NetTag *tags) {
+    std::lock_guard guard(tag_mutex);
+    current_tags.seed=seed;
+    for (int i=0;i<8;i++) current_tags.points[i]=tags[i];
+}
+static TagFrame read_tags() {
+    if (!net_ports()) return {};
+    std::lock_guard guard(tag_mutex);
+    return current_tags;
+}
+const NetTag *net_display_tags(unsigned seed) {
+    return seed && display_tags.seed==seed ? display_tags.points : nullptr;
+}
+
 // The GX queue has a one-frame bound. Drain it independently of the
 // software renderer, retaining only the most recent set of geometry and
 // coalescing texture creation/deletion by id. A slow frame must never
@@ -61,6 +83,7 @@ static struct {
     std::mutex mutex;
     std::condition_variable ready,consumed;
     std::shared_ptr<gx::Batch> pending;
+    TagFrame pending_tags,draw_tags;
 #ifdef MKDD_OPENGL
     std::atomic<bool> smooth{false};
     // Only the display thread holds an endpoint. The receiver reads the
@@ -98,6 +121,7 @@ static void *receive(void *) {
     while (!feed.stopping.load()) {
         std::shared_ptr<gx::Batch> b=gx::take_batch(5);
         if (!b) continue;
+        const auto labels=read_tags();
         prepare_art(*b);
         if (!gpu) raster::prepare(*b,scratch);
 #ifdef MKDD_OPENGL
@@ -130,6 +154,7 @@ static void *receive(void *) {
         }
 #endif
         feed.pending=std::move(b);
+        feed.pending_tags=labels;
         feed.pending_plan.swap(scratch);
         feed.ready.notify_one();
     }
@@ -139,7 +164,10 @@ static void *receive(void *) {
 static std::shared_ptr<gx::Batch> latest(bool &midpoint) {
     if (!feed.started) {
         auto b=gx::take_batch(0);
-        if (b) prepare_art(*b);
+        if (b) {
+            feed.draw_tags=read_tags();
+            prepare_art(*b);
+        }
         return b;
     }
     std::unique_lock lock(feed.mutex);
@@ -166,6 +194,7 @@ static std::shared_ptr<gx::Batch> latest(bool &midpoint) {
             else feed.pending->dead_textures.push_back(id);
         }
         feed.changes.clear();
+        feed.draw_tags=feed.pending_tags;
         feed.render_plan.swap(feed.pending_plan);
 #ifdef MKDD_OPENGL
         // After a late swap, prioritize the real view before the next
@@ -323,6 +352,19 @@ FrameLayout guest_update(const AppPad pads[4], uint32_t *pixels, int stride, int
         submitted=raster::submit(*batch,true,feed.render_plan.get());
     }
     if (submitted) {
+        const auto &next=feed.draw_tags;
+        if (midpoint && next.seed && next.seed==display_tags.seed) {
+            for (int i=0;i<8;i++) {
+                auto &p=display_tags.points[i];
+                const auto &q=next.points[i];
+                float dx=q.x-p.x,dy=q.y-p.y;
+                // Never sweep an old label across a camera cut or respawn.
+                if (p.depth>0 && q.depth>0 && dx*dx+dy*dy<200*200) {
+                    p.x+=dx*.5f; p.y+=dy*.5f;
+                    p.depth=(p.depth+q.depth)*.5f;
+                } else p=q;
+            }
+        } else display_tags=next;
         if (midpoint) ++interpolated;
         else ++frames;
         last_work.commands=unsigned(batch->cmds.size());

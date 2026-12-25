@@ -20,6 +20,11 @@ same mode as your friends. Each mode has its own matchmaking queue.
 In Battle Mode, the strip at the top shows everyone's balloons, time or
 stars. **YOU** marks your kart. A gold background marks the Shine holder.
 
+In races and battles, nearby opponents have a translucent nameplate with
+their display name and level. Labels fade with distance and prioritize the
+nearest drivers when karts bunch up. Your own kart and CPU replacements
+have no label. Each console places the labels using its own camera.
+
 ## Join a match
 
 1. Use the D-pad or left stick to choose your mode, driver, partner and kart.

@@ -12,6 +12,11 @@ typedef struct {
     RaceTeam teams[8];
     unsigned mode; /* Native RaceInfo mode: 3 VS, 4 Balloon, 7 Shine, 6 Bob-omb. */
 } NetPlan;
+/* Local camera data only. Pair it with the displayed GX frame, never
+ * with the network input or simulation checksum. */
+typedef struct { float x,y,depth; } NetTag;
+void net_tags(unsigned seed,const NetTag *tags);
+const NetTag *net_display_tags(unsigned seed);
 void net_menu(int here);
 unsigned net_ports(void);
 unsigned net_ticks(void);

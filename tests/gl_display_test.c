@@ -20,6 +20,69 @@ static GLenum GLAD_API_PTR simulate_busy(GLsync fence, GLbitfield flags, GLuint6
     return GL_TIMEOUT_EXPIRED;
 }
 
+static PFNGLTEXSUBIMAGE2DPROC upload;
+static unsigned uploads;
+static void GLAD_API_PTR count_uploads(GLenum target,GLint level,GLint x,GLint y,
+    GLsizei w,GLsizei h,GLenum format,GLenum type,const void *pixels)
+{
+    ++uploads;
+    upload(target,level,x,y,w,h,format,type,pixels);
+}
+
+static void check_tags(GLuint tex,uint32_t *pixels,int h)
+{
+    gl_display_game(tex,1,0,0); // Solid blue across the top quarter.
+    upload=glTexSubImage2D;
+    uploads=0;
+    glTexSubImage2D=count_uploads;
+    for (int i=0;i<320*64;i++) pixels[i]=0xff00ff00;
+    // Fill the neighboring slot and the unused part of the test slot.
+    gl_display_tag(pixels,6,450,90,320,64,255);
+    gl_display_tag(pixels,7,810,90,320,64,255);
+    assert(uploads==2);
+    for (int y=0;y<12;y++) for (int x=0;x<18;x++)
+        pixels[y*320+x]=y<3 ? 0xffff0000 : y<9 ? 0x00ff00ff : 0x8000ff00;
+    glPixelStorei(GL_UNPACK_ROW_LENGTH,11);
+    glPixelStorei(GL_UNPACK_SKIP_ROWS,3);
+    glBlendEquationSeparate(GL_FUNC_REVERSE_SUBTRACT,GL_FUNC_SUBTRACT);
+    glBlendFuncSeparate(GL_ZERO,GL_ONE,GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+    gl_display_tag(pixels,7,21,51,18,12,128);
+    gl_display_tag(pixels,7,90,51,18,12,255);
+    gl_display_tag(pixels,7,90,51,18,12,0);
+    gl_display_tag(pixels,8,90,51,18,12,255);
+    assert(uploads==3);
+    GLint v[4];
+    glGetIntegerv(GL_VIEWPORT,v);
+    assert(!v[0] && !v[1] && v[2]==h*16/9 && v[3]==h && !glIsEnabled(GL_BLEND));
+    glGetIntegerv(GL_BLEND_EQUATION_RGB,v);
+    assert(v[0]==GL_FUNC_REVERSE_SUBTRACT);
+    glGetIntegerv(GL_BLEND_SRC_ALPHA,v);
+    assert(v[0]==GL_SRC_ALPHA);
+    glGetIntegerv(GL_UNPACK_ROW_LENGTH,v);
+    assert(v[0]==11);
+    glGetIntegerv(GL_UNPACK_SKIP_ROWS,v);
+    assert(v[0]==3);
+    glBlendEquation(GL_FUNC_ADD);
+    glBlendFunc(GL_ONE,GL_ZERO);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH,0);
+    glPixelStorei(GL_UNPACK_SKIP_ROWS,0);
+    glTexSubImage2D=upload;
+    // The four corners border unused green texels on the right and bottom.
+    // Check top-down orientation, channel order and both sources of alpha.
+    uint32_t pixel;
+    for (int side=0;side<2;side++) {
+        int x=side ? 39*h/1080-1 : 21*h/1080;
+        glReadPixels(x,h-1-51*h/1080,1,1,GL_RGBA,GL_UNSIGNED_BYTE,&pixel);
+        assert(pixel==0xff7f0080);
+        glReadPixels(x,h-1-57*h/1080,1,1,GL_RGBA,GL_UNSIGNED_BYTE,&pixel);
+        assert(pixel==0xffff0000);
+        glReadPixels(x,h-63*h/1080,1,1,GL_RGBA,GL_UNSIGNED_BYTE,&pixel);
+        assert(pixel==0xffbf4000);
+    }
+    glReadPixels(90*h/1080,h-1-51*h/1080,1,1,GL_RGBA,GL_UNSIGNED_BYTE,&pixel);
+    assert(pixel==0xff0000ff && glGetError()==GL_NO_ERROR);
+}
+
 static void check_game_readback(GLuint tex,uint32_t *pixels)
 {
     assert(!gl_display_request_game(1920,1080));
@@ -173,6 +236,7 @@ int main(void)
         gl_display_game(tex,0,2,2);
         assert(gl_display_capture(pixels,1920,1));
         assert(pixels[0]==0xff000000 && pixels[960]==0xff0000ff);
+        check_tags(tex,pixels,h);
         check_game_readback(tex,pixels);
         check_picture(tex,pixels,h);
         assert(glGetError()==GL_NO_ERROR);

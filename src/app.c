@@ -11,6 +11,7 @@
 #ifdef MKDD_GUEST
 #include "player_menu.h"
 #include "online.h"
+#include "nameplates.h"
 #include "course_preview.h"
 #include "team_art.h"
 #endif
@@ -402,7 +403,12 @@ static void save_frame(const uint32_t *pixels,int stride,const char *name) {
             // The GL readback contains just the game. Include the online
             // panel in requested local captures as it appears on screen.
             if (app.ui.open) ui_draw(&app.ui,capture,1920,&app.stats);
-            else online_draw(online_view(),capture,1920);
+            else {
+                const OnlineView *view=online_view();
+                if (view->phase==NET_RACE)
+                    nameplates_draw(view,net_display_tags(view->seed),capture,1920,app.stats.active_widescreen,0);
+                online_draw(view,capture,1920);
+            }
             pixels=capture;
             stride=1920;
         }
@@ -613,6 +619,10 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
     }
     if (images) game_images(dst,stride,now);
     app.ui.watching=images && reports_watching();
+#ifdef MKDD_GUEST
+    if (online->phase==NET_RACE && !app.ui.open)
+        nameplates_draw(online,net_display_tags(online->seed),dst,stride,app.stats.active_widescreen,app.ui.gpu);
+#endif
     UiPanels panels=ui_draw(&app.ui,dst,stride,&app.stats);
 #ifdef MKDD_GUEST
     if (online->phase!=NET_OFF && !app.ui.open) {

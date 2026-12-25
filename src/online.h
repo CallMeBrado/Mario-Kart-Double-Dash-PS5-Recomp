@@ -26,7 +26,7 @@ typedef struct {
     Racer players[8];
     unsigned cursor, winner, cpu_mask;
     unsigned choices[4]; /* One-based course IDs, in ballot order. */
-    unsigned finish_seconds;
+    unsigned finish_seconds, match_tick;
     unsigned drivers, karts;
     unsigned last_level, last_xp, can_switch_name, use_alias;
     unsigned scores[4], target, scores_ready;

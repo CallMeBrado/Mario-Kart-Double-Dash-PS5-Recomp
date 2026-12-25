@@ -13,6 +13,9 @@ int gl_display_refresh(void);
 void gl_display_picture(Picture picture);
 void gl_display_game(unsigned texture, int widescreen, int aa, int sharpness);
 void gl_display_overlay(const uint32_t *pixels, int x, int y, int w, int h);
+/* Top-down straight-alpha BGRA at stride 320, up to 320x64 pixels.
+ * Place in 1920x1080 HUD coordinates after gl_display_game. */
+void gl_display_tag(const uint32_t *pixels, unsigned seat, int x, int y, int w, int h, int opacity);
 int gl_display_swap(const uint32_t *pixels);
 void gl_display_shutdown(void);
 /* One game-only frame in flight, 480x270 or 1280x720. Request after

@@ -1,5 +1,6 @@
 /* Host-only game boundary for the browser integration test. */
 #include "guest.h"
+#include "netplay.h"
 #include "setup.h"
 #include "texpack.h"
 #include <assert.h>
@@ -32,6 +33,7 @@ int guest_options(int volume,int dead,int response,int interp,int filter) {
 }
 unsigned guest_retraces(void) { return 1; }
 unsigned guest_presented(void) { return 1; }
+const NetTag *net_display_tags(unsigned seed) { (void)seed; return NULL; }
 unsigned guest_interpolated(void) { return 0; }
 unsigned guest_peak(void) { return 0; }
 FrameLayout guest_update(const AppPad pads[4], uint32_t *pixels, int stride, int aa, int sharpness) {
