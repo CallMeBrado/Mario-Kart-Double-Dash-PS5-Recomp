@@ -15,16 +15,26 @@ static unsigned previous;
 static uint64_t touch,repeat;
 static bool release;
 static char preference[608];
+static OnlineUserReader read_user;
+enum { NAME_AUTO, NAME_ALIAS, NAME_LOCAL };
+static struct {
+    int32_t owner;
+    char alias[RACER_NAME_MAX+1];
+    char local[RACER_NAME_MAX+1];
+    char path[608];
+    unsigned name_mode,level,xp;
+    bool configured_alias;
+} player;
 
 const OnlineView *online_view(void) { return &screen; }
+void online_user_reader(OnlineUserReader reader) { read_user=reader; }
 
 static void error(const char *message) {
     screen.phase=NET_ERROR;
     snprintf(screen.error,sizeof screen.error,"%s",message);
 }
 
-// Use an independent random online profile. Never send a PS5 account,
-// memory card contents or a diagnostic token to the relay.
+// Keep the original random key for XP. No platform ID is sent to the relay.
 static bool identity(const char *data,int32_t user) {
     char path[600],temp[608];
     if (user<0 || user==0xff) return false;
@@ -48,6 +58,8 @@ static bool identity(const char *data,int32_t user) {
             remove(temp);
             return false;
         }
+        // Old XP is meaningless after profile recreation.
+        remove(player.path);
     }
     for (int i=0;i<16;i++) snprintf(profile.key+i*2,3,"%02x",bytes[i]);
     if (!profile.name[0])
@@ -55,9 +67,75 @@ static bool identity(const char *data,int32_t user) {
     return true;
 }
 
+static bool read_local_name(int32_t user) {
+    char name[64]={0};
+    if (read_user && !read_user(user,name)) return false;
+    player.local[0]=0;
+    // The port's font supports printable ASCII. Never expose a truncated
+    // or partially decoded profile name. Fall back to the generated alias.
+    if (net_valid_name(name)) strcpy(player.local,name);
+    return true;
+}
+
+static void update_name(void) {
+    screen.can_switch_name=player.local[0] && strcmp(player.local,player.alias)!=0;
+    screen.use_alias=!player.local[0] || player.name_mode==NAME_ALIAS ||
+                     (player.name_mode==NAME_AUTO && player.configured_alias);
+    strcpy(profile.name,screen.use_alias ? player.alias : player.local);
+    strcpy(screen.players[0].name,profile.name);
+}
+
+// A per-user preview of the last server-confirmed XP. The relay is
+// authoritative. The cache contains neither the name nor the online key.
+static void save_preview(void) {
+    char tmp[620];
+    snprintf(tmp,sizeof tmp,"%s.tmp",player.path);
+    FILE *f=fopen(tmp,"wb");
+    if (!f) return;
+    int ok=fprintf(f,"%u %u %u %u %u %s\n",player.name_mode,player.level,player.xp,
+                   profile.secure,profile.port,profile.host)>0;
+    if (fclose(f) || !ok || rename(tmp,player.path)) remove(tmp);
+}
+
+static void load_preview(void) {
+    FILE *f=fopen(player.path,"rb");
+    if (!f) return;
+    char host[128],extra;
+    unsigned mode,level,xp,secure,port;
+    if (fscanf(f,"%1u %3u %4u %1u %5u %127s %c",&mode,&level,&xp,&secure,&port,host,&extra)==6 &&
+        mode<=NAME_LOCAL && xp<=9999 && (level==1+xp/100 || (!level && !xp))) {
+        player.name_mode=mode;
+        if (profile.secure==secure && profile.port==port && !strcmp(profile.host,host)) {
+            screen.last_level=player.level=level;
+            screen.last_xp=player.xp=xp;
+        }
+    }
+    fclose(f);
+}
+
+static void poll_profile(void) {
+    net_poll(&screen);
+    if ((screen.phase==NET_VOTE || screen.phase==NET_RESULTS) && screen.seat<screen.count) {
+        const Racer *me=&screen.players[screen.seat];
+        if (me->level!=player.level || me->xp!=player.xp) {
+            player.level=me->level;
+            player.xp=me->xp;
+            save_preview();
+        }
+    }
+}
+
+static void changed_user(void) {
+    online_stop();
+    error("PS5 user changed. Relaunch the game with the profile you want to use.");
+}
+
 static void setup(const char *data,int32_t user) {
     char path[600],line[192];
     profile=(NetProfile){0};
+    memset(&player,0,sizeof player);
+    player.owner=user;
+    if (!read_local_name(user)) { changed_user(); return; }
     snprintf(path,sizeof path,"%s/online-server.txt",data);
     FILE *f=fopen(path,"rb");
     bool valid=false;
@@ -72,13 +150,17 @@ static void setup(const char *data,int32_t user) {
         error("Check the host, port and racer name in online-server.txt.");
         return;
     }
+    player.configured_alias=profile.name[0]!=0;
+    snprintf(player.path,sizeof player.path,"%s/profiles/%08x/online-profile.txt",data,(unsigned)user);
     if (!identity(data,user)) {
         error("Could not open the online profile for this user.");
         return;
     }
     screen=(OnlineView){.phase=NET_DRIVER,.size=8,
                        .drivers=net_driver_mask(),.karts=net_kart_mask()};
-    strcpy(screen.players[0].name,profile.name);
+    strcpy(player.alias,profile.name);
+    load_preview();
+    update_name();
     // A saved team is just a suggestion. Recheck it against the current
     // card before using it and require confirmation before going online.
     snprintf(preference,sizeof preference,"%s/profiles/%08x/online-team.txt",data,(unsigned)user);
@@ -161,6 +243,7 @@ void online_stop(void) {
     net_close();
     screen=(OnlineView){0};
     profile=(NetProfile){0};
+    memset(&player,0,sizeof player);
     previous=touch=repeat=release=0;
 }
 
@@ -177,8 +260,12 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
         setup(data,user);
         return 1;
     }
+    if (screen.phase!=NET_ERROR && (user!=player.owner || (read_user && !read_user(user,NULL)))) {
+        changed_user();
+        return 1;
+    }
     if (screen.phase==NET_CONNECT || (screen.phase>=NET_SEARCH && screen.phase<=NET_RACE))
-        net_poll(&screen);
+        poll_profile();
     if (screen.phase==NET_RACE) {
         if (!(buttons&ORBIS_PAD_BUTTON_TOUCH_PAD)) touch=0;
         else if (!touch) touch=now;
@@ -211,7 +298,11 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
         return 1;
     }
     if (screen.phase==NET_SELECT || screen.phase==NET_VOTE) {
-        if (screen.phase==NET_SELECT && (press&ORBIS_PAD_BUTTON_SQUARE)) {
+        if (screen.phase==NET_SELECT && screen.can_switch_name && (press&ORBIS_PAD_BUTTON_TRIANGLE)) {
+            player.name_mode=screen.use_alias ? NAME_LOCAL : NAME_ALIAS;
+            update_name();
+            save_preview();
+        } else if (screen.phase==NET_SELECT && (press&ORBIS_PAD_BUTTON_SQUARE)) {
             RaceTeam *t=&screen.players[0].team;
             unsigned tmp=t->front;
             t->front=t->rear;
@@ -221,10 +312,17 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
         else if (press&ORBIS_PAD_BUTTON_CROSS) {
             if (screen.phase==NET_VOTE) net_vote(screen.cursor+1);
             else {
+                if (!read_local_name(user)) { changed_user(); return 1; }
+                // If a rename or temporary name lookup failure changed the
+                // preview, let the player confirm the new name first.
+                char shown[RACER_NAME_MAX+1];
+                strcpy(shown,profile.name);
+                update_name();
+                if (strcmp(shown,profile.name)) return 1;
                 profile.team=screen.players[0].team;
                 if (net_open(&profile,8)) {
                     save_team(profile.team);
-                    net_poll(&screen);
+                    poll_profile();
                 } else error("Check your race server address and try again.");
             }
         }

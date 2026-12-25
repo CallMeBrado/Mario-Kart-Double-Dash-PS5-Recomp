@@ -24,6 +24,13 @@ static FILE *fake_open(const char *path,const char *mode){return NULL;}
 #undef pthread_create
 static int supported=1, restore, period=8342, userids[4]={1,2,3,4}, foreground=1;
 static int initial=-1, list_error, registered_error;
+static int name_error;
+int32_t sceUserServiceGetUserName(int32_t user,char *name,size_t size){
+    assert(user==4 && size>=17);
+    if (name_error) return -1;
+    snprintf(name,size,"Local Player-4");
+    return 0;
+}
 int sceVideoOutIsOutputSupported(int32_t h,uint32_t m,const void*a,const void*b,const void*c){return supported;}
 int sceVideoOutConfigureOutput(int32_t h,uint32_t m,const void*a,const void*b,const void*c){if(m==1)++restore;return 0;}
 int sceVideoOutWaitVblank(int32_t h){elapsed+=period;return 0;}
@@ -68,15 +75,23 @@ static void test_owner(void) {
     foreground=4;
     save_owner=launch_user();
     assert(save_owner==4);
+    char name[64];
+    assert(online_user(4,name) && !strcmp(name,"Local Player-4"));
+    name_error=1;
+    assert(online_user(4,name) && !*name);
+    name_error=0;
     foreground=1;
     refresh_users();
     assert(slots[0].user==4 && slots[1].user==1);
+    assert(!online_user(4,NULL) && !online_user(4,name) && !online_user(1,name));
     userids[1]=3;
     refresh_users();
     assert(slots[0].handle==-1 && slots[1].user==1 && slots[2].user==3);
     userids[2]=4;
+    foreground=4;
     refresh_users();
     assert(slots[0].user==4 && save_owner==4);
+    assert(online_user(4,NULL) && online_user(4,name));
 }
 int32_t scePadOpen(int32_t userID,int32_t type,int32_t index,void *param){return userID;}
 int32_t scePadClose(int32_t h){return 0;}

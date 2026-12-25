@@ -1,6 +1,6 @@
 # Online Play
 
-Use the same game build and relay version on every machine. The PS5
+Use an up-to-date relay and game build. The PS5
 defaults to `wss://kart.callmebrado.xyz/race`. Each console needs its own supported
 disc image and runs the full game locally. A match uses one controller and
 one full-screen camera per console. Local split screen stays separate.
@@ -13,8 +13,10 @@ one full-screen camera per console. Local split screen stays separate.
    The two characters must be different. Other racers can pick the same team.
    A padlock marks a character or kart you haven't unlocked on this profile.
    The heavier driver sets the kart class. The Parade Kart fits any team.
-3. On **Quick Match**, check the lineup on the right. **Square** swaps
-   the starting driver and partner. **Circle** returns to kart selection.
+3. On **Quick Match**, check the lineup and the public name under
+   **Racing as**. **Triangle** switches between your PS5 name and an
+   alias. **Square** swaps the starting driver and partner.
+   **Circle** returns to kart selection.
    Press **Cross** on **Find a race** to enter matchmaking. Selection is
    offline until this step. The port remembers the last submitted choices
    in `profiles/<user>/online-team.txt` and rechecks them against the active
@@ -50,11 +52,35 @@ connected racer earns 25 XP and the winner earns 25 more. Each 100 XP adds
 a level up to level 100. The server awards nothing to disconnected seats.
 The separate Grand Prix card and unlocks do not supply or store online XP.
 
+## Your PS5 profile
+
+The signed-in local PS5 user who launches the game owns the online profile,
+favorite team and active memory card. Switching to a different user while
+playing ends that online session. Relaunch from the new user to load their
+own card and online profile. The game does not sign in to PlayStation
+Network or sync profiles between consoles.
+
+**Racing as** previews the name other players will see. Local names can
+include spaces and hyphens. If the console cannot supply a name or the
+name falls outside the supported 1–16 printable ASCII characters, the
+game uses a generated alias or your configured alias. The port remembers
+your name choice separately for each local user. If a name changes between
+selection and joining, check the refreshed preview and press Cross again.
+
+Your online key stays the same when you change names. Two users with
+identical names keep separate progress. The last confirmed level and XP
+are cached in `profiles/<user>/online-profile.txt` for the pre-race preview.
+The first visit shows a placeholder until you join. Each lobby refreshes
+the value from the relay, which remains the authority for XP.
+
 ## Host with Docker and Nginx Proxy Manager
 
-Update the relay before distributing a new client. The version 4 server
-hosts clients with team selection separately from version 3 clients with
-fixed teams. Both use the same profile database. The relay validates IDs
+Update the relay before distributing a new client. Version 5 supports
+both current profiles and version 4 team-selection clients in one room.
+Older clients see names shortened to 12 characters with unsupported
+characters replaced by underscores. Version 3 clients with fixed teams
+remain in separate rooms. All versions use the same profile database.
+The relay validates IDs
 and kart classes. The console checks unlocks locally and sends only the
 chosen driver, partner and kart IDs alongside its normal join request.
 
@@ -108,8 +134,9 @@ The console needs IPv4 connectivity, DNS access and a correct system clock.
 
 An existing `/data/mkdd/online-server.txt` overrides the default. Remove
 a previous LAN override to use the built-in address, or store a single
-line like the one below. The optional display name has 1 to 12 ASCII
-letters, numbers or underscores. The default is a generated name per user.
+line like the one below. The optional alias is a single word of up to 16
+printable ASCII characters. Configuring an alias makes it the initial choice
+unless that user has already selected a name in Quick Match.
 
 ```text
 wss://kart.callmebrado.xyz/race RoadRunner

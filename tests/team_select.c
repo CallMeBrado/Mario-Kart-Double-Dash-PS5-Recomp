@@ -20,11 +20,19 @@ static unsigned drivers=0x1fffe, karts=0xff, opens;
 static int user=1;
 static NetProfile submitted;
 static uint64_t now;
+static int foreground=1;
+static const char *account="Local Player-1";
+static unsigned reported;
+
+static int read_user(int32_t owner,char *name) {
+    if (owner!=foreground) return 0;
+    if (name) snprintf(name,64,"%s",account);
+    return 1;
+}
 
 unsigned net_driver_mask(void) { return drivers; }
 unsigned net_kart_mask(void) { return karts; }
 int net_at_menu(void) { return 1; }
-int net_valid_name(const char *s) { return !strcmp(s,"Captain"); }
 int net_open(const NetProfile *profile,unsigned size) {
     assert(size==8 && valid_team(profile->team));
     submitted=*profile;
@@ -32,7 +40,15 @@ int net_open(const NetProfile *profile,unsigned size) {
     return 1;
 }
 void net_close(void) {}
-void net_poll(OnlineView *v) { assert(opens); v->phase=NET_CONNECT; }
+void net_poll(OnlineView *v) {
+    assert(opens);
+    v->phase=reported ? NET_VOTE : NET_CONNECT;
+    if (reported) {
+        v->seat=0; v->count=1;
+        v->players[0].level=1+reported/100;
+        v->players[0].xp=reported;
+    }
+}
 void net_vote(unsigned slot) { (void)slot; abort(); }
 void net_fail(const char *reason) { (void)reason; abort(); }
 
@@ -75,7 +91,7 @@ int main(void) {
     const OnlineView *v=online_view();
     start();
     assert(same_team(team(),initial));
-    char generated[13];
+    char generated[RACER_NAME_MAX+1];
     strcpy(generated,v->players[0].name);
     assert(!strncmp(generated,"Racer",5));
 
@@ -156,8 +172,48 @@ int main(void) {
         start(); assert(same_team(team(),initial));
     }
     assert(opens==2);
+    // Both local users can have the same display name without sharing
+    // progress, teams or alias preferences. A rename retains the key.
+    assert(!unlink("online-server.txt"));
+    online_user_reader(read_user);
+    start();
+    assert(!strcmp(v->players[0].name,account) && !v->last_level);
+    tap(OK); tap(OK); tap(OK);
+    assert(v->phase==NET_SELECT && v->can_switch_name && !v->use_alias);
+    tap(ORBIS_PAD_BUTTON_TRIANGLE);
+    assert(v->use_alias && !strcmp(v->players[0].name,generated));
+    start();
+    assert(v->use_alias && !strcmp(v->players[0].name,generated));
+    tap(OK); tap(OK); tap(OK);
+    tap(ORBIS_PAD_BUTTON_TRIANGLE);
+    account="New PS5 name";
+    tap(OK);
+    assert(v->phase==NET_SELECT && opens==2 && !strcmp(v->players[0].name,account));
+    reported=175;
+    tap(OK);
+    assert(opens==3 && !strcmp(submitted.name,account) && !strcmp(submitted.key,key));
+    foreground=2;
+    input(0);
+    assert(v->phase==NET_ERROR && !v->players[0].name[0]);
+    user=2;
+    start();
+    assert(!strcmp(v->players[0].name,account) && !v->last_level && !v->use_alias);
+    tap(OK); tap(OK); tap(OK);
+    foreground=1;
+    tap(OK);
+    assert(v->phase==NET_ERROR && opens==3);
+    user=1;
+    start();
+    assert(v->last_level==2 && v->last_xp==175 && !strcmp(v->players[0].name,account));
+    account="\xe7\x94\xa8\xe6\x88\xb7";
+    start();
+    assert(!v->can_switch_name && !strcmp(v->players[0].name,generated));
+    account="";
+    start();
+    assert(!v->can_switch_name && !strcmp(v->players[0].name,generated));
     online_stop();
-    assert(!unlink(one) && !unlink(two) && !unlink("online-server.txt"));
+    assert(!unlink(one) && !unlink(two));
+    assert(!unlink("profiles/00000001/online-profile.txt"));
     assert(!unlink("profiles/00000001/online.key") && !unlink("profiles/00000002/online.key"));
     assert(!rmdir("profiles/00000001") && !rmdir("profiles/00000002") && !rmdir("profiles"));
     assert(!chdir("../..") && !rmdir(path));

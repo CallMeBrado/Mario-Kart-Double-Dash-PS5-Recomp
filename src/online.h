@@ -3,12 +3,13 @@
 #include "ui.h"
 #include "team.h"
 
+enum { RACER_NAME_MAX=16 };
 enum {
     NET_OFF, NET_SEARCH, NET_VOTE, NET_LOAD, NET_RACE, NET_RESULTS,
     NET_HINT, NET_SELECT, NET_CONNECT, NET_ERROR, NET_DRIVER, NET_PARTNER, NET_KART
 };
 typedef struct {
-    char name[13];
+    char name[RACER_NAME_MAX+1];
     unsigned level, xp, vote;
     RaceTeam team;
 } Racer;
@@ -19,6 +20,7 @@ typedef struct {
     unsigned choices[4]; /* One-based course IDs, in ballot order. */
     unsigned finish_seconds;
     unsigned drivers, karts;
+    unsigned last_level, last_xp, can_switch_name, use_alias;
     char error[80];
 } OnlineView;
 
@@ -27,6 +29,10 @@ extern "C" {
 #endif
 UiRect online_draw(const OnlineView *view, uint32_t *pixels, int stride);
 const OnlineView *online_view(void);
+/* Check that the signed-in owner still matches the loaded save.
+ * Pass NULL for a cheap check, or a 64-byte buffer to read the local name. */
+typedef int (*OnlineUserReader)(int32_t owner,char *name);
+void online_user_reader(OnlineUserReader reader);
 int online_update(uint32_t buttons, uint64_t now, const char *data, int32_t user, int allow);
 void online_stop(void);
 #ifdef __cplusplus

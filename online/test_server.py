@@ -50,12 +50,14 @@ class MatchTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(.01)
         self.fail("Relay did not process pending input")
 
-    async def join(self, index, size=2, version=3, team=None):
+    async def join(self, index, size=2, version=3, team=None, name=None):
         port = self.listener.sockets[0].getsockname()[1]
         peer = await asyncio.open_connection("127.0.0.1", port)
         self.peers.append(peer)
         tail = "" if team is None else " " + " ".join(map(str, team))
-        self.send(peer, f"HELLO {version} {index:032x} Kart{index:08d} {size}{tail}")
+        if name is None:
+            name = f"Kart{index:08d}"
+        self.send(peer, f"HELLO {version} {index:032x} {name} {size}{tail}")
         return peer
 
     def send(self, peer, line):
@@ -243,9 +245,103 @@ class MatchTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.state(peer, 2))[12::4], ["Kart00000001", "Kart00000004"])
         self.assertEqual(len(self.relay.rooms), 2)
 
+    async def test_mixed_names_and_cpu(self):
+        teams = [(7, 8, 0), (1, 2, 5), (9, 10, 6)]
+        names = ["A-B +Race_123456", "Legacy_4", "Kart ~!"]
+        tokens = [s.encode("ascii").hex() for s in names]
+        aliases = ["A_B__Race_12", "Legacy_4", "Kart___"]
+        peers = []
+        for i, version in enumerate((5, 4, 5)):
+            token = tokens[i] if version == 5 else names[i]
+            peers.append(await self.join(i, 3, version, teams[i], token))
+            for j, peer in enumerate(peers):
+                fields = await self.state(peer, 2, teams[:i+1])
+                self.assertEqual(fields[12::7], (aliases if j == 1 else tokens)[:i+1])
+        self.assertEqual(len(self.relay.rooms), 1)
+        legacy = await self.join(8, 3, 3)
+        self.assertEqual((await self.state(legacy, 2))[5], "1")
+        for i, voter in enumerate(peers):
+            self.send(voter, "VOTE 1")
+            for peer in peers:
+                await self.state(peer, 3 if i == 2 else 2, teams)
+        a, b, c = peers
+        c[1].close()
+        for peer in (a, b):
+            self.assertEqual(await self.read(peer), "BOT 0 2")
+            fields = await self.state(peer, 3, teams)
+            self.assertEqual(fields[12::7], tokens[:2] + [b"CPU_3".hex()] if peer is a
+                             else aliases[:2] + ["CPU_3"])
+            self.send(peer, "READY")
+        for peer in (a, b):
+            await self.state(peer, 4, teams)
+            self.send(peer, "PAD 0 2")
+        for peer in (a, b):
+            self.assertEqual(await self.read(peer), "FRAME 0 2 2 0")
+
+    async def test_maximum_names_and_roster(self):
+        peers = []
+        team = (20, 19, 20)
+        token = (b"W" * 16).hex()
+        for i in range(8):
+            peers.append(await self.join(i, 8, 5, team, token))
+            for peer in peers:
+                state = await self.state(peer, 2, [team] * len(peers))
+                self.assertEqual(state[12::7], [token] * len(peers))
+        room, = self.relay.rooms
+        for player in room.players:
+            player.xp = 9999
+        room.start_loading()
+        room.seed = 0xffffffff
+        room.state()
+        for peer in peers:
+            fields = await self.state(peer, 3, [team] * 8)
+            self.assertEqual(len(fields), 68)
+            self.assertEqual(fields[12::7], [token] * 8)
+            self.assertEqual(fields[13::7], ["100"] * 8)
+
+    async def test_same_name_independent_xp_and_renames(self):
+        team = (7, 8, 0)
+        token = b"Twin Name".hex()
+        a = await self.join(1, 2, 5, team, token)
+        await self.state(a, 2, [team])
+        b = await self.join(2, 2, 5, team, token)
+        for peer in (a, b):
+            self.assertEqual((await self.state(peer, 2, [team] * 2))[12::7], [token, token])
+            self.send(peer, "VOTE 2")
+        for peer in (a, b):
+            await self.state(peer, 2, [team] * 2)
+            await self.state(peer, 3, [team] * 2)
+            self.send(peer, "READY")
+        for peer in (a, b):
+            await self.state(peer, 4, [team] * 2)
+            self.send(peer, "PAD 0 42")
+        for peer in (a, b):
+            self.assertEqual(await self.read(peer), "FRAME 0 42 42")
+            self.send(peer, "FINISH 1")
+        for peer in (a, b):
+            self.assertEqual((await self.state(peer, 5, [team] * 2))[14::7], ["25", "50"])
+        await self.stop()
+        await self.start()
+        renamed = b"New-Name".hex()
+        b = await self.join(2, 2, 5, team, renamed)
+        self.assertEqual((await self.state(b, 2, [team]))[12:15], [renamed, "1", "50"])
+        a = await self.join(1, 2, 4, team, "OldClient")
+        self.assertEqual((await self.state(a, 2, [team] * 2))[14::7], ["50", "25"])
+
+    async def test_invalid_names(self):
+        for token in ("", "7", "7A", "67zz", "GG", "z", "00", "410d0a", "4100", "411f",
+                      "417f", "4180", "c3a9", "41" * 17, "2041", "4120", "2020", "2d7e21"):
+            bad = await self.join(1, 2, 5, (7, 8, 0), token)
+            self.assertEqual(await self.read(bad), "ERROR HELLO", token)
+        for version, team in ((3, None), (4, (7, 8, 0))):
+            for name in ("A-B", "a" * 13):
+                bad = await self.join(1, 2, version, team, name)
+                self.assertEqual(await self.read(bad), "ERROR HELLO")
+        self.assertFalse(self.relay.rooms or self.relay.keys)
+
     async def test_bad_teams(self):
         for version, data in ((3, (7, 8, 0)), (4, ()), (4, (7, 8)), (4, (7, 8, 0, 1)),
-                              (5, (7, 8, 0))):
+                              (5, (7, 8)), (6, (7, 8, 0))):
             peer = await self.join(1, 2, version, data)
             self.assertEqual(await self.read(peer), "ERROR HELLO")
         for data in ((0, 8, 0), (7, 0, 0), (21, 7, 0), (7, 21, 0), (8, 8, 0),

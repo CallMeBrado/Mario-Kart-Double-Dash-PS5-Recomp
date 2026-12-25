@@ -57,6 +57,56 @@ static void check_picture(unsigned course_id,int x,int y)
         assert(!memcmp(pixels+(y+1+j)*STRIDE+240+x,preview+j*256,256*sizeof *preview));
 }
 
+static void check_profile(OnlineView v,const char *out)
+{
+    // The final character matters, including on the narrowest roster.
+    _Static_assert(RACER_NAME_MAX==16,"Update the widest name fixture");
+    strcpy(v.players[0].name,"WWWWWWWWWWWWWWWW");
+    v.phase=NET_DRIVER;
+    draw(&v,out,"driver-name");
+    v.players[0].name[15]='I';
+    assert(changed(&v,963,88,440,49));
+    v.phase=NET_SELECT;
+    v.players[0].name[15]='W';
+    draw(&v,out,"first-join");
+    v.last_level=100;
+    v.last_xp=9999;
+    assert(changed(&v,1100,55,310,30));
+    v.can_switch_name=1;
+    assert(changed(&v,66,950,282,70));
+    draw(&v,out,"profile");
+    v.players[0].name[15]='I';
+    assert(changed(&v,963,88,440,49));
+    v.use_alias=1;
+    strcpy(v.players[0].name,"Racer7253");
+    assert(changed(&v,135,950,225,70));
+    draw(&v,out,"alias");
+
+    v.last_level=v.last_xp=0;
+    v.phase=NET_RESULTS;
+    v.seat=1;
+    v.count=v.size=2;
+    v.track=8;
+    v.winner=0;
+    strcpy(v.players[0].name,"WWWWWWWWWWWWWWWW");
+    draw(&v,out,"long-result");
+    v.players[0].name[15]='I';
+    assert(changed(&v,150,680,540,80));
+    v.players[0].name[15]='W';
+    assert(changed(&v,960,344,306,84));
+    v.count=v.size=8;
+    v.phase=NET_VOTE;
+    v.players[0].level=100;
+    v.players[0].xp=9999;
+    strcpy(v.players[1].name,"Test-12345678901");
+    draw(&v,out,"long-grid");
+    v.players[0].name[15]='I';
+    assert(changed(&v,919,320,235,29));
+    // Portrait and rank columns must stay clear of the name.
+    v.players[0].name[15]='W';
+    assert(!changed(&v,1156,318,211,55));
+}
+
 int main(int argc,char **argv)
 {
     const char *out=argc>1 ? argv[1] : NULL;
@@ -72,6 +122,7 @@ int main(int argc,char **argv)
                   {"Comet",100,9900,1,{5,6,4}},{"Rocket",1,0,0,{9,10,6}},
                   {"Redline",17,1650,2,{1,13,1}},{"Burnout",23,2250,1,{11,12,2}},
                   {"Apex",3,225,4,{16,4,3}},{"Skyline",9,875,3,{9,19,18}}}};
+    check_profile(view,out);
     assert(!draw(&view,NULL,NULL).w);
     view.phase=NET_RACE;
     assert(!draw(&view,NULL,NULL).w);

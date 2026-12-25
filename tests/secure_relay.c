@@ -70,7 +70,7 @@ int main(int argc,char **argv)
     assert(argc==4);
     unsigned id=atoi(argv[2]);
     NetProfile p={.host="kart.test",.port=atoi(argv[1]),.secure=1,.team={9,10,6}};
-    snprintf(p.name,sizeof p.name,"Kart%u",id);
+    snprintf(p.name,sizeof p.name,"PS5 Racer-00%04u",id);
     snprintf(p.key,sizeof p.key,"%032x",id);
     assert(net_open(&p,8));
     if (!id) {

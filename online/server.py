@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Matchmaking and ordered controller relay for fixed (3) and selected (4) teams."""
+"""Matchmaking and ordered controller relay for fixed (3) and selected (4/5) teams."""
 import argparse
 import asyncio
 import hashlib
@@ -34,6 +34,22 @@ def number(token, limit):
     return int(token)
 
 
+def display_name(token, extended):
+    if not extended:
+        if not re.fullmatch(r"[A-Za-z0-9_]{1,12}", token):
+            raise Invalid("HELLO")
+        return token
+    # One token even for names containing spaces. Reject noncanonical
+    # hex and control bytes before constructing a roster.
+    if not re.fullmatch(r"(?:[0-9a-f]{2}){1,16}", token):
+        raise Invalid("HELLO")
+    raw = bytes.fromhex(token)
+    if (not re.fullmatch(rb"[ -~]+", raw) or raw != raw.strip()
+            or not re.search(rb"[A-Za-z0-9_]", raw)):
+        raise Invalid("HELLO")
+    return raw.decode("ascii")
+
+
 def selected_team(tokens):
     if len(tokens) != 3 or any(not re.fullmatch(r"0|[1-9][0-9]?", field) for field in tokens):
         raise Invalid("TEAM")
@@ -55,6 +71,7 @@ class Player:
         self.pads = deque()
         self.finish = None
         self.team = None
+        self.hex_names = False
 
     def send(self, line):
         if not self.cpu and not self.writer.is_closing():
@@ -63,8 +80,10 @@ class Player:
                 return
             self.writer.write((line + "\n").encode("ascii"))
 
-    def status(self):
-        fields = f"{self.name} {1 + self.xp // 100} {self.xp} {self.vote}"
+    def status(self, hex_names):
+        name = (self.name.encode("ascii").hex() if hex_names
+                else re.sub(r"[^A-Za-z0-9_]", "_", self.name[:12]))
+        fields = f"{name} {1 + self.xp // 100} {self.xp} {self.vote}"
         if self.team is not None:
             fields += " " + " ".join(map(str, self.team))
         return fields
@@ -95,10 +114,14 @@ class Room:
     def state(self):
         left = max(0, math.ceil(self.deadline - time.monotonic()))
         choices = " ".join(map(str, self.choices))
-        roster = " ".join(p.status() for p in self.players)
+        # Protocol 5 changes the name encoding only. Send each client its
+        # own rendition of the same seats, including any CPU replacements.
+        rosters = {}
         for i, p in enumerate(self.players):
+            if p.hex_names not in rosters:
+                rosters[p.hex_names] = " ".join(q.status(p.hex_names) for q in self.players)
             p.send(f"STATE {self.phase} {left} {i} {self.size} {len(self.players)} "
-                   f"{self.course} {self.seed} {choices} {roster}")
+                   f"{self.course} {self.seed} {choices} {rosters[p.hex_names]}")
 
     def close(self, code=None):
         self.phase = 0
@@ -284,12 +307,13 @@ class Relay:
         self.clients = 0
 
     def join(self, player, words):
-        if (len(words) < 5 or words[0] != "HELLO" or len(words) != {"3": 5, "4": 8}.get(words[1])
+        if (len(words) < 5 or words[0] != "HELLO" or len(words) != {"3": 5, "4": 8, "5": 8}.get(words[1])
                 or not re.fullmatch("[0-9a-f]{32}", words[2])
-                or not re.fullmatch("[A-Za-z0-9_]{1,12}", words[3])
                 or not re.fullmatch("[2-8]", words[4])):
             raise Invalid("HELLO")
-        protocol = int(words[1])
+        player.hex_names = words[1] == "5"
+        player.name = display_name(words[3], player.hex_names)
+        protocol = 3 if words[1] == "3" else 4
         if protocol == 4:
             player.team = selected_team(words[5:])
         key = hashlib.sha256(words[2].encode("ascii")).digest()
@@ -297,7 +321,6 @@ class Relay:
             raise Invalid("DUPLICATE")
         row = self.db.execute("SELECT xp FROM profiles WHERE key=?", (key,)).fetchone()
         player.xp = row[0] if row else 0
-        player.name = words[3]
         player.key = key
         self.keys.add(key)
         size = int(words[4])

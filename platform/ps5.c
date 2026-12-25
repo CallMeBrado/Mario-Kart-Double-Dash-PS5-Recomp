@@ -215,6 +215,7 @@ static int has_id(const int32_t users[4], int32_t id)
 // A card belongs to the local profile that starts the title. A transient
 // guest ID can be reused, so never give one a persistent card.
 static int32_t save_owner = -1;
+static int owner_changed;
 static int32_t launch_user(void)
 {
     int32_t user = -1, logged_in[4], registered[16];
@@ -234,14 +235,33 @@ static int32_t launch_user(void)
     return -1;
 }
 
+#ifdef MKDD_GUEST
+static int online_user(int32_t owner,char *name)
+{
+    if (owner<0 || owner!=save_owner || owner==0xff) return 0;
+    if (!name) return !owner_changed;
+    // Revalidate on entry and again before a join. Never use another
+    // foreground player's name with the memory card already in use.
+    if (launch_user()!=owner) return 0;
+    owner_changed=0;
+    memset(name,0,64);
+    if (sceUserServiceGetUserName(owner,name,63)<0) name[0]=0;
+    return 1;
+}
+#endif
+
 /* Keep logged-in players in the same port even if the foreground user
  * changes or another controller is unplugged. Retry failed opens. */
 static void refresh_users(void)
 {
     int32_t users[4] = {-1,-1,-1,-1}, first = -1;
     int list_ok = sceUserServiceGetLoginUserIdList(users) == 0;
-    if (sceUserServiceGetForegroundUser(&first) < 0)
+    int foreground_ok=sceUserServiceGetForegroundUser(&first)>=0;
+    if (!foreground_ok)
         sceUserServiceGetInitialUser(&first);
+    if (list_ok && save_owner>=0)
+        owner_changed=!has_id(users,save_owner) ||
+                      (foreground_ok && first>=0 && first!=save_owner);
     for (int i = 0; i < 4; ++i) {
         if (list_ok && slots[i].handle >= 0 && !has_id(users, slots[i].user))
             close_pad(i);
@@ -503,6 +523,9 @@ int main(void)
     record("display Hz",(int)hz);
     app_init(GAME_DIR, DATA_DIR, hz);
     app_save_user(save_owner);
+#ifdef MKDD_GUEST
+    online_user_reader(online_user);
+#endif
 #ifdef MKDD_OPENGL
     if (test_height) app_test_height(test_height);
 #endif

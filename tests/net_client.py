@@ -73,7 +73,7 @@ async def test(root):
     async def invalid(reader, writer):
         await reader.readline()
         # The roster claims a level inconsistent with the reported XP.
-        writer.write(b"STATE 2 0 0 8 1 0 0 13 4 9 7 Racer0000000 100 0 0 7 8 0\n")
+        writer.write(b"STATE 2 0 0 8 1 0 0 13 4 9 7 526163657230303030303030 100 0 0 7 8 0\n")
         writer.close()
 
     async def timeout(reader, writer):

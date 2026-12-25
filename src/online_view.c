@@ -76,7 +76,24 @@ static void chevron(Surface s,int x,int y,int h,int w,uint32_t c)
     }
 }
 
-static void header(Surface s)
+static void racer_banner(Surface s,const OnlineView *v)
+{
+    char name[RACER_NAME_MAX+1],progress[48];
+    snprintf(name,sizeof name,"%.*s",RACER_NAME_MAX,v->players[0].name);
+    if (!name[0]) strcpy(name,"Racer");
+    if (v->last_level)
+        snprintf(progress,sizeof progress,"Last seen   Lv. %u   %u XP",v->last_level,v->last_xp);
+    else strcpy(progress,"XP updates when you join");
+
+    panel(s,940,49,481,94,ink);
+    panel(s,940,49,7,94,sky);
+    text(s,973,81,22,ice,"Racing as");
+    int size=fit(progress,21,287);
+    text(s,1394-ui_label_width(size,progress),81,size,ice,progress);
+    text(s,973,125,fit(name,38,421),gold,name);
+}
+
+static void header(Surface s,const OnlineView *v)
 {
     box(s,0,0,W,1080,ink);
     for (int y=40;y<152;++y) {
@@ -105,8 +122,12 @@ static void header(Surface s)
         uint32_t *row=s.p+y*s.stride+236;
         memmove(row+(138-y)/5,row,540*sizeof *row);
     }
-    panel(s,1080,62,345,70,ink);
-    centered(s,1250,110,38,white,"VS RACE");
+    if (v->phase==NET_SELECT || (v->phase>=NET_DRIVER && v->phase<=NET_KART))
+        racer_banner(s,v);
+    else {
+        panel(s,1080,62,345,70,ink);
+        centered(s,1250,110,38,white,"VS RACE");
+    }
 }
 
 enum { CROSS, CIRCLE, TRIANGLE, DPAD, SQUARE };
@@ -146,12 +167,13 @@ static void footer(Surface s,const OnlineView *v)
     box(s,0,928,W,3,sky);
     box(s,0,931,W,108,navy);
     if (select) {
-        char name[14];
-        snprintf(name,sizeof name,"%.12s",v->players[0].name);
-        text(s,74,995,27,ice,"Racing as");
-        text(s,225,995,fit(name,30,183),gold,name);
-        button(s,459,985,SQUARE);
-        text(s,499,995,26,white,"Swap drivers");
+        if (v->can_switch_name) {
+            button(s,95,985,TRIANGLE);
+            text(s,134,995,26,white,v->use_alias ? "Use PS5 name" : "Use alias");
+        }
+        int swap=v->can_switch_name ? 414 : 95;
+        button(s,swap,985,SQUARE);
+        text(s,swap+40,995,26,white,"Swap drivers");
     }
     if (vote || picking) {
         button(s,95,985,DPAD);
@@ -355,7 +377,7 @@ static void roster(Surface s,const OnlineView *v,unsigned size)
     snprintf(buf,sizeof buf,"%u / %u",local ? 1 : v->count,size);
     centered(s,1300,261,34,ice,buf);
     int compact=size>4, gap=compact ? 7 : 20;
-    int label=compact ? 928 : 965, detail=compact ? 19 : 22;
+    int label=compact ? 923 : 965, detail=compact ? 19 : 22;
     for (unsigned i=0;i<size;++i) {
         int y=318+(512+gap)*i/size;
         int h=318+(512+gap)*(i+1)/size-y-gap;
@@ -379,19 +401,22 @@ static void roster(Surface s,const OnlineView *v,unsigned size)
             text(s,label,y+h/2+9,compact ? 24 : 27,ice,"Waiting...");
             continue;
         }
-        char name[14];
-        snprintf(name,sizeof name,"%.12s",player->name);
+        char name[RACER_NAME_MAX+1];
+        snprintf(name,sizeof name,"%.*s",RACER_NAME_MAX,player->name);
         if (!name[0]) strcpy(name,cpu ? "CPU" : "Racer");
-        text(s,label,baseline,fit(name,compact ? 24 : size==2 ? 35 : 29,1108-label),white,name);
+        // On taller rows the icons can sit beside the course, leaving
+        // the full first line for a sixteen-character display name.
+        int name_width=(compact ? 1151 : 1256)-label;
+        text(s,label,baseline,fit(name,compact ? 24 : size==2 ? 35 : 29,name_width),white,name);
         if (valid_team(player->team)) {
-            int iy=compact ? y+h/2-5 : baseline-10;
-            icon(s,1136,iy,38,player->team.front,0,0);
-            icon(s,1179,iy,38,player->team.rear,0,0);
-            icon(s,1222,iy,38,player->team.kart,1,0);
+            int iy=compact ? y+h/2 : lower-5;
+            icon(s,1174,iy,32,player->team.front,0,0);
+            icon(s,1209,iy,32,player->team.rear,0,0);
+            icon(s,1244,iy,32,player->team.kart,1,0);
         }
         if (cpu) {
-            panel(s,1256,y+h/2-16,83,32,ice);
-            centered(s,1298,y+h/2+7,21,ink,"CPU");
+            panel(s,1271,y+h/2-16,81,32,ice);
+            centered(s,1312,y+h/2+7,21,ink,"CPU");
             text(s,label,lower,detail,v->phase==NET_RESULTS && i==v->winner ? gold : ice,
                  v->phase==NET_RESULTS && i==v->winner ? "Winner" : "Computer driver");
             continue;
@@ -401,17 +426,17 @@ static void roster(Surface s,const OnlineView *v,unsigned size)
             continue;
         }
         snprintf(buf,sizeof buf,"Lv. %u",player->level);
-        centered(s,1296,baseline,fit(buf,compact ? 23 : 26,102),gold,buf);
+        centered(s,1312,baseline,fit(buf,compact ? 22 : 24,86),gold,buf);
         if (v->phase==NET_VOTE || v->phase==NET_LOAD) {
             const char *choice=player->vote && player->vote<=4 ?
                 course_name(v->choices[player->vote-1]) :
                 v->phase==NET_LOAD ? "No vote" : "Deciding...";
-            text(s,label,lower,fit(choice,detail,1108-label),ice,choice);
+            text(s,label,lower,fit(choice,detail,1151-label),ice,choice);
         }
         else if (v->phase==NET_RESULTS && v->winner==i)
             text(s,label,lower,detail,gold,"Winner");
         snprintf(buf,sizeof buf,"%u XP",player->xp);
-        text(s,1340-ui_label_width(detail,buf),lower,detail,ice,buf);
+        centered(s,1312,lower,fit(buf,detail,86),ice,buf);
         if (!compact) {
             box(s,965,lower+14,375,7,ink);
             unsigned progress=player->level>=100 ? 100 : player->xp%100;
@@ -469,7 +494,7 @@ static void status(Surface s,const OnlineView *v,unsigned size)
         centered(s,422,635,fit(name,47,545),white,name);
         if (results) {
             if (v->winner<size && v->winner<v->count) {
-                snprintf(value,sizeof value,"%.12s wins!",v->players[v->winner].name);
+                snprintf(value,sizeof value,"%.*s wins!",RACER_NAME_MAX,v->players[v->winner].name);
                 if (v->winner==v->seat) strcpy(value,"You win!");
                 centered(s,422,726,fit(value,39,562),gold,value);
             }
@@ -526,7 +551,7 @@ UiRect online_draw(const OnlineView *v,uint32_t *pixels,int stride)
         return (UiRect){LEFT+1040,172,348,64};
     }
     if (v->phase==NET_OFF || v->phase==NET_RACE || v->phase>NET_KART) return (UiRect){0};
-    header(s);
+    header(s,v);
     if (v->phase==NET_ERROR) message(s,v);
     else if (v->phase>=NET_DRIVER && v->phase<=NET_KART) picker(s,v);
     else {

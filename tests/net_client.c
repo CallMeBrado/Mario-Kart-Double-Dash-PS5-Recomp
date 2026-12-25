@@ -86,6 +86,11 @@ int main(int argc, char **argv)
 {
     assert(argc == 4);
     NetProfile cfg={0};
+    assert(net_valid_name("Long Player-1234"));
+    assert(!net_valid_name("Long Player-12345"));
+    assert(!net_valid_name(" Leading") && !net_valid_name("Trailing "));
+    assert(!net_valid_name("A\nB") && !net_valid_name("!") && !net_valid_name(""));
+    assert(!net_valid_name("\xe6\x97\xa5"));
     const char *custom="wss://kart.test:8443/race Player_2\r\n";
     const char *direct="192.168.1.2 31942";
     assert(race_endpoint(&cfg,RACE_DEFAULT,strlen(RACE_DEFAULT)));
@@ -103,6 +108,7 @@ int main(int argc, char **argv)
     NetProfile profile = {.host = "127.0.0.1", .port = atoi(argv[1])};
     profile.team=picks[id ? id-1 : 0];
     snprintf(profile.name, sizeof profile.name, "Racer%07u", id);
+    if (done==2) strcpy(profile.name,"Long Player-1234");
     snprintf(profile.key, sizeof profile.key, "%032x", id);
     assert(net_open(&profile, 8));
     if (!id) {
@@ -111,6 +117,7 @@ int main(int argc, char **argv)
         assert(strstr(view.error, done ? "timed out" : "Invalid server message"));
     } else if (done == 2) {
         wait_for(NET_VOTE, 1);
+        assert(!strcmp(view.players[0].name,"Long Player-1234"));
         assert(!view.seconds && view.players[0].level == 2 && view.players[0].xp == 100);
         net_vote(2);
         for (unsigned i = 0; i < 2000 && !view.players[0].vote; ++i) {

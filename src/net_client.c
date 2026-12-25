@@ -78,9 +78,21 @@ static void enqueue(const char *fmt,unsigned a,unsigned b) {
     else linkup.length+=n;
 }
 
-int net_valid_name(const char *s) {
-    size_t n=strspn(s,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_");
-    return n>0 && n<=12 && !s[n];
+// Hex preserves spaces in the relay's space-delimited protocol. Only the
+// name shown on Quick Match is encoded here. Identity remains the random key.
+static const char hex_digits[]="0123456789abcdef";
+static bool decode_name(const char *token,char dst[RACER_NAME_MAX+1]) {
+    size_t len=strlen(token);
+    if (!len || len%2 || len>2*RACER_NAME_MAX) return false;
+    for (size_t i=0;i<len;i+=2) {
+        const char *hi=strchr(hex_digits,token[i]), *lo=strchr(hex_digits,token[i+1]);
+        if (!hi || !lo) return false;
+        unsigned ch=(unsigned)(hi-hex_digits)*16+(unsigned)(lo-hex_digits);
+        if (ch<32 || ch>126) return false;
+        dst[i/2]=(char)ch;
+    }
+    dst[len/2]=0;
+    return net_valid_name(dst);
 }
 
 static bool number(const char *s,unsigned limit,unsigned *value) {
@@ -169,7 +181,7 @@ static bool message(char *line) {
     for (unsigned i=0;i<s.count;i++) {
         Racer *p=s.players+i;
         char **r=v+12+7*i;
-        if (!net_valid_name(r[0]) || !number(r[1],100,&p->level) ||
+        if (!decode_name(r[0],p->name) || !number(r[1],100,&p->level) ||
             !number(r[2],9999,&p->xp) || p->level!=1+p->xp/100 ||
             !number(r[3],4,&p->vote) ||
             !number(r[4],DRIVER_COUNT,&p->team.front) ||
@@ -180,7 +192,7 @@ static bool message(char *line) {
         if ((i==s.seat && !same_team(p->team,linkup.selected)) ||
             (old->phase>=NET_LOAD && old->phase<=NET_RACE &&
              !same_team(p->team,old->players[i].team))) return false;
-        strcpy(p->name,r[0]);
+        if (i==s.seat && strcmp(p->name,old->players[old->seat].name)) return false;
     }
     s.winner=old->winner;
     s.cpu_mask=old->cpu_mask;
@@ -353,8 +365,14 @@ int net_open(const NetProfile *p,unsigned size) {
     } else valid=inet_pton(AF_INET,p->host,&linkup.address.sin_addr)==1 && linkup.address.sin_addr.s_addr;
     if (valid) {
         cancelled=false;
+        char encoded[2*RACER_NAME_MAX+1]={0};
+        for (unsigned i=0;p->name[i];i++) {
+            unsigned char ch=p->name[i];
+            encoded[2*i]=hex_digits[ch>>4];
+            encoded[2*i+1]=hex_digits[ch&15];
+        }
         linkup.length=snprintf(linkup.sends,sizeof linkup.sends,
-                               "HELLO 4 %s %s %u %u %u %u\n",p->key,p->name,size,
+                               "HELLO 5 %s %s %u %u %u %u\n",p->key,encoded,size,
                                p->team.front,p->team.rear,p->team.kart);
         linkup.selected=p->team;
         linkup.view.players[0].team=p->team;

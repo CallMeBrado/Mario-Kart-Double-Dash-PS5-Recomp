@@ -2,7 +2,7 @@
 #pragma once
 #include "online.h"
 typedef struct {
-    char key[33], name[13], host[128];
+    char key[33], name[RACER_NAME_MAX+1], host[128];
     unsigned port, secure;
     RaceTeam team;
 } NetProfile;
@@ -11,4 +11,15 @@ void net_close(void);
 void net_poll(OnlineView *view);
 void net_vote(unsigned track);
 int net_at_menu(void);
-int net_valid_name(const char *s);
+static inline int net_valid_name(const char *s) {
+    if (!s || s[0]==' ') return 0;
+    int meaningful=0;
+    for (unsigned i=0;i<=RACER_NAME_MAX;i++) {
+        unsigned char ch=s[i];
+        if (!ch) return i && meaningful && s[i-1]!=' ';
+        if (ch<32 || ch>126) return 0;
+        if ((ch>='a' && ch<='z') || (ch>='A' && ch<='Z') ||
+            (ch>='0' && ch<='9') || ch=='_') meaningful=1;
+    }
+    return 0;
+}
