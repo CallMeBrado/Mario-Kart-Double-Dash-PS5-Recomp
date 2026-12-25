@@ -26,7 +26,7 @@ enum { CAP, RESOLUTION, WIDESCREEN, ANTI_ALIASING, SHARPNESS, TEXTURES, COUNTER,
        ANISOTROPY, INTERPOLATION, BRIGHTNESS, CONTRAST, SATURATION, VOLUME, DEAD_ZONE, RESPONSE,
        SHOTS, LIVE_VIEW, PRESET, MUSIC, ENGINE, EFFECTS, FOV, DISTANCE, HUD_SCALE, HUD_X, HUD_Y,
        ACTION, ASSIGN, SWAP, RIGHT_DEAD, TRIGGER, RESTORE, CLOSE_MENU };
-enum { GRAPHICS, PICTURE, GAMEPLAY, SYSTEM, AUDIO, VIEW, CONTROLS };
+enum { GRAPHICS, PICTURE, GAMEPLAY, AUDIO, VIEW, CONTROLS, SYSTEM };
 static const int graphics_rows[] = {CAP, RESOLUTION, WIDESCREEN, ANTI_ALIASING, SHARPNESS, TEXTURES, CLOSE_MENU};
 static const int picture_rows[] = {ANISOTROPY, INTERPOLATION, BRIGHTNESS, CONTRAST, SATURATION, PRESET, CLOSE_MENU};
 static const int gameplay_rows[] = {VOLUME, DEAD_ZONE, RESPONSE, CLOSE_MENU};
@@ -34,8 +34,8 @@ static const int system_rows[] = {COUNTER, DEBUG_INFO, LOGS, UPLOAD, SHOTS, LIVE
 static const int audio_rows[] = {VOLUME,MUSIC,ENGINE,EFFECTS,CLOSE_MENU};
 static const int view_rows[] = {FOV,DISTANCE,HUD_SCALE,HUD_X,HUD_Y,CLOSE_MENU};
 static const int control_rows[] = {ACTION,ASSIGN,SWAP,RIGHT_DEAD,TRIGGER,RESTORE,CLOSE_MENU};
-static const int *const rows[] = {graphics_rows,picture_rows,gameplay_rows,system_rows,audio_rows,view_rows,control_rows};
-static const char *const tabs[] = {"Graphics","Picture","Play","System","Audio","View","Controls"};
+static const int *const rows[] = {graphics_rows,picture_rows,gameplay_rows,audio_rows,view_rows,control_rows,system_rows};
+static const char *const tabs[] = {"Graphics","Picture","Play","Audio","View","Controls","System"};
 static const char *const actions[BIND_COUNT]={"Accelerate","Brake","Item (Square)","Item (Triangle)","Switch drivers",
     "Left drift","Right drift","Pause","D-pad up","D-pad right","D-pad down","D-pad left"};
 static const char *const physical[]={"","L3","R3","Options","Up","Right","Down","Left","L2","R2",
@@ -47,8 +47,8 @@ static const char *const levels[] = {"Off", "Low", "High"};
 static const int rates[] = {30, 60, 120};
 static const int heights[] = {448, 720, 900, 1080, 1296, 1440, 2160};
 #define COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))
-static const int row_counts[] = {COUNT(graphics_rows),COUNT(picture_rows),COUNT(gameplay_rows),COUNT(system_rows),
-    COUNT(audio_rows),COUNT(view_rows),COUNT(control_rows)};
+static const int row_counts[] = {COUNT(graphics_rows),COUNT(picture_rows),COUNT(gameplay_rows),
+    COUNT(audio_rows),COUNT(view_rows),COUNT(control_rows),COUNT(system_rows)};
 _Static_assert(COUNT(rows)==COUNT(tabs) && COUNT(rows)==COUNT(row_counts),"Missing tab");
 
 static int find_value(const int *values, int count, int n)
@@ -669,7 +669,7 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
     label(c, X + 41, TOP + 645, 20, ink, "Change");
     button(c, X + 166, TOP + 638, 0);
     label(c, X + 191, TOP + 645, 20, ink, "Close");
-    if (ui->tab==PICTURE || ui->tab==GAMEPLAY || ui->tab>=AUDIO) {
+    if (ui->tab!=GRAPHICS && ui->tab!=SYSTEM) {
         button(c,X+303,TOP+638,2);
         label(c,X+328,TOP+645,20,ink,"Reset value      D-pad  Adjust      L1/R1  Tabs");
     } else label(c, X + 284, TOP + 645, 20, ink, "Left/Right  Change    Up/Down  Select    L1/R1  Tabs");

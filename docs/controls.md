@@ -6,8 +6,8 @@ Hold the first controller's touchpad for one second to open **Port settings**. U
 
 **Graphics** offers a 30, 60 or 120 fps cap and native 448p, 720p, 900p, 1080p, 1296p, 1440p or 2160p rendering. New settings start at native 448p and 60 fps.
 
-Use R1 to cycle through Graphics, Picture, Play, System, Audio, View and
-Controls. L1 goes in reverse. Press Square to reset an adjustment.
+Use R1 to cycle through Graphics, Picture, Play, Audio, View, Controls and
+System. L1 goes in reverse. Press Square to reset an adjustment.
 
 | Picture | Effect |
 | --- | --- |

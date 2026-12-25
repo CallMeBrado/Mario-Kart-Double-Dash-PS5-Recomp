@@ -148,8 +148,8 @@ static void test_menu(Ui *ui, const char *path)
     assert(saved.volume==95 && saved.dead_zone==16 && saved.sensitivity==95);
     tap(ui,SQUARE);
     assert(ui->sensitivity==100 && ui->dead_zone==16 && !ui->anonymous_logs);
-    tap(ui,R1);
-    assert(ui->tab==3);
+    tap(ui,L1); tap(ui,L1); tap(ui,L1);
+    assert(ui->tab==6);
     tap(ui, CROSS);
     assert(!ui->show_fps);
     tap(ui, DOWN);
@@ -193,8 +193,8 @@ static void test_menu(Ui *ui, const char *path)
     tap(ui, DOWN);
     tap(ui, UP); tap(ui, UP); tap(ui, UP); tap(ui, CROSS);
     assert(!ui->anonymous_logs);
-    tap(ui, R1);
-    assert(ui->tab==4);
+    tap(ui,L1); tap(ui,L1); tap(ui,L1);
+    assert(ui->tab==3);
     tap(ui,DOWN); tap(ui,LEFT); tap(ui,DOWN); tap(ui,LEFT); tap(ui,DOWN); tap(ui,LEFT);
     ui_init(&saved,path);
     assert(saved.tune.music==95 && saved.tune.engine==95 && saved.tune.effects==95);
@@ -216,6 +216,7 @@ static void test_menu(Ui *ui, const char *path)
     tap(ui,DOWN); tap(ui,CROSS);
     ui_init(&saved,path);
     assert(!saved.tune.swap_sticks && saved.tune.keys[0]==14 && saved.tune.keys[1]==13);
+    tap(ui,R1);
     tap(ui,R1);
     assert(ui->tab==0);
     tap(ui, UP);
