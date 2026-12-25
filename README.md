@@ -9,7 +9,9 @@
 Press Triangle at **How many players?**. On the mode screen, Cross selects
 public matchmaking, Square creates a private room for the highlighted mode,
 and Triangle joins a friend by code. Confirm your team and vote for a
-course or arena. Each console has one player and a full-screen camera.
+course or arena. Private rooms keep the same code and teams between
+rounds and automatically reopen voting after results.
+Each console has one player and a full-screen camera.
 The PS5 uses secure WebSockets through a reverse proxy. Direct LAN play
 is still available with a local address override.
 

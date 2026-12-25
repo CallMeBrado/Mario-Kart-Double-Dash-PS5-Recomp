@@ -11,6 +11,7 @@ typedef struct {
     unsigned size, track, seed, seat;
     RaceTeam teams[8];
     unsigned mode; /* Native RaceInfo mode: 3 VS, 4 Balloon, 7 Shine, 6 Bob-omb. */
+    unsigned private_room;
 } NetPlan;
 /* Local camera data only. Pair it with the displayed GX frame, never
  * with the network input or simulation checksum. */

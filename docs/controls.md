@@ -80,8 +80,9 @@ Square to delete one. The host starts with Triangle on the voting screen.
 
 On **Quick Match**, Triangle switches between your local PS5 name and an
 alias, Square swaps drivers and Cross joins the lobby. Press Cross on a
-course or arena to vote or change your vote. Circle leaves the lobby or
-dismisses results. During an online match, holding the touchpad for one
+course or arena to vote or change your vote. Private results return to
+voting automatically. Circle leaves the room or dismisses public results.
+During an online match, holding the touchpad for one
 second leaves the match and forfeits its XP.
 
 The title screen, menus, records, pause guides and written button instructions use DualSense prompts. Press **Options** to start. The circled **L** in the pause guide means move the left stick to steer.

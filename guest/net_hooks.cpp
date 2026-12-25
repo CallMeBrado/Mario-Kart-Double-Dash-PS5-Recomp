@@ -296,7 +296,7 @@ void __wrap_fn_8019F74C(CPU *c) {
                 net_finish(first);
                 // The native game would wait for all but the last kart.
                 // Leave the unfinished race behind the results panel.
-                if (expired) leave_race(c);
+                if (expired || run.plan.private_room) leave_race(c);
                 run={};
             } else if (seconds) net_countdown(seconds);
         }

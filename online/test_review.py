@@ -5,7 +5,7 @@ import sqlite3
 import unittest
 
 from review import MANIFEST, Store, Review
-from server import Relay, Player, Invalid, RACE, RESULTS
+from server import Relay, Player, Invalid, RACE, RESULTS, VOTE, LOAD, VS
 
 
 class Sink:
@@ -34,11 +34,84 @@ class ReviewCases(unittest.TestCase):
         self.store = Store(self.db)
         self.relay = Relay(self.db,self.store)
 
-    def join(self, key=1, install=7, proof=MANIFEST, name="Test", mode=3):
+    def join(self, key=1, install=7, proof=MANIFEST, name="Test", mode=3, invite=None, size=4):
         p = Player(Sink())
-        fields = f"HELLO 8 {key:032x} {name.encode().hex()} 4 7 8 0 {mode} {install:032x}"
-        room = self.relay.join(p,fields.split(),proof)
+        fields = f"HELLO 8 {key:032x} {name.encode().hex()} {size} 7 8 0 {mode} {install:032x}"
+        room = self.relay.join(p,fields.split(),proof,invite)
         return room,p
+
+    def test_private_rounds_preserve_room_and_award_once(self):
+        for mode in (3, 4, 6, 7):
+            base = mode*10
+            capacity = 8 if mode==VS else 4
+            room, host = self.join(base,mode=mode,size=capacity,invite=["HOST"])
+            invite = ["JOIN",room.code]
+            _,b = self.join(base+1,invite=invite)
+            _,c = self.join(base+2,invite=invite)
+            for round_no in (1,2):
+                for p in room.players:
+                    room.command(p,["VOTE","1"])
+                room.command(room.players[0],["START"])
+                last = room.course
+                self.assertEqual(room.phase,LOAD)
+                self.assertEqual(room.size,3)
+                room.phase=RACE
+                if round_no==1:
+                    room.replace([host])
+                for p in (b,c):
+                    p.last_check=600
+                    p.ready=True
+                    p.sequence=600
+                    p.pads.append(42)
+                    p.reserve=2
+                room.tick=600
+                room.checks[0]=4
+                winner = room.players.index(c)
+                for p in room.players:
+                    if not p.cpu:
+                        p.last_check=600
+                        room.finish(p,winner)
+                self.assertEqual(room.phase, RESULTS)
+                room.command(b,["FINISH",str(winner)])
+                self.assertEqual((b.xp,c.xp),(round_no*25,round_no*50))
+                room.deadline=-1
+                room.heartbeat()
+                self.assertEqual(room.phase, VOTE)
+                self.assertEqual(room.size,capacity)
+                self.assertEqual(room.code,invite[1])
+                self.assertEqual(room.mode,mode)
+                self.assertNotIn(last,room.choices)
+                self.assertEqual(len(set(room.choices)),4)
+                self.assertEqual(room.players[:2],[b,c])
+                self.assertFalse(room.tick or room.course or room.seed or room.deadline or
+                                 room.review or room.checks or room.timer)
+                for p in (b,c):
+                    self.assertEqual(p.last_check,-30)
+                    self.assertIsNone(p.finish)
+                    self.assertFalse(p.sequence or p.pads or p.vote or p.ready or p.reserve)
+                if round_no==1:
+                    self.assertIs(self.join(base+3,invite=invite)[0],room)
+            self.assertEqual(len([r for r in self.store.summaries() if r["mode"]==mode]),2)
+
+    def test_host_leaves_on_results_and_one_player_waits(self):
+        room, a = self.join(1,size=8,invite=["HOST"])
+        invite = ["JOIN",room.code]
+        _,b = self.join(2,invite=invite)
+        room.start_loading()
+        room.phase=RACE
+        room.tick=a.last_check=b.last_check=900
+        for p in (a,b):
+            room.finish(p,0)
+        a.writer.close()
+        room.leave(a)
+        room.deadline=-1
+        room.heartbeat()
+        self.assertEqual(room.players,[b])
+        room.command(b,["START"])
+        self.assertEqual(room.phase,VOTE)
+        self.assertIs(self.join(3,invite=invite)[0],room)
+        room.command(b,["START"])
+        self.assertEqual(room.phase,LOAD)
 
     def test_identity_scopes(self):
         room,a = self.join()

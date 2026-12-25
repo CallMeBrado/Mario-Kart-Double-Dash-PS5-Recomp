@@ -240,7 +240,7 @@ static void footer(Surface s,const OnlineView *v)
         text(s,765,995,29,white,select ? find : picking ? "Confirm" : "Vote");
     }
     button(s,1115,985,CIRCLE);
-    text(s,1155,995,29,white,phase==NET_RESULTS ? "Return to game" :
+    text(s,1155,995,29,white,phase==NET_RESULTS ? (v->room ? "Leave room" : "Return to game") :
         select || picking || phase==NET_ERROR ? "Back" : "Cancel");
 }
 
@@ -785,6 +785,12 @@ UiRect online_draw(const OnlineView *v,uint32_t *pixels,int stride)
                                     "You're the host. Start when everyone has joined and voted.";
         }
         if (v->phase==NET_RESULTS) tip="Every 100 XP earns a level, up to level 100.";
+        char next[96];
+        if (v->phase==NET_RESULTS && v->room) {
+            snprintf(next,sizeof next,"Back to room %.4s %.4s in %u s to vote for the next %s.",
+                     v->code,v->code+4,v->seconds,battle_mode(v->mode) ? "arena" : "course");
+            tip=next;
+        }
         centered(s,W/2,890,26,ice,tip);
     }
     if (v->phase==NET_SELECT || v->phase==NET_VOTE ||

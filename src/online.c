@@ -319,7 +319,8 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
         changed_user();
         return 1;
     }
-    if (screen.phase==NET_CONNECT || (screen.phase>=NET_SEARCH && screen.phase<=NET_RACE))
+    if (screen.phase==NET_CONNECT || (screen.phase>=NET_SEARCH && screen.phase<=NET_RACE) ||
+        (screen.phase==NET_RESULTS && screen.room))
         poll_profile();
     if (screen.phase==NET_SELECT || screen.phase==NET_VOTE ||
         (screen.phase>=NET_DRIVER && screen.phase<=NET_CODE))

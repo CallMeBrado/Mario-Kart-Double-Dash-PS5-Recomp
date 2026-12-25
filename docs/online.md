@@ -47,10 +47,20 @@ head and body. Your own kart and CPU replacements have no label.
    two players. Private rooms wait for the host even when full. If the
    host leaves during voting, the next player takes over with the same code.
 
-Anyone with the code can join while seats are open. Public matchmaking
-never fills a private room. Codes work for one match and close when the
-last player leaves or the host starts. Create a new room for the next match.
-The same integrity checks, XP, voting rules and CPU handoff apply.
+4. **Next round** — After about six seconds on the results screen, everyone
+   still connected returns to the same private room. Keep your team and
+   kart, vote for a new course or arena, and wait for the host to press
+   **Triangle**. The next ballot excludes the map you just played.
+
+The mode and code stay the same until the last player leaves. Press
+**Circle** on results or during voting to leave independently. If the host
+leaves, the first remaining player takes over. CPU replacements leave at
+the end of the round. Friends can use the same code to fill open seats
+while voting is open, including when only one player remains.
+
+Public matchmaking never fills a private room. Each round awards XP and
+has its own integrity checks and race review. Everyone needs the updated
+game build for automatic returns.
 
 ## Join a public match
 
@@ -334,7 +344,7 @@ use the local server image and pass the script over stdin from the project root.
 docker run --rm --pull never --network none --read-only --cap-drop ALL \
   --security-opt no-new-privileges --memory 512m --cpus 3 \
   --tmpfs /data:rw,uid=10001,gid=10001,size=16m \
-  --entrypoint python -i kart-server:10 -B - --soak 120 < tests/relay_load.py
+  --entrypoint python -i kart-server:11 -B - --soak 120 < tests/relay_load.py
 ```
 
 Use `--headroom` for a 16–40 room sweep or `--headroom --hold 24 --soak 120`

@@ -70,6 +70,26 @@ async def test(root):
     for mode in (4, 7, 6):  # Balloon Battle, Shine Thief, Bob-omb Blast
         with closing(sqlite3.connect(":memory:")) as db:
             await run_clients(root, Relay(db).client, range(1, 5), 0, mode)
+    async def rematch(mode):
+        sub = root / str(mode)
+        sub.mkdir()
+        os.link(root / "client", sub / "client")
+        with closing(sqlite3.connect(":memory:")) as db:
+            relay = Relay(db)
+            async def heartbeat():
+                while True:
+                    await asyncio.sleep(.1)
+                    for room in relay.rooms:
+                        if room.phase:
+                            room.heartbeat()
+            ticker = asyncio.create_task(heartbeat())
+            try:
+                await run_clients(sub, relay.client, [1, 2], 5, mode)
+            finally:
+                ticker.cancel()
+                await asyncio.gather(ticker, return_exceptions=True)
+
+    await asyncio.gather(*(rematch(mode) for mode in (3,4,6,7)))
     with closing(sqlite3.connect(":memory:")) as db:
         await asyncio.wait_for(handoff(root, Relay(db)), 15)
     with closing(sqlite3.connect(":memory:")) as db:

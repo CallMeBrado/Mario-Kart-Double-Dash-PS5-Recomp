@@ -67,7 +67,8 @@ unsigned net_ticks(void) {
 
 static bool live(void) {
     unsigned p=linkup.view.phase;
-    return (p>=NET_SEARCH && p<=NET_RACE) || p==NET_CONNECT;
+    return (p>=NET_SEARCH && p<=NET_RACE) || p==NET_CONNECT ||
+           (p==NET_RESULTS && linkup.view.room);
 }
 
 static void fail(const char *reason) {
@@ -206,20 +207,23 @@ static bool message(char *line) {
         unsigned mode;
         if (!number(v[n-1],MODE_SHINE,&mode) || mode!=s.mode) return false;
     }
+    const bool returning=old->room && old->phase==NET_RESULTS && s.phase==NET_VOTE;
+    if (returning && (s.size!=(battle ? 4u : 8u) || s.seconds)) return false;
     unsigned ballot=0;
     for (unsigned i=0;i<4;i++) {
         if (!number(v[8+i],maps,&s.choices[i]) || !s.choices[i] ||
             (ballot&(1u<<s.choices[i])) ||
-            (old->phase!=NET_CONNECT && old->choices[i]!=s.choices[i])) return false;
+            (returning ? old->track==s.choices[i] :
+             old->phase!=NET_CONNECT && old->choices[i]!=s.choices[i])) return false;
         ballot|=1u<<s.choices[i];
     }
     if (s.phase==NET_VOTE ? s.track || s.seed : !(ballot&(1u<<s.track))) return false;
     if (s.phase<NET_VOTE || (s.phase!=NET_VOTE && s.count!=s.size) ||
-        (s.size!=old->size && !(old->phase==NET_VOTE && s.phase==NET_LOAD &&
+        (!returning && s.size!=old->size && !(old->phase==NET_VOTE && s.phase==NET_LOAD &&
                                 s.size==old->count && s.size<old->size)) ||
         (s.phase>=NET_LOAD && (!s.track || !s.seed)) ||
-        (old->phase==NET_CONNECT ? s.phase>NET_VOTE :
-         s.phase<old->phase || s.phase>old->phase+1) ||
+        (!returning && (old->phase==NET_CONNECT ? s.phase>NET_VOTE :
+         s.phase<old->phase || s.phase>old->phase+1)) ||
         (old->phase>=NET_VOTE && old->phase<=NET_RACE && s.phase!=NET_VOTE &&
          old->seat!=s.seat) ||
         (old->phase>=NET_LOAD && old->phase<=NET_RACE &&
@@ -241,9 +245,22 @@ static bool message(char *line) {
             (old->phase>=NET_LOAD && old->phase<=NET_RACE &&
              !same_team(p->team,old->players[i].team))) return false;
         if (i==s.seat && strcmp(p->name,old->players[old->seat].name)) return false;
+        if (returning && p->vote) return false;
     }
-    s.winner=old->winner;
-    s.cpu_mask=old->cpu_mask;
+    if (returning) {
+        // Only the transport, confirmed room and selected team survive.
+        // The new game starts with frame zero and a fresh CPU handoff map.
+        linkup.ready=linkup.finished=false;
+        linkup.sent=linkup.received=linkup.consumed=linkup.length=0;
+        linkup.reserve=linkup.last_starved=linkup.trim_us=0;
+        linkup.x=linkup.z=linkup.rank=0;
+        memset(linkup.cpu_tick,0,sizeof linkup.cpu_tick);
+        memset(linkup.frames,0,sizeof linkup.frames);
+        cpus=0;
+    } else {
+        s.winner=old->winner;
+        s.cpu_mask=old->cpu_mask;
+    }
     if (s.phase==NET_RACE) s.finish_seconds=old->finish_seconds;
     if (s.phase==NET_RACE || s.phase==NET_RESULTS) {
         memcpy(s.scores,old->scores,sizeof s.scores);
@@ -602,7 +619,8 @@ int net_plan(NetPlan *plan) {
     OnlineView *v=&linkup.view;
     bool loading=v->phase==NET_LOAD;
     if (loading) {
-        *plan=(NetPlan){.size=v->size,.track=v->track,.seed=v->seed,.seat=v->seat,.mode=v->mode};
+        *plan=(NetPlan){.size=v->size,.track=v->track,.seed=v->seed,.seat=v->seat,
+                        .mode=v->mode,.private_room=v->room!=ROOM_PUBLIC};
         for (unsigned i=0;i<v->size;i++) plan->teams[i]=v->players[i].team;
     }
     pthread_mutex_unlock(&lock);

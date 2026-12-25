@@ -16,7 +16,7 @@ static unsigned ballot[4];
 
 static void wait_for(unsigned phase, unsigned count)
 {
-    for (unsigned i = 0; i < 5000; ++i) {
+    for (unsigned i = 0; i < 10000; ++i) {
         net_poll(&view);
         if (view.phase == phase && view.count == count) {
             if (phase == NET_VOTE) {
@@ -82,6 +82,68 @@ static void handoff(void)
     assert(!view.players[0].xp && view.players[1].xp == 50);
 }
 
+/* Two consecutive private matches on one transport. Exercise both a
+ * partial grid expanding again and the reset of input/score state. */
+static void rematch(NetProfile *profile,unsigned id,unsigned capacity)
+{
+    profile->room=id==1 ? ROOM_CREATE : ROOM_JOIN;
+    if (id==2) {
+        for (int i=0;i<2000;i++) {
+            FILE *f=fopen("invite","rb");
+            if (f) {
+                assert(fread(profile->code,1,ROOM_DIGITS,f)==ROOM_DIGITS);
+                fclose(f);
+                break;
+            }
+            usleep(1000);
+        }
+        assert(profile->code[0]);
+    }
+    assert(net_open(profile,capacity));
+    if (id==1) {
+        wait_for(NET_VOTE,1);
+        strcpy(profile->code,view.code);
+        FILE *f=fopen("invite.tmp","wb");
+        assert(f && fwrite(view.code,1,ROOM_DIGITS,f)==ROOM_DIGITS && !fclose(f));
+        assert(!rename("invite.tmp","invite"));
+    }
+    unsigned last=0;
+    for (unsigned round=0;round<2;round++) {
+        wait_for(NET_VOTE,2);
+        assert(!strcmp(view.code,profile->code) && view.size==capacity && view.mode==profile->mode);
+        assert(view.seat==id-1 && !view.scores_ready && !view.cpu_mask && !view.finish_seconds);
+        assert(!net_cpus() && !net_ticks() && !net_ports() && !view.players[id-1].vote);
+        for (int j=0;j<4;j++) assert(view.choices[j]!=last);
+        net_vote(4);
+        if (id==1) {
+            for (int i=0;i<1000 && view.players[1].vote!=4;i++) {
+                usleep(1000);
+                net_poll(&view);
+            }
+            assert(view.players[1].vote==4);
+            net_start_room();
+        }
+        wait_for(NET_LOAD,2);
+        NetPlan plan;
+        assert(net_plan(&plan) && plan.private_room && plan.size==2 && plan.track!=last);
+        last=plan.track;
+        assert(net_grid());
+        net_check(123+round);
+        for (unsigned t=0;t<12;t++) {
+            uint16_t pad[8];
+            assert(net_input(id+round*10,pad));
+            for (unsigned i=0;i<2;i++) assert(pad[i]==(t<2 ? 0 : 1+i+round*10));
+        }
+        const unsigned scores[4]={3,2};
+        net_battle_scores(scores,4,1);
+        net_finish(round);
+        wait_for(NET_RESULTS,2);
+        assert(view.winner==round && !strcmp(view.code,profile->code));
+        assert(view.players[0].xp==(round ? 75 : 50) && view.players[1].xp==(round ? 75 : 25));
+    }
+    net_close();
+}
+
 int main(int argc, char **argv)
 {
     assert(argc == 5);
@@ -112,6 +174,7 @@ int main(int argc, char **argv)
     snprintf(profile.key, sizeof profile.key, "%032x", id);
     profile.mode = atoi(argv[4]);
     unsigned size = battle_mode(profile.mode) ? 4 : 8;
+    if (done==5) { rematch(&profile,id,size); return 0; }
     if (done==4) {
         int count=-1;
         for (unsigned i=0;i<500 && count==-1;++i) {

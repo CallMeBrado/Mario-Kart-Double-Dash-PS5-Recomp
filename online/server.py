@@ -26,6 +26,7 @@ HISTORY = 96
 HOLD_TICKS = 6
 MAX_RESERVE = 3
 CODE_DIGITS = 8
+PRIVATE_RESULTS_SECONDS = 6
 VS, BALLOON, SHINE, BOMB = 3, 4, 7, 6
 BATTLES = (BALLOON, SHINE, BOMB)
 
@@ -78,19 +79,22 @@ class Player:
     def __init__(self, writer):
         self.writer = writer
         self.xp = 0
+        self.team = None
+        self.hex_names = False
+        self.profile = self.install = None
+        self.reset_round()
+
+    def reset_round(self):
         self.cpu = False
         self.vote = 0
         self.ready = False
         self.pads = deque()
         self.finish = None
-        self.team = None
-        self.hex_names = False
         self.sequence = 0
         self.last_input = 0
         self.last_value = 0
         self.missed = self.reserve = 0
         self.last_gap = self.last_growth = -120
-        self.profile = self.install = None
         self.last_check = -30
 
     def sample(self, tick):
@@ -137,17 +141,24 @@ class Player:
 
 class Room:
     def __init__(self, size, db, protocol, mode=VS, store=None, code=None):
-        self.size = size
+        self.capacity = size
         self.db = db
         self.protocol = protocol
         self.mode = mode
         self.store = store
         self.code = code
-        self.review = None
         self.players = []
+        self.new_ballot()
+
+    def new_ballot(self, previous=0):
+        self.size = self.capacity
+        self.review = None
         self.phase = VOTE
-        # Clients vote by one-based slot. Course IDs follow cup order.
-        self.choices = secrets.SystemRandom().sample(range(1, 17 if mode == VS else 7), 4)
+        # Keep the previous course off the next private ballot.
+        pool = range(1, 17 if self.mode == VS else 7)
+        if previous:
+            pool = [track for track in pool if track != previous]
+        self.choices = secrets.SystemRandom().sample(pool, 4)
         self.vote_deadline = self.blocked_since = 0
         self.deadline = self.course = self.seed = self.tick = 0
         self.checks = {}
@@ -199,6 +210,8 @@ class Room:
 
     def leave(self, player):
         if self.phase == VOTE:
+            if player not in self.players:  # Already pruned at the round boundary.
+                return
             self.players.remove(player)
             if not self.players:
                 self.close()
@@ -209,7 +222,7 @@ class Room:
             self.state()
         elif self.phase in (LOAD, RACE) and not player.cpu:
             self.replace([player])
-        # Keep the final standings in seat order until the results timeout.
+        # Keep the final standings in seat order until results end.
         elif self.phase == RESULTS and all(p.writer.is_closing() for p in self.players):
             self.close()
 
@@ -301,6 +314,16 @@ class Room:
         if self.deadline and now >= self.deadline:
             if self.phase == VOTE:
                 self.start_loading()
+            elif self.phase == RESULTS and self.code:
+                # Reuse the authenticated connections. Compact seats in
+                # order so the first remaining player inherits hosting.
+                self.players = [p for p in self.players if not p.cpu and not p.writer.is_closing()]
+                if not self.players:
+                    self.close()
+                    return
+                for p in self.players:
+                    p.reset_round()
+                self.new_ballot(self.course)
             else:
                 self.close(None if self.phase == RESULTS else "TIMEOUT")
                 return
@@ -391,7 +414,7 @@ class Room:
         if self.review:
             self.review.finish(self.tick, "finished", seat)
         self.phase = RESULTS
-        self.deadline = time.monotonic() + 60
+        self.deadline = time.monotonic() + (PRIVATE_RESULTS_SECONDS if self.code else 60)
         self.state()
         return True
 
