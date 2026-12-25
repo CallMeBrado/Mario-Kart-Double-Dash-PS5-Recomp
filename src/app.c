@@ -12,6 +12,7 @@
 #include "player_menu.h"
 #include "online.h"
 #include "course_preview.h"
+#include "team_art.h"
 #endif
 #include <stdbool.h>
 #include <stdio.h>
@@ -479,12 +480,22 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
     }
     int consume = 0;
 #ifdef MKDD_GUEST
-    if (app.stage==RUNNING)
-        consume=online_update(buttons,now,app.data,app.save_user,
-                              !app.ui.open && !app.ui.wait_release && !app.menu.active);
     const OnlineView *online=online_view();
-    if (online->phase==NET_SELECT && !app.previews) {
+    if (app.stage==RUNNING) {
+        unsigned menu_buttons=buttons;
+        if ((online->phase==NET_DRIVER || online->phase==NET_PARTNER ||
+             online->phase==NET_KART || online->phase==NET_VOTE) &&
+            pads[0].connected && !(buttons&0xf0)) {
+            int x=(int)pads[0].lx-128, y=(int)pads[0].ly-128;
+            if (abs(x)>abs(y) && abs(x)>64) menu_buttons|=x>0 ? 0x20 : 0x80;
+            else if (abs(y)>64) menu_buttons|=y>0 ? 0x40 : 0x10;
+        }
+        consume=online_update(menu_buttons,now,app.data,app.save_user,
+                              !app.ui.open && !app.ui.wait_release && !app.menu.active);
+    }
+    if (online->phase==NET_DRIVER && !app.previews) {
         course_previews_load(app.image);
+        team_art_load(app.image);
         app.previews=true;
     }
     if (consume || online->phase==NET_RACE) app.ui.previous=buttons;
@@ -630,6 +641,7 @@ void app_shutdown(void) {
 #ifdef MKDD_GUEST
     online_stop();
     course_previews_load(NULL);
+    team_art_load(NULL);
     if (app.booted) guest_shutdown();
 #endif
     record("Closing");

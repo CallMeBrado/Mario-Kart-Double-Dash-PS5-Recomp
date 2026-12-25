@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from server import Relay
+from server import Invalid, Relay, selected_team
 
 
 class MatchTest(unittest.IsolatedAsyncioTestCase):
@@ -50,11 +50,12 @@ class MatchTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(.01)
         self.fail("Relay did not process pending input")
 
-    async def join(self, index, size=2, version=3):
+    async def join(self, index, size=2, version=3, team=None):
         port = self.listener.sockets[0].getsockname()[1]
         peer = await asyncio.open_connection("127.0.0.1", port)
         self.peers.append(peer)
-        self.send(peer, f"HELLO {version} {index:032x} Kart{index:08d} {size}")
+        tail = "" if team is None else " " + " ".join(map(str, team))
+        self.send(peer, f"HELLO {version} {index:032x} Kart{index:08d} {size}{tail}")
         return peer
 
     def send(self, peer, line):
@@ -63,11 +64,16 @@ class MatchTest(unittest.IsolatedAsyncioTestCase):
     async def read(self, peer):
         return (await asyncio.wait_for(peer[0].readline(), timeout=2)).decode().rstrip()
 
-    async def state(self, peer, phase):
-        fields = (await self.read(peer)).split()
+    async def state(self, peer, phase, teams=None):
+        line = await self.read(peer)
+        self.assertLess(len(line), 512)
+        fields = line.split()
         self.assertEqual(fields[:2], ["STATE", str(phase)])
-        self.assertEqual(len(fields), 12 + int(fields[5]) * 4)
-        self.assertLessEqual(len(fields), 44)
+        stride = 4 if teams is None else 7
+        self.assertEqual(len(fields), 12 + int(fields[5]) * stride)
+        self.assertLessEqual(len(fields), 12 + 8 * stride)
+        if teams is not None:
+            self.assertEqual([tuple(map(int, fields[i:i+3])) for i in range(16, len(fields), 7)], teams)
         ballot = fields[8:12]
         self.assertEqual(len(set(ballot)), 4)
         self.assertTrue(all(1 <= int(track) <= 16 for track in ballot))
@@ -158,6 +164,112 @@ class MatchTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(fields[15::4], ["1"] + ["3"] * 7)
         self.assertEqual(self.db.execute("SELECT COUNT(*), SUM(xp) FROM profiles").fetchone(),
                          (8, 225))
+
+    async def test_selected_teams(self):
+        # The first and last players pick the same pair and kart.
+        teams = [(7, 8, 0), (1, 2, 5), (7, 3, 8), (10, 9, 6),
+                 (17, 18, 16), (19, 20, 18), (1, 4, 20), (7, 8, 0)]
+        peers = []
+        for i, team in enumerate(teams):
+            peers.append(await self.join(i, 8, 4, team))
+            for seat, peer in enumerate(peers):
+                fields = await self.state(peer, 2, teams[:i+1])
+                self.assertEqual(fields[3], str(seat))
+                self.assertFalse(any(len(token) == 32 for token in fields))
+        for i, voter in enumerate(peers):
+            self.send(voter, "VOTE 2")
+            for peer in peers:
+                fields = await self.state(peer, 3 if i == 7 else 2, teams)
+                self.assertEqual(fields[15+7*i], "2")
+        for peer in peers:
+            self.send(peer, "READY")
+        for peer in peers:
+            await self.state(peer, 4, teams)
+            self.send(peer, "PAD 0 1")
+        for peer in peers:
+            self.assertEqual(await self.read(peer), "FRAME 0 1 1 1 1 1 1 1 1")
+            self.send(peer, "FINISH 7")
+        for peer in peers:
+            self.assertEqual((await self.state(peer, 5, teams))[14::7], ["25"] * 7 + ["50"])
+        # Profile ownership and progression survive a protocol change.
+        await self.stop()
+        await self.start()
+        old = await self.join(7)
+        self.assertEqual((await self.state(old, 2))[14], "50")
+
+    async def test_selected_teams_compaction_and_cpu(self):
+        teams = [(8, 7, 0), (9, 10, 6), (1, 7, 4), (15, 16, 7)]
+        peers = []
+        for i, team in enumerate(teams):
+            peers.append(await self.join(i, 8, 4, team))
+            for peer in peers:
+                await self.state(peer, 2, teams[:i+1])
+        # Voting reindexes every later seat. Loading and racing keep the
+        # roster frozen, including the departing team's kart and drivers.
+        peers.pop(1)[1].close()
+        teams.pop(1)
+        for seat, peer in enumerate(peers):
+            self.assertEqual((await self.state(peer, 2, teams))[3], str(seat))
+        room, = self.relay.rooms
+        room.deadline = -1
+        room.heartbeat()
+        for peer in peers:
+            self.assertEqual((await self.state(peer, 3, teams))[4:6], ["3", "3"])
+        a, b, c = peers
+        self.send(a, "READY")
+        self.send(c, "READY")
+        await self.until(lambda: room.players[0].ready and room.players[2].ready)
+        b[1].close()
+        for peer in (a, c):
+            self.assertEqual(await self.read(peer), "BOT 0 1")
+            self.assertEqual((await self.state(peer, 4, teams))[19], "CPU_2")
+        a[1].close()
+        self.assertEqual(await self.read(c), "BOT 0 0")
+        self.assertEqual((await self.state(c, 4, teams))[12::7], ["CPU_1", "CPU_2", "Kart00000003"])
+
+    async def test_protocol_isolation(self):
+        old = await self.join(1)
+        await self.state(old, 2)
+        teams = [(1, 2, 5), (9, 10, 6)]
+        a = await self.join(2, 2, 4, teams[0])
+        self.assertEqual((await self.state(a, 2, teams[:1]))[5], "1")
+        duplicate = await self.join(1, 2, 4, teams[0])
+        self.assertEqual(await self.read(duplicate), "ERROR DUPLICATE")
+        b = await self.join(3, 2, 4, teams[1])
+        for peer in (a, b):
+            self.assertEqual((await self.state(peer, 2, teams))[12::7], ["Kart00000002", "Kart00000003"])
+        other = await self.join(4)
+        for peer in (old, other):
+            self.assertEqual((await self.state(peer, 2))[12::4], ["Kart00000001", "Kart00000004"])
+        self.assertEqual(len(self.relay.rooms), 2)
+
+    async def test_bad_teams(self):
+        for version, data in ((3, (7, 8, 0)), (4, ()), (4, (7, 8)), (4, (7, 8, 0, 1)),
+                              (5, (7, 8, 0))):
+            peer = await self.join(1, 2, version, data)
+            self.assertEqual(await self.read(peer), "ERROR HELLO")
+        for data in ((0, 8, 0), (7, 0, 0), (21, 7, 0), (7, 21, 0), (8, 8, 0),
+                     (7, 8, 21), (1, 2, 0), (7, 8, 5), (9, 10, 0), (7, 8, -1),
+                     ("07", 8, 0), ("x", 7, 8), (7, 8, "1e2"), (7, 8, "0"*30)):
+            peer = await self.join(1, 2, 4, data)
+            self.assertEqual(await self.read(peer), "ERROR TEAM", str(data))
+        self.assertFalse(self.relay.rooms or self.relay.keys)
+        self.assertFalse(self.db.execute("SELECT * FROM profiles").fetchall())
+
+    def test_weight_classes(self):
+        for pair, allowed in (
+            ((1, 16), {3, 5, 9, 11, 13, 15, 16, 17, 20}),
+            ((14, 10), {0, 2, 4, 8, 10, 12, 14, 20}),
+            ((11, 20), {1, 6, 7, 18, 19, 20}),
+        ):
+            for pair_order in (pair, pair[::-1]):
+                for kart in range(21):
+                    raw = [str(i) for i in (*pair_order, kart)]
+                    if kart in allowed:
+                        self.assertEqual(selected_team(raw), (*pair_order, kart))
+                    else:
+                        with self.assertRaises(Invalid):
+                            selected_team(raw)
 
     async def test_random_tie_break_only_draws_from_leaders(self):
         # Use high course IDs in both leading slots to catch slot/ID mixups.

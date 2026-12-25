@@ -2,6 +2,7 @@
 #include "net_client.h"
 #include "race_endpoint.h"
 #include "netplay.h"
+#include "online_unlocks.h"
 #include "../platform/orbis/Pad.h"
 #include "random_bytes.h"
 #include <errno.h>
@@ -11,8 +12,9 @@
 static OnlineView screen;
 static NetProfile profile;
 static unsigned previous;
-static uint64_t touch;
+static uint64_t touch,repeat;
 static bool release;
+static char preference[608];
 
 const OnlineView *online_view(void) { return &screen; }
 
@@ -74,15 +76,92 @@ static void setup(const char *data,int32_t user) {
         error("Could not open the online profile for this user.");
         return;
     }
-    screen=(OnlineView){.phase=NET_SELECT,.size=8};
+    screen=(OnlineView){.phase=NET_DRIVER,.size=8,
+                       .drivers=net_driver_mask(),.karts=net_kart_mask()};
     strcpy(screen.players[0].name,profile.name);
+    // A saved team is just a suggestion. Recheck it against the current
+    // card before using it and require confirmation before going online.
+    snprintf(preference,sizeof preference,"%s/profiles/%08x/online-team.txt",data,(unsigned)user);
+    RaceTeam team={7,8,0},saved={0};
+    f=fopen(preference,"rb");
+    if (f) {
+        char a,b,extra;
+        if (fscanf(f,"%2u%c%2u%c%2u %c",&saved.front,&a,&saved.rear,&b,&saved.kart,&extra)==5 &&
+            a==' ' && b==' ' &&
+            valid_team(saved) && (screen.drivers&(1u<<saved.front)) &&
+            (screen.drivers&(1u<<saved.rear)) && (screen.karts&(1u<<saved.kart))) team=saved;
+        fclose(f);
+    }
+    screen.players[0].team=team;
+    screen.cursor=driver_index(team.front);
+}
+
+static void save_team(RaceTeam t) {
+    char tmp[620];
+    snprintf(tmp,sizeof tmp,"%s.tmp",preference);
+    FILE *f=fopen(tmp,"wb");
+    if (!f) return;
+    int ok=fprintf(f,"%u %u %u\n",t.front,t.rear,t.kart)>0;
+    if (fclose(f) || !ok || rename(tmp,preference)) remove(tmp);
+}
+
+static void choose_kart(RaceTeam *t) {
+    unsigned list[KART_COUNT],n=team_karts(*t,list),first=n;
+    for (unsigned i=0;i<n;i++) if (screen.karts&(1u<<list[i])) {
+        if (first==n) first=i;
+        if (list[i]==t->kart) {first=i;break;}
+    }
+    if (first==n) { error("No compatible karts are available."); return; }
+    screen.cursor=first;
+    screen.phase=NET_KART;
+}
+
+static void move_cursor(unsigned columns,unsigned count,unsigned keys) {
+    if (!count) return;
+    unsigned pos=screen.cursor, row=pos/columns, col=pos%columns;
+    if (keys&(ORBIS_PAD_BUTTON_LEFT|ORBIS_PAD_BUTTON_RIGHT)) {
+        unsigned len=count-row*columns;
+        if (len>columns) len=columns;
+        screen.cursor=row*columns+(col+(keys&ORBIS_PAD_BUTTON_LEFT ? len-1 : 1))%len;
+    } else {
+        unsigned rows=(count-1-col)/columns+1;
+        screen.cursor=((row+(keys&ORBIS_PAD_BUTTON_UP ? rows-1 : 1))%rows)*columns+col;
+    }
+}
+
+static void pick(unsigned buttons,unsigned press,uint64_t now) {
+    RaceTeam *t=&screen.players[0].team;
+    unsigned list[KART_COUNT];
+    unsigned n=screen.phase==NET_KART ? team_karts(*t,list) : DRIVER_COUNT;
+    unsigned directions=ORBIS_PAD_BUTTON_LEFT|ORBIS_PAD_BUTTON_RIGHT|ORBIS_PAD_BUTTON_UP|ORBIS_PAD_BUTTON_DOWN;
+    if (buttons&directions) {
+        if ((press&directions) || now>=repeat) {
+            move_cursor(screen.phase==NET_KART ? 3 : 4,n,buttons);
+            repeat=now+((press&directions) ? 360000 : 110000);
+        }
+    } else if (press&ORBIS_PAD_BUTTON_CROSS) {
+        unsigned id=driver_at(screen.cursor);
+        if (screen.phase==NET_DRIVER && (screen.drivers&(1u<<id))) {
+            if (id!=t->front) t->rear=driver_at(screen.cursor^1u);
+            t->front=id;
+            screen.phase=NET_PARTNER;
+            screen.cursor=driver_index(t->rear);
+        } else if (screen.phase==NET_PARTNER && id!=t->front && (screen.drivers&(1u<<id))) {
+            t->rear=id;
+            choose_kart(t);
+        } else if (screen.phase==NET_KART && screen.cursor<n && (screen.karts&(1u<<list[screen.cursor]))) {
+            t->kart=list[screen.cursor];
+            screen.phase=NET_SELECT;
+            screen.cursor=0;
+        }
+    }
 }
 
 void online_stop(void) {
     net_close();
     screen=(OnlineView){0};
     profile=(NetProfile){0};
-    previous=touch=release=0;
+    previous=touch=repeat=release=0;
 }
 
 int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,int allow) {
@@ -111,17 +190,43 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
         return 0;
     }
     if (press&ORBIS_PAD_BUTTON_CIRCLE) {
+        RaceTeam *t=&screen.players[0].team;
+        if (screen.phase==NET_SELECT) { choose_kart(t); return 1; }
+        if (screen.phase==NET_KART) {
+            screen.phase=NET_PARTNER;
+            screen.cursor=driver_index(t->rear);
+            return 1;
+        }
+        if (screen.phase==NET_PARTNER) {
+            screen.phase=NET_DRIVER;
+            screen.cursor=driver_index(t->front);
+            return 1;
+        }
         online_stop();
         release=true;
         return 1;
     }
+    if (screen.phase==NET_DRIVER || screen.phase==NET_PARTNER || screen.phase==NET_KART) {
+        pick(buttons,press,now);
+        return 1;
+    }
     if (screen.phase==NET_SELECT || screen.phase==NET_VOTE) {
-        if (screen.phase==NET_VOTE && (press&(ORBIS_PAD_BUTTON_UP|ORBIS_PAD_BUTTON_DOWN))) screen.cursor^=2;
+        if (screen.phase==NET_SELECT && (press&ORBIS_PAD_BUTTON_SQUARE)) {
+            RaceTeam *t=&screen.players[0].team;
+            unsigned tmp=t->front;
+            t->front=t->rear;
+            t->rear=tmp;
+        } else if (screen.phase==NET_VOTE && (press&(ORBIS_PAD_BUTTON_UP|ORBIS_PAD_BUTTON_DOWN))) screen.cursor^=2;
         else if (screen.phase==NET_VOTE && (press&(ORBIS_PAD_BUTTON_LEFT|ORBIS_PAD_BUTTON_RIGHT))) screen.cursor^=1;
         else if (press&ORBIS_PAD_BUTTON_CROSS) {
             if (screen.phase==NET_VOTE) net_vote(screen.cursor+1);
-            else if (net_open(&profile,8)) net_poll(&screen);
-            else error("Check your race server address and try again.");
+            else {
+                profile.team=screen.players[0].team;
+                if (net_open(&profile,8)) {
+                    save_team(profile.team);
+                    net_poll(&screen);
+                } else error("Check your race server address and try again.");
+            }
         }
     }
     return 1;

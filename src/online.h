@@ -1,14 +1,16 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #pragma once
 #include "ui.h"
+#include "team.h"
 
 enum {
     NET_OFF, NET_SEARCH, NET_VOTE, NET_LOAD, NET_RACE, NET_RESULTS,
-    NET_HINT, NET_SELECT, NET_CONNECT, NET_ERROR
+    NET_HINT, NET_SELECT, NET_CONNECT, NET_ERROR, NET_DRIVER, NET_PARTNER, NET_KART
 };
 typedef struct {
     char name[13];
     unsigned level, xp, vote;
+    RaceTeam team;
 } Racer;
 typedef struct {
     unsigned phase, seconds, seat, size, count, track, seed;
@@ -16,6 +18,7 @@ typedef struct {
     unsigned cursor, winner, cpu_mask;
     unsigned choices[4]; /* One-based course IDs, in ballot order. */
     unsigned finish_seconds;
+    unsigned drivers, karts;
     char error[80];
 } OnlineView;
 

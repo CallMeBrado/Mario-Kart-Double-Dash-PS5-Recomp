@@ -25,6 +25,7 @@ static pthread_t thread;
 static bool started;
 static struct {
     OnlineView view;
+    RaceTeam selected;
     struct sockaddr_in address;
     char hostname[128];
     char sends[1024];
@@ -97,10 +98,10 @@ static bool number(const char *s,unsigned limit,unsigned *value) {
 /* Validate a complete line, including count and seat, before publishing it.
  * All server strings except the restricted display names stay off the UI. */
 static bool message(char *line) {
-    char *v[44];
+    char *v[68];
     unsigned n=0;
     for (;;) {
-        if (n==44 || !*line) return false;
+        if (n==68 || !*line) return false;
         v[n++]=line;
         line=strchr(line,' ');
         if (!line) break;
@@ -109,6 +110,7 @@ static bool message(char *line) {
     OnlineView *old=&linkup.view;
     if (n==2 && !strcmp(v[0],"ERROR")) {
         fail(!strcmp(v[1],"DESYNC") ? "Race went out of sync. No XP awarded." :
+             !strcmp(v[1],"TEAM") ? "Choose another team and kart." :
              !strcmp(v[1],"DUPLICATE") ? "This profile is already connected." :
              !strcmp(v[1],"TIMEOUT") ? "Match timed out. Please try again." :
              "Server ended the match.");
@@ -139,10 +141,10 @@ static bool message(char *line) {
         return true;
     }
     OnlineView s={0};
-    if (strcmp(v[0],"STATE") || n<16 || !number(v[1],5,&s.phase) || !s.phase ||
+    if (strcmp(v[0],"STATE") || n<19 || !number(v[1],5,&s.phase) || !s.phase ||
         !number(v[2],121,&s.seconds) || !number(v[3],7,&s.seat) ||
         !number(v[4],8,&s.size) || s.size<2 || !number(v[5],s.size,&s.count) ||
-        s.seat>=s.count || n!=12+4*s.count || !number(v[6],16,&s.track) ||
+        s.seat>=s.count || n!=12+7*s.count || !number(v[6],16,&s.track) ||
         !number(v[7],UINT32_MAX,&s.seed)) return false;
     unsigned ballot=0;
     for (unsigned i=0;i<4;i++) {
@@ -166,10 +168,18 @@ static bool message(char *line) {
         (s.phase==NET_RESULTS && !linkup.finished)) return false;
     for (unsigned i=0;i<s.count;i++) {
         Racer *p=s.players+i;
-        char **r=v+12+4*i;
+        char **r=v+12+7*i;
         if (!net_valid_name(r[0]) || !number(r[1],100,&p->level) ||
             !number(r[2],9999,&p->xp) || p->level!=1+p->xp/100 ||
-            !number(r[3],4,&p->vote)) return false;
+            !number(r[3],4,&p->vote) ||
+            !number(r[4],DRIVER_COUNT,&p->team.front) ||
+            !number(r[5],DRIVER_COUNT,&p->team.rear) ||
+            !number(r[6],KART_COUNT-1,&p->team.kart) || !valid_team(p->team)) return false;
+        // Seats can move during voting. Once locked, even a CPU replacement
+        // must keep that kart and its drivers on every console.
+        if ((i==s.seat && !same_team(p->team,linkup.selected)) ||
+            (old->phase>=NET_LOAD && old->phase<=NET_RACE &&
+             !same_team(p->team,old->players[i].team))) return false;
         strcpy(p->name,r[0]);
     }
     s.winner=old->winner;
@@ -324,7 +334,7 @@ void net_close(void) {
 
 int net_open(const NetProfile *p,unsigned size) {
     net_close();
-    if (size<2 || size>8 || !p->port || p->port>65535 || !net_valid_name(p->name) ||
+    if (!valid_team(p->team) || size<2 || size>8 || !p->port || p->port>65535 || !net_valid_name(p->name) ||
         strlen(p->key)!=32 || strspn(p->key,"abcdef0123456789")!=32) return 0;
     pthread_mutex_lock(&lock);
     memset(&linkup,0,sizeof linkup);
@@ -344,7 +354,10 @@ int net_open(const NetProfile *p,unsigned size) {
     if (valid) {
         cancelled=false;
         linkup.length=snprintf(linkup.sends,sizeof linkup.sends,
-                               "HELLO 3 %s %s %u\n",p->key,p->name,size);
+                               "HELLO 4 %s %s %u %u %u %u\n",p->key,p->name,size,
+                               p->team.front,p->team.rear,p->team.kart);
+        linkup.selected=p->team;
+        linkup.view.players[0].team=p->team;
         linkup.view.phase=NET_CONNECT;
         linkup.view.size=size;
         strcpy(linkup.view.players[0].name,p->name);
@@ -374,7 +387,10 @@ int net_plan(NetPlan *plan) {
     pthread_mutex_lock(&lock);
     OnlineView *v=&linkup.view;
     bool loading=v->phase==NET_LOAD;
-    if (loading) *plan=(NetPlan){v->size,v->track,v->seed,v->seat};
+    if (loading) {
+        *plan=(NetPlan){.size=v->size,.track=v->track,.seed=v->seed,.seat=v->seat};
+        for (unsigned i=0;i<v->size;i++) plan->teams[i]=v->players[i].team;
+    }
     pthread_mutex_unlock(&lock);
     return loading;
 }

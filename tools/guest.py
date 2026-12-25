@@ -206,7 +206,8 @@ def compile_guest(target, jobs, config, opengl=False):
         units.append(Path("platform/gcn_sound.cpp"))
     headers = [*RT.rglob("*.h"), *GEN.glob("*.h")]
     private = [*Path("guest").glob("*.h"), Path("src/app.h"), Path("src/sound.h"), Path("src/guest.h"),
-               Path("src/texpack.h"), Path("src/netplay.h"), *Path("src/third_party").glob("*.h")]
+               Path("src/texpack.h"), Path("src/netplay.h"), Path("src/team.h"), Path("src/online_unlocks.h"),
+               *Path("src/third_party").glob("*.h")]
     if opengl:
         private += [generated/"shader_keys.h", Path("platform/gl_display.h"), Path("src/picture.h")]
     common_time = max(p.stat().st_mtime_ns for p in headers)

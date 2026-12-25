@@ -13,7 +13,11 @@ $cc tests/ui_test.c src/ui.c -o "$out/ui"
 "$out/ui" "$out/test-$$.ini"
 $cc tests/picture_test.c -o "$out/picture"
 "$out/picture"
-$cc tests/online_view.c src/ui.c src/online_view.c src/course_preview.c -o "$out/online_view"
+$cc tests/team_select.c src/online.c -o "$out/team_select"
+"$out/team_select"
+$cc tests/team_art.c src/team_art.c -o "$out/team_art"
+"$out/team_art" "$out/fixture-$$.iso"
+$cc tests/online_view.c src/ui.c src/online_view.c src/course_preview.c src/team_art.c -o "$out/online_view"
 "$out/online_view"
 python3 -B online/test_server.py
 python3 -B tests/net_client.py

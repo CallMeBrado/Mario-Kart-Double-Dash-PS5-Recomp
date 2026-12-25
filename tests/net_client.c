@@ -10,6 +10,8 @@
 #include <unistd.h>
 
 static OnlineView view;
+static const RaceTeam picks[8]={{7,8,0},{1,2,3},{13,14,1},{7,8,0},
+                                 {5,7,8},{17,18,16},{19,20,20},{11,15,7}};
 static unsigned ballot[4];
 
 static void wait_for(unsigned phase, unsigned count)
@@ -49,6 +51,7 @@ static unsigned roster(unsigned done)
         if (id == 8) winner = i;
         assert(p->xp == done * (id == 8 ? 50 : 25));
         assert(p->level == 1 + p->xp / 100);
+        assert(same_team(p->team,picks[id-1]));
         if (view.phase != NET_VOTE) assert(p->vote == (id == 1 ? 2 : 4));
     }
     assert(seen == 0x1fe);
@@ -75,6 +78,7 @@ static void handoff(void)
     net_finish(1);
     wait_for(NET_RESULTS, 2);
     assert(view.cpu_mask == 1 && !strcmp(view.players[0].name, "CPU_1"));
+    assert(same_team(view.players[0].team,picks[1]));
     assert(!view.players[0].xp && view.players[1].xp == 50);
 }
 
@@ -97,6 +101,7 @@ int main(int argc, char **argv)
         assert(!race_endpoint(&cfg,invalid[i],strlen(invalid[i])));
     unsigned id = atoi(argv[2]), done = atoi(argv[3]);
     NetProfile profile = {.host = "127.0.0.1", .port = atoi(argv[1])};
+    profile.team=picks[id ? id-1 : 0];
     snprintf(profile.name, sizeof profile.name, "Racer%07u", id);
     snprintf(profile.key, sizeof profile.key, "%032x", id);
     assert(net_open(&profile, 8));
@@ -124,6 +129,7 @@ int main(int argc, char **argv)
         NetPlan plan;
         assert(net_plan(&plan) && plan.size == 8 && net_ports() == 8);
         assert(plan.seed && plan.track == ballot[3] && plan.seat == view.seat && roster(done) == winner);
+        for (unsigned i=0;i<8;i++) assert(same_team(plan.teams[i],view.players[i].team));
         assert(net_grid());
         net_check(plan.seed);
         /* Two neutral ticks, then wrap the eight-frame queue several times.

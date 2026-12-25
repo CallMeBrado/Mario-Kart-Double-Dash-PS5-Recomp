@@ -1,0 +1,165 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Exercise the normal menu input path with no console, disc or network. */
+#include "net_client.h"
+#include "netplay.h"
+#include "online_unlocks.h"
+#include "../platform/orbis/Pad.h"
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+enum { UP=ORBIS_PAD_BUTTON_UP, DOWN=ORBIS_PAD_BUTTON_DOWN, LEFT=ORBIS_PAD_BUTTON_LEFT,
+       RIGHT=ORBIS_PAD_BUTTON_RIGHT, OK=ORBIS_PAD_BUTTON_CROSS, BACK=ORBIS_PAD_BUTTON_CIRCLE };
+static unsigned drivers=0x1fffe, karts=0xff, opens;
+static int user=1;
+static NetProfile submitted;
+static uint64_t now;
+
+unsigned net_driver_mask(void) { return drivers; }
+unsigned net_kart_mask(void) { return karts; }
+int net_at_menu(void) { return 1; }
+int net_valid_name(const char *s) { return !strcmp(s,"Captain"); }
+int net_open(const NetProfile *profile,unsigned size) {
+    assert(size==8 && valid_team(profile->team));
+    submitted=*profile;
+    ++opens;
+    return 1;
+}
+void net_close(void) {}
+void net_poll(OnlineView *v) { assert(opens); v->phase=NET_CONNECT; }
+void net_vote(unsigned slot) { (void)slot; abort(); }
+void net_fail(const char *reason) { (void)reason; abort(); }
+
+static void input(unsigned keys) {
+    now+=10000;
+    online_update(keys,now,".",user,1);
+    const OnlineView *v=online_view();
+    if (v->phase==NET_DRIVER || v->phase==NET_PARTNER) assert(v->cursor<DRIVER_COUNT);
+    if (v->phase==NET_KART) {
+        unsigned ids[KART_COUNT];
+        assert(v->cursor<team_karts(v->players[0].team,ids));
+    }
+}
+
+static void tap(unsigned keys) { input(keys); input(0); }
+static RaceTeam team(void) { return online_view()->players[0].team; }
+
+static void start(void) {
+    online_stop();
+    input(0);
+    assert(online_view()->phase==NET_HINT);
+    tap(ORBIS_PAD_BUTTON_TRIANGLE);
+    assert(online_view()->phase==NET_DRIVER && online_view()->drivers==drivers &&
+           online_view()->karts==karts && online_view()->cursor==driver_index(team().front));
+}
+
+static void write_pref(const char *path,const char *s) {
+    FILE *out=fopen(path,"w");
+    assert(out && fputs(s,out)>=0 && !fclose(out));
+}
+
+int main(void) {
+    char path[]="build/team-select-XXXXXX";
+    const char *one="profiles/00000001/online-team.txt";
+    const char *two="profiles/00000002/online-team.txt";
+    assert(mkdtemp(path) && !chdir(path));
+    assert(!mkdir("profiles",0700) && !mkdir("profiles/00000001",0700) &&
+           !mkdir("profiles/00000002",0700));
+    const RaceTeam initial={7,8,0};
+    const OnlineView *v=online_view();
+    start();
+    assert(same_team(team(),initial));
+    char generated[13];
+    strcpy(generated,v->players[0].name);
+    assert(!strncmp(generated,"Racer",5));
+
+    // Moving onto the old partner cannot select the same character twice.
+    tap(RIGHT); tap(OK);
+    assert(v->phase==NET_PARTNER && team().front==8 && team().rear!=8);
+    tap(BACK); tap(BACK);
+    assert(v->phase==NET_HINT && !opens && access(one,F_OK));
+    start();
+
+    // Locked driver, duplicate partner, locked partner, then stock kart.
+    tap(DOWN); tap(DOWN); tap(OK);
+    assert(driver_at(v->cursor)==17 && v->phase==NET_DRIVER);
+    tap(UP); tap(UP); tap(OK); tap(LEFT); tap(OK);
+    assert(driver_at(v->cursor)==7 && v->phase==NET_PARTNER);
+    tap(DOWN); tap(DOWN); tap(OK);
+    assert(driver_at(v->cursor)==17 && v->phase==NET_PARTNER);
+    tap(UP); tap(UP); tap(RIGHT); tap(OK);
+    assert(v->phase==NET_KART && !v->cursor);
+    tap(RIGHT); tap(OK); // Green Fire is locked on a fresh card.
+    assert(v->phase==NET_KART && v->cursor==1);
+    // The last column has no third cell for a medium team.
+    tap(RIGHT); tap(DOWN); assert(v->cursor==5);
+    tap(DOWN); assert(v->cursor==2);
+    tap(RIGHT); tap(OK);
+    assert(v->phase==NET_SELECT && same_team(team(),initial));
+    assert(!opens && access(one,F_OK));
+
+    // Returning to partner selection must refresh the compatible kart list.
+    tap(BACK); assert(v->phase==NET_KART);
+    tap(BACK); assert(v->phase==NET_PARTNER);
+    tap(UP); tap(LEFT); tap(OK);
+    assert(v->phase==NET_KART && team().rear==9 && team_weight(team())==2);
+    tap(OK);
+    assert(v->phase==NET_SELECT && team().kart==6);
+    tap(ORBIS_PAD_BUTTON_SQUARE);
+    RaceTeam swapped={9,7,6};
+    assert(same_team(team(),swapped) && !opens && access(one,F_OK));
+    input(OK); input(OK); input(0);
+    assert(opens==1 && same_team(submitted.team,swapped) && !strcmp(submitted.name,generated));
+    assert(!access(one,F_OK) && strlen(submitted.key)==32);
+    char key[33];
+    strcpy(key,submitted.key);
+    start();
+    assert(same_team(team(),swapped) && !strcmp(generated,v->players[0].name));
+    tap(OK); tap(BACK); assert(v->phase==NET_DRIVER && driver_at(v->cursor)==9);
+    tap(BACK); assert(v->phase==NET_HINT && opens==1);
+
+    // A second profile can pick secret drivers and the all-weight Parade Kart.
+    user=2;
+    write_pref("online-server.txt","wss://kart.test/race Captain\n");
+    drivers|=3u<<17;
+    karts|=1u<<PARADE_KART;
+    start();
+    assert(same_team(team(),initial) && !strcmp(v->players[0].name,"Captain"));
+    tap(DOWN); tap(DOWN); tap(OK);
+    assert(driver_at(v->cursor)==18 && v->phase==NET_PARTNER);
+    tap(OK);
+    assert(v->phase==NET_KART && team_weight(team())==0);
+    tap(UP); tap(LEFT); tap(OK);
+    RaceTeam secret={17,18,PARADE_KART};
+    assert(v->phase==NET_SELECT && same_team(team(),secret) && opens==1);
+    tap(OK);
+    assert(opens==2 && !strcmp(submitted.name,"Captain") && strcmp(submitted.key,key));
+    assert(submitted.secure && !strcmp(submitted.host,"kart.test") && submitted.port==443);
+    start();
+    assert(same_team(team(),secret));
+    karts=0xff;
+    start(); assert(same_team(team(),initial));
+    karts|=1u<<PARADE_KART;
+    drivers=0x1fffe;
+    start(); assert(same_team(team(),initial));
+    user=1;
+    start(); assert(same_team(team(),swapped));
+    const char *invalid[]={"", "7 8", "090706", "7 8 0 extra", "1 1 5", "1 2 0", "99 1 0", "7 8 99"};
+    for (unsigned i=0;i<sizeof invalid/sizeof *invalid;i++) {
+        write_pref(one,invalid[i]);
+        start(); assert(same_team(team(),initial));
+    }
+    assert(opens==2);
+    online_stop();
+    assert(!unlink(one) && !unlink(two) && !unlink("online-server.txt"));
+    assert(!unlink("profiles/00000001/online.key") && !unlink("profiles/00000002/online.key"));
+    assert(!rmdir("profiles/00000001") && !rmdir("profiles/00000002") && !rmdir("profiles"));
+    assert(!chdir("../..") && !rmdir(path));
+    puts("Pre-lobby driver, partner, kart, unlock, offline flow and per-profile settings passed.");
+}

@@ -4,6 +4,7 @@
 typedef struct {
     char key[33], name[13], host[128];
     unsigned port, secure;
+    RaceTeam team;
 } NetProfile;
 int net_open(const NetProfile *profile, unsigned size);
 void net_close(void);

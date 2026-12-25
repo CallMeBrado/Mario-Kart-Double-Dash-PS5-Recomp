@@ -69,7 +69,7 @@ int main(int argc,char **argv)
 {
     assert(argc==4);
     unsigned id=atoi(argv[2]);
-    NetProfile p={.host="kart.test",.port=atoi(argv[1]),.secure=1};
+    NetProfile p={.host="kart.test",.port=atoi(argv[1]),.secure=1,.team={9,10,6}};
     snprintf(p.name,sizeof p.name,"Kart%u",id);
     snprintf(p.key,sizeof p.key,"%032x",id);
     assert(net_open(&p,8));
@@ -87,6 +87,7 @@ int main(int argc,char **argv)
         wait_for(NET_LOAD);
         NetPlan plan;
         assert(net_plan(&plan) && plan.track==choice && plan.size==8 && plan.seed);
+        for (unsigned i=0;i<8;i++) assert(same_team(plan.teams[i],p.team));
         assert(net_grid());
         net_check(plan.seed);
         for (unsigned tick=0;tick<32;tick++) {

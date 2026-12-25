@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "netplay.h"
+#include "online_unlocks.h"
 #include "finish_clock.h"
 #include "runtime.h"
 #include <initializer_list>
@@ -62,6 +63,7 @@ static void leave_race(CPU *c) {
 void __wrap_fn_801598DC(CPU *c) {
     const auto scene=c->r[3];
     const auto state=mem_r32(scene+0x20e0);
+    if (state==1) net_refresh_unlocks();
     net_menu(state==1);
     static unsigned wait;
     NetPlan plan;
@@ -134,12 +136,8 @@ void __wrap_fn_801CCEE0(CPU *c) {
     if (c->lr==0x8016b6cc && net_plan(&plan) && plan.seed==run.plan.seed &&
         run.course && mem_r32(info+8)==3 && mem_r16(info+0x1c)==2 &&
         mem_r16(info+0x22)==2 && !mem_r32(info+0x28)) {
-        // Native LAN field layout with one local camera. Each team uses
-        // a stock kart, front driver and partner available on fresh cards.
-        static constexpr unsigned teams[8][3]={
-            {0,7,8},{4,5,6},{2,11,12},{5,1,2},
-            {3,4,3},{6,9,10},{1,13,14},{7,15,16}
-        };
+        // Load the same confirmed, seat-ordered field on every console.
+        // Unlocks gate local choices only. Never modify another profile.
         mem_w16(info+0x1c,plan.size);
         mem_w16(info+0x1e,plan.size);
         mem_w16(info+0x20,1);
@@ -153,15 +151,16 @@ void __wrap_fn_801CCEE0(CPU *c) {
         mem_w16(info+0x18,0);
         mem_w8(info+0x2c,0);
         for (unsigned i=0;i<plan.size;i++) {
+            const auto &team=plan.teams[i];
             mem_w16(info+0xf0+2*i,i);
             mem_w16(info+0x100+2*i,0);
             CPU setup=*c;
             setup.r[3]=info;
             setup.r[4]=i;
-            setup.r[5]=teams[i][0];
-            setup.r[6]=teams[i][1];
+            setup.r[5]=team.kart;
+            setup.r[6]=team.front;
             setup.r[7]=mem_r32(0x80352808+4*i);
-            setup.r[8]=teams[i][2];
+            setup.r[8]=team.rear;
             setup.r[9]=0;
             fn_8018C904(&setup);
         }

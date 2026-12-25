@@ -117,6 +117,22 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
         await one.send(b"PAD 0 1\n")
         await self.read(one, b"FRAME 0 1 0\n")
 
+    async def test_team_roster(self):
+        one, two = await self.open(), await self.open()
+        await one.send(f"HELLO 4 {1:032x} Racer1 2 8 7 0\n")
+        await self.read(one, b"STATE 2 0 0 2 1 ")
+        await two.send(f"HELLO 4 {2:032x} Racer2 2 20 19 18\n")
+        for ws in (one, two):
+            state = await self.read(ws, b"STATE 2 ")
+            self.assertEqual(state[12:], b"Racer1 1 0 0 8 7 0 Racer2 1 0 0 20 19 18".split())
+        await one.send(b"VOTE 4\n")
+        for ws in (one, two):
+            await self.read(ws, b"STATE 2 ")
+        await two.send(b"VOTE 4\n")
+        for ws in (one, two):
+            state = await self.read(ws, b"STATE 3 ")
+            self.assertEqual(state[12:], b"Racer1 1 0 4 8 7 0 Racer2 1 0 4 20 19 18".split())
+
     async def test_heartbeat_and_errors(self):
         ws = await self.open()
         await ws.send(self.hello(1))

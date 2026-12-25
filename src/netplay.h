@@ -1,12 +1,16 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #pragma once
 #include <stdint.h>
+#include "team.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 /* Game thread. The player menu owns launch, the race owns all input ticks. */
-typedef struct { unsigned size, track, seed, seat; } NetPlan;
+typedef struct {
+    unsigned size, track, seed, seat;
+    RaceTeam teams[8];
+} NetPlan;
 void net_menu(int here);
 unsigned net_ports(void);
 unsigned net_ticks(void);

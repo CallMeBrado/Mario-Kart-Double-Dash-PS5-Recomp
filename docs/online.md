@@ -7,19 +7,30 @@ one full-screen camera per console. Local split screen stays separate.
 
 ## Join a race
 
-1. At **How many players?** press **Triangle**, then **Cross** to find a race.
-2. Choose one of the four pictures with the D-pad. Cross casts or changes
+1. At **How many players?** press **Triangle** to open Online Play.
+2. Use the D-pad or left stick to choose your driver, partner and kart.
+   Press **Cross** to confirm each pick or **Circle** to go back one step.
+   The two characters must be different. Other racers can pick the same team.
+   A padlock marks a character or kart you haven't unlocked on this profile.
+   The heavier driver sets the kart class. The Parade Kart fits any team.
+3. On **Quick Match**, check the lineup on the right. **Square** swaps
+   the starting driver and partner. **Circle** returns to kart selection.
+   Press **Cross** on **Find a race** to enter matchmaking. Selection is
+   offline until this step. The port remembers the last submitted choices
+   in `profiles/<user>/online-team.txt` and rechecks them against the active
+   save on each visit. The memory card is unchanged.
+4. Choose one of the four pictures with the D-pad or left stick. Cross casts or changes
    your vote. The yellow frame marks the cursor. **YOU** marks the saved vote.
-3. The first racer can vote immediately. A second racer starts the 60-second
+5. The first racer can vote immediately. A second racer starts the 60-second
    countdown. More arrivals keep that deadline. If only one racer remains,
    the countdown resets until another joins. With eight racers the room
    allows up to five more seconds and starts sooner if everyone has voted.
-4. Each room draws four different courses from the sixteen in cup order.
+6. Each room draws four different courses from the sixteen in cup order.
    The largest vote total wins. The server draws among tied leaders, or
    among all four choices when nobody votes. Everyone sees the same ballot.
    The console reads the photos from the local course selection archive.
-5. Race in 100cc VS with standard items and laps. The starting seat assigns
-   a fixed team and kart. Hold the touchpad for one second to leave the race.
+7. Race in 100cc VS with standard items and laps. Press **R1** to switch
+   drivers during play. Hold the touchpad for one second to leave the race.
    Circle backs out of the lobby or dismisses results.
 
 The first finisher starts a 45-second race clock. When the third racer
@@ -30,7 +41,8 @@ sooner if only one kart remains. The countdown is independent of the
 
 Before loading, empty seats are removed. After the ballot closes, the native
 computer driver takes over disconnected karts. A room can continue with one
-human driver. A relay outage or a detected simulation mismatch ends online
+human driver. A replacement CPU keeps the original drivers and kart.
+A relay outage or a detected simulation mismatch ends online
 play. A frozen client can briefly stall the race until the relay detects it.
 
 The relay waits for all remaining clients to agree on first place. Each
@@ -39,6 +51,12 @@ a level up to level 100. The server awards nothing to disconnected seats.
 The separate Grand Prix card and unlocks do not supply or store online XP.
 
 ## Host with Docker and Nginx Proxy Manager
+
+Update the relay before distributing a new client. The version 4 server
+hosts clients with team selection separately from version 3 clients with
+fixed teams. Both use the same profile database. The relay validates IDs
+and kart classes. The console checks unlocks locally and sends only the
+chosen driver, partner and kart IDs alongside its normal join request.
 
 The `online` directory contains the entire server. From that directory,
 set the Docker host's private interface in `.env` when the proxy is on

@@ -22,8 +22,8 @@ def build(root, env):
                         "-c", unit, "-o", root / (unit.stem + ".o")], env=env, check=True)
     exe = root / "net_race"
     subprocess.run(["clang++", "-std=c++20", "-O2", "-pthread", "-fuse-ld=lld",
-                    "-Isrc", "tests/net_race.cpp",
-                    "-Wl,--gc-sections,--wrap=fn_8000A260,@tools/guest_hooks.txt",
+                    "-Isrc", "-I.local/dd/gcn-recomp/runtime", "tests/net_race.cpp",
+                    "-Wl,--gc-sections,--wrap=fn_8000A260,--wrap=net_grid,@tools/guest_hooks.txt",
                     *sorted(root.glob("*.o")), "build/host/guest.a", "-o", exe],
                    env=env, check=True)
     return exe

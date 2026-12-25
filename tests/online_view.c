@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "online.h"
 #include "course_preview.h"
+#include "team_art.h"
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
@@ -61,14 +62,16 @@ int main(int argc,char **argv)
     const char *out=argc>1 ? argv[1] : NULL;
     if (argc>2) {
         course_previews_load(argv[2]);
+        team_art_load(argv[2]);
         for (int i=0;i<16;++i) assert(course_preview(i));
     }
     OnlineView view={.size=4,.count=4,.seconds=15,.winner=2,.seat=0,.cursor=2,.track=0,
         .choices={13,7,16,5},
-        .players={{"Brad",8,750,3},{"QuickFox",2,150,3},
-                  {"Comet",100,9900,1},{"Rocket",1,0,0},
-                  {"Redline",17,1650,2},{"Burnout",23,2250,1},
-                  {"Apex",3,225,4},{"Skyline",9,875,3}}};
+        .drivers=0x1fffe,.karts=0x1ff,
+        .players={{"Racer",8,750,3,{7,8,8}},{"QuickFox",2,150,3,{1,2,3}},
+                  {"Comet",100,9900,1,{5,6,4}},{"Rocket",1,0,0,{9,10,6}},
+                  {"Redline",17,1650,2,{1,13,1}},{"Burnout",23,2250,1,{11,12,2}},
+                  {"Apex",3,225,4,{16,4,3}},{"Skyline",9,875,3,{9,19,18}}}};
     assert(!draw(&view,NULL,NULL).w);
     view.phase=NET_RACE;
     assert(!draw(&view,NULL,NULL).w);
@@ -82,6 +85,22 @@ int main(int argc,char **argv)
     view.phase=NET_HINT;
     UiRect hint=draw(&view,out,"hint");
     assert(hint.y>152 && hint.y+hint.h<250);
+    view.phase=NET_DRIVER;
+    view.cursor=0;
+    draw(&view,out,"driver");
+    view.cursor=8;
+    assert(changed(&view,58,300,205,108));
+    draw(&view,out,"locked");
+    view.phase=NET_PARTNER;
+    view.cursor=1;
+    draw(&view,out,"partner");
+    view.phase=NET_KART;
+    draw(&view,out,"kart");
+    view.players[0].team=(RaceTeam){1,2,3};
+    view.cursor=2;
+    view.karts=0x1fffff;
+    draw(&view,out,"light");
+    view.players[0].team=(RaceTeam){7,8,8};
     view.phase=NET_SELECT;
     view.players[0].level=0;
     draw(&view,out,"select");
@@ -134,7 +153,7 @@ int main(int argc,char **argv)
     draw(&view,out,"results");
     view.cpu_mask=0;
     assert(changed(&view,840,440,540,150));
-    view.players[1]=(Racer){"QuickFox",2,150,3};
+    view.players[1]=(Racer){"QuickFox",2,150,3,{1,2,3}};
     for (unsigned size=2;size<=8;++size) {
         view.count=view.size=size;
         view.seat=size-1;
@@ -159,11 +178,12 @@ int main(int argc,char **argv)
     draw(&view,out,"error");
     /* Check bounded fields even if a caller supplies an invalid snapshot. */
     memset(&view,255,sizeof view);
-    for (unsigned i=NET_SEARCH;i<=NET_ERROR;++i) {
+    for (unsigned i=NET_SEARCH;i<=NET_KART;++i) {
         view.phase=i;
         draw(&view,NULL,NULL);
     }
     course_previews_load(NULL);
+    team_art_load(NULL);
     assert(!course_preview(0) && !course_preview(16));
     puts("Online lobby panels PASS");
 }

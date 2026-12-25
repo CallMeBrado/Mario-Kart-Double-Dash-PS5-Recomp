@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "online.h"
 #include "course_preview.h"
+#include "team_art.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -108,7 +109,7 @@ static void header(Surface s)
     centered(s,1250,110,38,white,"VS RACE");
 }
 
-enum { CROSS, CIRCLE, TRIANGLE, DPAD };
+enum { CROSS, CIRCLE, TRIANGLE, DPAD, SQUARE };
 static void button(Surface s,int x,int y,int key)
 {
     dot(s,x,y,23,0xff6186c8);
@@ -116,6 +117,9 @@ static void button(Surface s,int x,int y,int key)
     if (key==DPAD) {
         box(s,x-13,y-4,27,9,white);
         box(s,x-4,y-13,9,27,white);
+    } else if (key==SQUARE) {
+        box(s,x-11,y-11,23,23,0xfff995dc);
+        box(s,x-8,y-8,17,17,ink);
     } else if (key==CIRCLE) {
         dot(s,x,y,13,0xffff747d);
         dot(s,x,y,9,ink);
@@ -138,25 +142,28 @@ static void footer(Surface s,const OnlineView *v)
 {
     unsigned phase=v->phase;
     int select=phase==NET_SELECT,vote=phase==NET_VOTE;
+    int picking=phase==NET_DRIVER || phase==NET_PARTNER || phase==NET_KART;
     box(s,0,928,W,3,sky);
     box(s,0,931,W,108,navy);
     if (select) {
         char name[14];
         snprintf(name,sizeof name,"%.12s",v->players[0].name);
         text(s,74,995,27,ice,"Racing as");
-        text(s,225,995,fit(name,30,432),gold,name);
+        text(s,225,995,fit(name,30,183),gold,name);
+        button(s,459,985,SQUARE);
+        text(s,499,995,26,white,"Swap drivers");
     }
-    if (vote) {
+    if (vote || picking) {
         button(s,95,985,DPAD);
         text(s,134,995,29,white,"Choose");
     }
-    if (select || vote) {
+    if (select || vote || picking) {
         button(s,725,985,CROSS);
-        text(s,765,995,29,white,select ? "Find a race" : "Vote");
+        text(s,765,995,29,white,select ? "Find a race" : picking ? "Confirm" : "Vote");
     }
     button(s,1115,985,CIRCLE);
     text(s,1155,995,29,white,phase==NET_RESULTS ? "Return to game" :
-        select || phase==NET_ERROR ? "Back" : "Cancel");
+        select || picking || phase==NET_ERROR ? "Back" : "Cancel");
 }
 
 /* The ballot and results use the original 256x184 disc image. Only the
@@ -196,7 +203,131 @@ static void course(Surface s,int x,int y,unsigned id,int small)
     }
 }
 
-static void quick_match(Surface s)
+static const char *const drivers[]={
+    "Baby Mario","Baby Luigi","Paratroopa","Koopa Troopa","Peach","Daisy",
+    "Mario","Luigi","Wario","Waluigi","Yoshi","Birdo","Donkey Kong","Diddy Kong",
+    "Bowser","Bowser Jr.","Toad","Toadette","King Boo","Petey Piranha"
+};
+static const char *const karts[]={
+    "Red Fire","DK Jumbo","Turbo Yoshi","Koopa Dasher","Heart Coach","Goo-Goo Buggy",
+    "Wario Car","Koopa King","Green Fire","Barrel Train","Turbo Birdo","Para-Wing",
+    "Bloom Coach","Rattle Buggy","Waluigi Racer","Bullet Blaster","Toad Kart",
+    "Toadette Kart","Boo Pipes","Piranha Pipes","Parade Kart"
+};
+_Static_assert(sizeof drivers/sizeof *drivers==DRIVER_COUNT && sizeof karts/sizeof *karts==KART_COUNT,
+               "Incomplete roster");
+
+static const char *team_name(unsigned id,int kart)
+{
+    if (kart) return id<KART_COUNT ? karts[id] : "Choose kart";
+    return id && id<=DRIVER_COUNT ? drivers[id-1] : "Choose driver";
+}
+
+static const char *weight(unsigned n)
+{
+    return n==0 ? "Light" : n==1 ? "Medium" : n==2 ? "Heavy" : "Any class";
+}
+
+/* Native CMPR menu artwork has cutout alpha. Missing artwork never hides
+ * the text labels or prevents navigating an otherwise supported disc. */
+static void icon(Surface s,int x,int y,int size,unsigned id,int kart,int dim)
+{
+    int w,h;
+    const uint32_t *art=kart ? kart_art(id,&w,&h) : driver_art(id,&w,&h);
+    if (!art) {
+        if (size>=48) centered(s,x,y+size/6,size/2,ice,"?");
+        return;
+    }
+    for (int j=0;j<size;j++) {
+        const uint32_t *src=art+((2*j+1)*h/(2*size))*w;
+        uint32_t *dst=s.p+(y-size/2+j)*s.stride+x-size/2;
+        for (int i=0;i<size;i++) {
+            uint32_t p=src[(2*i+1)*w/(2*size)];
+            if (p>>24) dst[i]=dim ? 0xff5275a5 : p;
+        }
+    }
+}
+
+static void team_summary(Surface s,RaceTeam t,int step)
+{
+    static const char *const roles[]={"Driver","Partner","Kart"};
+    unsigned picks[]={t.front,t.rear,t.kart};
+    text(s,889,253,39,white,"Your team");
+    for (int i=0;i<3;i++) {
+        int active=step==i, y=302+181*i;
+        unsigned id=picks[i];
+        uint32_t accent=active ? gold : step>i ? sky : 0xff345a94;
+        panel(s,885,y,467,162,accent);
+        panel(s,889,y+4,459,154,navy);
+        dot(s,972,y+81,66,ink);
+        if (step>=i) icon(s,972,y+81,108,id,i==2,0);
+        else centered(s,972,y+98,52,0xff6186c8,"?");
+        text(s,1066,y+46,23,accent,roles[i]);
+        if (step>=i) {
+            const char *name=team_name(id,i==2);
+            text(s,1066,y+94,fit(name,34,257),white,name);
+            const char *kind=i==2 ? weight(id==PARADE_KART ? 3 : kart_weight(id)) : weight(driver_weight(id));
+            text(s,1066,y+130,23,ice,kind);
+        } else text(s,1066,y+99,26,ice,"Up next");
+    }
+}
+
+static void picker(Surface s,const OnlineView *v)
+{
+    const int kart=v->phase==NET_KART,step=kart ? 2 : v->phase==NET_PARTNER;
+    const char *heading=kart ? "Choose your kart" : step ? "Choose your partner" : "Choose your driver";
+    text(s,76,253,44,white,heading);
+    char number[12];
+    snprintf(number,sizeof number,"%d / 3",step+1);
+    panel(s,702,206,112,60,gold);
+    centered(s,758,247,29,ink,number);
+    RaceTeam t=v->players[0].team;
+    unsigned ids[KART_COUNT];
+    unsigned count=kart ? team_karts(t,ids) : DRIVER_COUNT;
+    int columns=kart ? 3 : 4, height=kart ? 181 : 108;
+    int width=kart ? 254 : 190;
+    int unavailable=0,duplicate=0;
+    for (unsigned i=0;i<count;i++) {
+        int x=70+(i%columns)*width,y=298+(i/columns)*height;
+        int w=width-12,h=height-9,focus=i==v->cursor;
+        unsigned id=kart ? ids[i] : driver_at(i);
+        int locked=!((kart ? v->karts : v->drivers)&(1u<<id));
+        int used=step==1 && id==t.front;
+        const char *name=team_name(id,kart);
+        box(s,x,y,w,h,focus ? white : locked ? 0xff22416e : used ? sky : 0xff217ddb);
+        box(s,x+4,y+4,w-8,h-8,focus ? gold : locked ? navy : 0xff104696);
+        int cx=x+w/2;
+        icon(s,cx,y+(kart ? 68 : 37),kart ? 111 : 60,id,kart,locked);
+        if (locked) {
+            dot(s,x+22,y+20,8,ice);
+            dot(s,x+22,y+20,5,ink);
+            box(s,x+11,y+20,22,15,ice);
+            dot(s,x+22,y+27,3,ink);
+        } else if (used) {
+            box(s,x+5,y+5,34,24,sky);
+            centered(s,x+22,y+22,17,ink,"P1");
+        }
+        centered(s,cx,y+h-12,fit(name,kart ? 26 : 21,w-15),
+                 focus ? ink : locked ? 0xff93afcf : white,name);
+        if (focus) {
+            unavailable=locked;
+            duplicate=used;
+            if (kart) t.kart=id;
+            else if (step) t.rear=id;
+            else t.front=id;
+        }
+    }
+    team_summary(s,t,step);
+    char note[100];
+    if (unavailable) snprintf(note,sizeof note,"Locked on this save. Unlock it in Grand Prix.");
+    else if (duplicate) snprintf(note,sizeof note,"Already driving. Pick a different partner.");
+    else if (kart) snprintf(note,sizeof note,"%s team  /  Showing compatible karts",weight(team_weight(t)));
+    else if (step) snprintf(note,sizeof note,"%s team  /  The heavier driver sets the kart class.",weight(team_weight(t)));
+    else snprintf(note,sizeof note,"Choose who starts at the wheel. Switch drivers with R1 during a race.");
+    centered(s,720,889,25,unavailable || duplicate ? gold : ice,note);
+}
+
+static void quick_match(Surface s,const OnlineView *v)
 {
     text(s,74,262,43,white,"Quick Match");
     panel(s,76,318,693,220,white);
@@ -213,20 +344,7 @@ static void quick_match(Surface s)
     for (int i=0;i<COURSE_COUNT;++i)
         course(s,159+75*(i%8),670+58*(i/8),i+1,1);
     centered(s,422,798,25,ice,"Vote as soon as you join. Most votes win!");
-    text(s,852,262,41,white,"Race rules");
-    static const char *const rules[][3]={
-        {"60 seconds","The countdown starts when","a second racer joins."},
-        {"Full grid","All 8 votes start the race.","Otherwise, wait up to 5 seconds."},
-        {"Dropped racers","A CPU takes over if a player","disconnects during the race."},
-    };
-    for (int i=0;i<3;++i) {
-        int y=318+177*i;
-        panel(s,852,y,520,158,navy);
-        panel(s,852,y,8,158,sky);
-        text(s,895,y+49,30,gold,rules[i][0]);
-        for (int j=1;j<3;++j)
-            text(s,895,y+55+37*j,fit(rules[i][j],25,447),white,rules[i][j]);
-    }
+    team_summary(s,v->players[0].team,3);
 }
 
 static void roster(Surface s,const OnlineView *v,unsigned size)
@@ -253,7 +371,10 @@ static void roster(Surface s,const OnlineView *v,unsigned size)
         dot(s,badge,y+h/2,compact ? 24 : 35,ink);
         dot(s,badge,y+h/2,compact ? 21 : 31,present ? seats[i] : 0xff28528c);
         snprintf(buf,sizeof buf,"P%u",i+1);
-        centered(s,badge,y+h/2+(compact ? 7 : 9),compact ? 20 : 26,present ? white : ice,buf);
+        if (me) {
+            centered(s,badge,y+h/2-1,compact ? 16 : 22,white,buf);
+            centered(s,badge,y+h/2+(compact ? 13 : 18),compact ? 13 : 17,white,"YOU");
+        } else centered(s,badge,y+h/2+(compact ? 7 : 9),compact ? 20 : 26,present ? white : ice,buf);
         if (!present) {
             text(s,label,y+h/2+9,compact ? 24 : 27,ice,"Waiting...");
             continue;
@@ -261,18 +382,19 @@ static void roster(Surface s,const OnlineView *v,unsigned size)
         char name[14];
         snprintf(name,sizeof name,"%.12s",player->name);
         if (!name[0]) strcpy(name,cpu ? "CPU" : "Racer");
-        text(s,label,baseline,fit(name,compact ? 24 : size==2 ? 35 : 29,
-             (me ? 1151 : 1222)-label),white,name);
+        text(s,label,baseline,fit(name,compact ? 24 : size==2 ? 35 : 29,1108-label),white,name);
+        if (valid_team(player->team)) {
+            int iy=compact ? y+h/2-5 : baseline-10;
+            icon(s,1136,iy,38,player->team.front,0,0);
+            icon(s,1179,iy,38,player->team.rear,0,0);
+            icon(s,1222,iy,38,player->team.kart,1,0);
+        }
         if (cpu) {
             panel(s,1256,y+h/2-16,83,32,ice);
             centered(s,1298,y+h/2+7,21,ink,"CPU");
             text(s,label,lower,detail,v->phase==NET_RESULTS && i==v->winner ? gold : ice,
                  v->phase==NET_RESULTS && i==v->winner ? "Winner" : "Computer driver");
             continue;
-        }
-        if (me) {
-            panel(s,1166,baseline-(compact ? 19 : 27),65,compact ? 22 : 32,sky);
-            centered(s,1198,baseline-(compact ? 2 : 4),compact ? 17 : 20,ink,"YOU");
         }
         if (!player->level) {
             text(s,label,lower,detail,ice,"Join to see your level");
@@ -284,7 +406,7 @@ static void roster(Surface s,const OnlineView *v,unsigned size)
             const char *choice=player->vote && player->vote<=4 ?
                 course_name(v->choices[player->vote-1]) :
                 v->phase==NET_LOAD ? "No vote" : "Deciding...";
-            text(s,label,lower,fit(choice,detail,1205-label),ice,choice);
+            text(s,label,lower,fit(choice,detail,1108-label),ice,choice);
         }
         else if (v->phase==NET_RESULTS && v->winner==i)
             text(s,label,lower,detail,gold,"Winner");
@@ -403,19 +525,21 @@ UiRect online_draw(const OnlineView *v,uint32_t *pixels,int stride)
         chevron(s,1339,188,30,8,gold);
         return (UiRect){LEFT+1040,172,348,64};
     }
-    if (v->phase==NET_OFF || v->phase==NET_RACE || v->phase>NET_ERROR) return (UiRect){0};
+    if (v->phase==NET_OFF || v->phase==NET_RACE || v->phase>NET_KART) return (UiRect){0};
     header(s);
     if (v->phase==NET_ERROR) message(s,v);
+    else if (v->phase>=NET_DRIVER && v->phase<=NET_KART) picker(s,v);
     else {
         unsigned size=v->phase==NET_VOTE || v->phase==NET_CONNECT ? CAPACITY : v->size;
         if (size<2 || size>CAPACITY) size=CAPACITY;
-        if (v->phase==NET_SELECT) quick_match(s);
+        if (v->phase==NET_SELECT) quick_match(s,v);
         else {
             roster(s,v,size);
             if (v->phase==NET_VOTE) choices(s,v);
             else status(s,v,size);
         }
         const char *tip="Finish for 25 XP. Win for 25 more.";
+        if (v->phase==NET_SELECT) tip="The second racer starts a 60-second countdown. A full grid can start earlier.";
         if (v->phase==NET_LOAD) tip="Hold the touchpad during the race to leave.";
         if (v->phase==NET_VOTE) tip=v->count<2 ? "Waiting for racers. You can vote now." :
             "The course with the most votes wins. Ties are broken at random.";

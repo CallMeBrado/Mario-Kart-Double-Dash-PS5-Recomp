@@ -6,6 +6,8 @@
 #include <stdio.h>
 
 static unsigned starts;
+unsigned net_driver_mask(void) { return 0x1fffe; }
+unsigned net_kart_mask(void) { return 0xff; }
 static uint32_t screen[1920*1080];
 unsigned guest_texture_pack(const char *dir, int enabled) {
     char path[512];

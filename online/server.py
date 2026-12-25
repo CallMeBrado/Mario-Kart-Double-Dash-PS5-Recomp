@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Trusted LAN matchmaking and ordered controller relay, protocol 3."""
+"""Matchmaking and ordered controller relay for fixed (3) and selected (4) teams."""
 import argparse
 import asyncio
 import hashlib
@@ -17,6 +17,12 @@ MAX_AHEAD = 8
 MAX_XP = 9999
 STALL_SECONDS = 1.3
 
+# Native GM4E01 driver and kart IDs. The heavier driver sets the class
+# (0 light, 1 medium, 2 heavy). Parade Kart can carry any pair.
+DRIVER_CLASS = (None, 0, 0, 0, 0, 1, 1, 1, 1, 2, 1, 1, 1, 2, 0, 2, 0, 0, 0, 2, 2)
+KART_CLASS = (1, 2, 1, 0, 1, 0, 2, 2, 1, 0, 1, 0, 1, 0, 1, 0, 0, 0, 2, 2, 2)
+PARADE_KART = 20
+
 
 class Invalid(Exception):
     """One error code suitable for returning to the peer."""
@@ -28,6 +34,18 @@ def number(token, limit):
     return int(token)
 
 
+def selected_team(tokens):
+    if len(tokens) != 3 or any(not re.fullmatch(r"0|[1-9][0-9]?", field) for field in tokens):
+        raise Invalid("TEAM")
+    front, rear, kart = map(int, tokens)
+    if (not 1 <= front < len(DRIVER_CLASS) or not 1 <= rear < len(DRIVER_CLASS)
+            or front == rear or kart >= len(KART_CLASS)):
+        raise Invalid("TEAM")
+    if kart != PARADE_KART and KART_CLASS[kart] != max(DRIVER_CLASS[front], DRIVER_CLASS[rear]):
+        raise Invalid("TEAM")
+    return front, rear, kart
+
+
 class Player:
     def __init__(self, writer):
         self.writer = writer
@@ -36,6 +54,7 @@ class Player:
         self.ready = False
         self.pads = deque()
         self.finish = None
+        self.team = None
 
     def send(self, line):
         if not self.cpu and not self.writer.is_closing():
@@ -45,13 +64,17 @@ class Player:
             self.writer.write((line + "\n").encode("ascii"))
 
     def status(self):
-        return f"{self.name} {1 + self.xp // 100} {self.xp} {self.vote}"
+        fields = f"{self.name} {1 + self.xp // 100} {self.xp} {self.vote}"
+        if self.team is not None:
+            fields += " " + " ".join(map(str, self.team))
+        return fields
 
 
 class Room:
-    def __init__(self, size, db):
+    def __init__(self, size, db, protocol):
         self.size = size
         self.db = db
+        self.protocol = protocol
         self.players = []
         self.phase = VOTE
         # Clients vote by one-based slot. Course IDs follow cup order.
@@ -261,11 +284,14 @@ class Relay:
         self.clients = 0
 
     def join(self, player, words):
-        if (len(words) != 5 or words[:2] != ["HELLO", "3"]
+        if (len(words) < 5 or words[0] != "HELLO" or len(words) != {"3": 5, "4": 8}.get(words[1])
                 or not re.fullmatch("[0-9a-f]{32}", words[2])
                 or not re.fullmatch("[A-Za-z0-9_]{1,12}", words[3])
                 or not re.fullmatch("[2-8]", words[4])):
             raise Invalid("HELLO")
+        protocol = int(words[1])
+        if protocol == 4:
+            player.team = selected_team(words[5:])
         key = hashlib.sha256(words[2].encode("ascii")).digest()
         if key in self.keys:
             raise Invalid("DUPLICATE")
@@ -275,10 +301,12 @@ class Relay:
         player.key = key
         self.keys.add(key)
         size = int(words[4])
-        room = next((r for r in self.rooms if r.size == size and r.phase == VOTE
+        # An older client always uses fixed teams. Mixing the two layouts
+        # would give peers different karts before the first input arrives.
+        room = next((r for r in self.rooms if r.protocol == protocol and r.size == size and r.phase == VOTE
                      and len(r.players) < size and (not r.deadline or time.monotonic() < r.deadline)), None)
         if room is None:
-            room = Room(size, self.db)
+            room = Room(size, self.db, protocol)
             self.rooms.add(room)
         room.add(player)
         return room

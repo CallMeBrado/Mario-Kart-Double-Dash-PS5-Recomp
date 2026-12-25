@@ -5,8 +5,9 @@
 [Browser setup](docs/setup.md) / [Controls](docs/controls.md) / [Anonymous reports](docs/reports.md)
 
 **[Online Play](docs/online.md)** supports 2-8 racers with a Docker relay.
-Press Triangle at **How many players?** for matchmaking, course photos,
-live voting and persistent levels. Each console renders its own camera.
+Press Triangle at **How many players?** to choose a driver, partner and
+kart before matchmaking. Confirm the team on Quick Match to join and
+vote for a course. Each console renders its own camera.
 The PS5 uses secure WebSockets through a reverse proxy. Direct LAN play
 is still available with a local address override.
 

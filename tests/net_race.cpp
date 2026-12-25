@@ -6,6 +6,7 @@
 #include "app.h"
 #include "netplay.h"
 #include "online.h"
+#include "runtime.h"
 #include "../platform/orbis/Pad.h"
 #include <chrono>
 #include <cstdio>
@@ -14,10 +15,42 @@
 #include <thread>
 #include <unistd.h>
 
+// Three weight classes, cross-pair teams and two identical teams.
+static const RaceTeam picks[8]={{1,2,3},{9,14,1},{5,6,4},{11,12,2},
+                                {13,16,7},{7,1,2},{3,4,5},{1,2,3}};
+
+extern "C" int __real_net_grid(void);
+extern "C" int __wrap_net_grid(void) {
+    NetPlan plan;
+    if (!net_plan(&plan)) std::_Exit(3);
+    for (unsigned i=0;i<plan.size;i++) {
+        unsigned k=0x803b145c+0x30+24*i;
+        RaceTeam actual={mem_r16(mem_r32(k+8)),mem_r16(mem_r32(k+16)),mem_r32(mem_r32(k))};
+        if (!same_team(actual,plan.teams[i]) || mem_r32(k+4)!=mem_r32(0x80352808+4*i)) {
+            std::fprintf(stderr,"Native team mismatch for kart %u\n",i);
+            std::_Exit(3);
+        }
+    }
+    std::printf("Verified %u teams in native race memory\n",plan.size);
+    return __real_net_grid();
+}
+
+static unsigned move_to(unsigned pos,unsigned target,unsigned columns) {
+    if (pos==target) return ORBIS_PAD_BUTTON_CROSS;
+    if (pos/columns!=target/columns) {
+        if (pos%columns) return ORBIS_PAD_BUTTON_LEFT;
+        return ORBIS_PAD_BUTTON_DOWN;
+    }
+    return ORBIS_PAD_BUTTON_RIGHT;
+}
+
 int main(int argc,char **argv) {
     using namespace std::chrono;
     if (argc!=7) return 2;
     const char *name=argv[2];
+    unsigned index;
+    if (std::sscanf(name,"Racer%u",&index)!=1 || index<1 || index>8) return 2;
+    RaceTeam pick=picks[index-1];
     const bool peer=std::atoi(argv[3])!=0;
     const unsigned size=std::atoi(argv[4]), target=std::atoi(argv[5]);
     const bool drop=std::atoi(argv[6])!=0;
@@ -65,11 +98,21 @@ int main(int argc,char **argv) {
                     triangle=true;
                 }
             }
-            if (v.phase==NET_SELECT) {
+            if (v.phase==NET_DRIVER || v.phase==NET_PARTNER) {
                 if (!triangle) {
                     std::fprintf(stderr,"%s opened Online Play with Square\n",name);
                     break;
                 }
+                pad.buttons=move_to(v.cursor,driver_index(v.phase==NET_DRIVER ? pick.front : pick.rear),4);
+            }
+            if (v.phase==NET_KART) {
+                unsigned list[KART_COUNT],k=0,n=team_karts(pick,list);
+                while (k<n && list[k]!=pick.kart) ++k;
+                if (k==n) break;
+                pad.buttons=move_to(v.cursor,k,3);
+            }
+            if (v.phase==NET_SELECT) {
+                if (!same_team(v.players[0].team,pick)) break;
                 pad.buttons=ORBIS_PAD_BUTTON_CROSS;
             }
             if (v.phase==NET_VOTE && !voted) {
@@ -80,7 +123,8 @@ int main(int argc,char **argv) {
         }
         if (v.phase==NET_RACE) {
             bool valid=voted && v.count==size && v.seat<size && v.seed &&
-                       !std::strcmp(v.players[v.seat].name,name) && (peer || v.track==v.choices[2]);
+                       !std::strcmp(v.players[v.seat].name,name) && same_team(v.players[v.seat].team,pick)
+                       && (peer || v.track==v.choices[2]);
             for (unsigned i=0;i<size;i++)
                 valid=valid && v.players[i].level && (peer || v.players[i].vote==3 || (v.cpu_mask&(1u<<i)));
             if (drop && !std::strcmp(name,"Racer1") && tick>=540) leaving=true;

@@ -70,7 +70,9 @@ an offline race.
 
 Use the **D-pad** or left stick to navigate the game menus. Hold a direction
 to repeat it. The D-pad leaves race steering on the left stick. At **How
-many players?**, Triangle opens [Online Play](online.md).
+many players?**, Triangle opens [Online Play](online.md). Choose a driver,
+partner and kart with Cross. On Quick Match, Square swaps drivers, Circle
+edits your picks and Cross joins the lobby.
 
 The title screen, menus, records, pause guides and written button instructions use DualSense prompts. Press **Options** to start. The circled **L** in the pause guide means move the left stick to steer.
 
