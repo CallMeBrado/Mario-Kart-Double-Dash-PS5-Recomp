@@ -155,7 +155,9 @@ int main(int argc,char **argv) {
             }
             if (v.phase==NET_VOTE && (host || join) &&
                 (std::strcmp(v.code,invite) || v.mode!=mode || v.seconds)) break;
-            if (v.phase==NET_VOTE && !voted) {
+            if (v.phase==NET_VOTE && join && !(v.lobby.ready&(1u<<v.seat))) {
+                pad.buttons=ORBIS_PAD_BUTTON_R1;
+            } else if (v.phase==NET_VOTE && !voted) {
                 pad.buttons=v.cursor==2 ? 0x4000 : 0x40;
                 voted|=v.cursor==2;
             } else if (v.phase==NET_VOTE && host && v.count==size) {

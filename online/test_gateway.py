@@ -300,6 +300,38 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
         await guest.send("PAD 0 7\n")
         await self.read(guest,b"FRAME 0 7 0 0 0 0 0 0 0")
 
+    async def test_private_managed_reconnect(self):
+        flags=" STATS RULES CUPS L"
+        host=await self.private(1," HOST"+flags)
+        code=(await self.read(host,b"ROOM "))[1].decode()
+        guest=await self.private(2," JOIN "+code+flags)
+        await self.read(guest,b"ROOM ")
+        room,=self.relay.rooms
+        async def until(ws,tag):
+            for _ in range(32):
+                line=await asyncio.wait_for(ws.recv(),2)
+                self.assertFalse(line.startswith(b'ERROR'))
+                if line.startswith(tag):return line.split()
+            self.fail("Missing lobby notification")
+        await until(guest,b"LOBBY 1 1 0 2 0")
+        await guest.send("TEAM 1 9 10 6\nPREP 1 1\n")
+        await until(host,b"LOBBY 3 ")
+        room.heartbeat()
+        stamp=(await until(guest,b"PROBE "))[1]
+        await guest.send(b"ECHO "+stamp+b"\n")
+        await guest.close()
+        await until(host,b"LOBBY 1 1 0\n")
+        self.assertEqual(len(room.away),1)
+        guest=await self.private(2," BACK "+code+flags)
+        await self.read(guest,b"ROOM ")
+        await until(host,b"LOBBY 1 1 0 3 0")
+        await host.send(b"TRANSFER 1 3\n")
+        await until(guest,b"STATE 2 0 0 8 2 ")
+        await guest.send(b"KICK 1 1\n")
+        await until(guest,b"LOBBY 1 3 0\n")
+        kicked=await self.private(1," JOIN "+code+flags)
+        await self.read(kicked,b"ERROR KICKED")
+
     async def test_private_solo_and_capacity(self):
         host = await self.private(1," HOST STATS RULES")
         code = (await self.read(host,b"ROOM "))[1].decode()

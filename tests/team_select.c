@@ -27,6 +27,7 @@ static int reject_code;
 static unsigned lookups,lookup_phase;
 static Leaderboard requested;
 static RoomRules rules;
+static unsigned managed,team_updates;
 static int reading;
 
 static int read_user(int32_t owner,char *name) {
@@ -90,6 +91,10 @@ void net_poll(OnlineView *v) {
 void net_vote(unsigned slot) { ballot=slot; }
 void net_start_room(void) { starts++; }
 void net_set_rules(const RoomRules *r,unsigned revision) { assert(revision==1); rules=*r; }
+void net_prepare(unsigned revision,int ready) { (void)revision; (void)ready; }
+void net_manage(unsigned revision,unsigned member,int kick) { assert(revision==1); managed=member+10*kick; }
+void net_team(unsigned revision,RaceTeam t) { assert(revision==1 && valid_team(t)); team_updates++; }
+void net_leave(void) {}
 int net_population(const NetProfile *p,uint64_t t,unsigned n) {
     (void)p;(void)t;(void)n; return 17;
 }
@@ -308,7 +313,7 @@ int main(void) {
     tap(DOWN);
     assert(v->focus==3 && v->show_stats);
     tap(ORBIS_PAD_BUTTON_TRIANGLE);
-    assert(!starts);
+    assert(!starts && v->menu.control==1);
     tap(BACK);assert(!v->show_stats && v->focus==3);
     tap(LEFT);assert(!v->focus && v->cursor==1);
     tap(OK);assert(ballot==2);
@@ -317,6 +322,12 @@ int main(void) {
     tap(ORBIS_PAD_BUTTON_SQUARE);
     tap(ORBIS_PAD_BUTTON_TRIANGLE);
     assert(starts==1 && !v->focus);
+    tap(ORBIS_PAD_BUTTON_SQUARE); tap(ORBIS_PAD_BUTTON_TRIANGLE);
+    tap(DOWN); tap(OK); assert(v->menu.control==2 && !managed);
+    tap(OK); assert(managed==10 && !v->menu.control);
+    tap(ORBIS_PAD_BUTTON_L2); assert(online_view()->phase==NET_DRIVER);
+    tap(OK); tap(OK); tap(OK);
+    assert(online_view()->phase==NET_VOTE && team_updates==1);
     roster_size=1; reported=0;
     start();
     tap(BACK);
@@ -384,6 +395,14 @@ int main(void) {
     tap(OK); tap(ORBIS_PAD_BUTTON_TRIANGLE); assert(v->editing==2);
     tap(RIGHT); tap(OK); tap(OK); tap(DOWN); tap(OK);
     tap(LEFT); tap(OK); tap(ORBIS_PAD_BUTTON_SQUARE);
+    tap(ORBIS_PAD_BUTTON_R1); tap(ORBIS_PAD_BUTTON_SQUARE);
+    assert(v->editing==3 && v->menu.notice==1 && v->menu.saved[0].count==2);
+    tap(ORBIS_PAD_BUTTON_SQUARE); assert(v->menu.overwrite);
+    tap(BACK); tap(BACK); tap(ORBIS_PAD_BUTTON_SQUARE);
+    assert(v->editing==2 && v->draft.rounds==1);
+    tap(ORBIS_PAD_BUTTON_R1); tap(OK);
+    assert(v->editing==2 && v->draft.rounds==2);
+    assert(!unlink("profiles/00000001/online-cup-1.txt"));
     tap(ORBIS_PAD_BUTTON_TRIANGLE);
     assert(!v->editing && rules.cup==CUP_CUSTOM && rules.rounds==2 &&
            rules.tracks[0]==1 && rules.tracks[1]==6);

@@ -58,6 +58,79 @@ class ReviewCases(unittest.TestCase):
             rows=self.db.execute("SELECT xp,wins,titles,vs FROM rankings WHERE key=?",(p.key,)).fetchall()
             self.assertEqual(rows,[(75,1,int(p is b),1)]*2)
 
+    def test_managed_room(self):
+        flags=["STATS","RULES","CUPS","L"]
+        room,host=self.join(1,size=8,invite=["HOST",*flags])
+        join=["JOIN",room.code,*flags]
+        _,a=self.join(2,size=8,invite=join)
+        _,b=self.join(3,size=8,invite=join)
+        def send(p,msg):
+            room.command(p,msg.split())
+        send(a,f"KICK 1 {host.member}")
+        send(b,f"TRANSFER 1 {b.member}")
+        self.assertEqual(room.players,[host,a,b])
+        send(host,"START 1")
+        self.assertEqual(room.phase,VOTE)
+        send(a,"PREP 1 1")
+        send(a,"TEAM 1 9 10 6")
+        self.assertEqual(a.team,(9,10,6))
+        self.assertFalse(a.prepared)
+        send(host,f"TRANSFER 1 {a.member}")
+        self.assertIs(room.players[0],a)
+        send(host,f"KICK 1 {b.member}")
+        self.assertIn(b,room.players)
+        send(a,f"KICK 1 {b.member}")
+        room.leave(b)
+        self.relay.keys.remove(b.key)
+        self.assertTrue(b.writer.closed)
+        with self.assertRaisesRegex(Invalid,"KICKED"):
+            self.join(3,size=8,invite=join)
+        _,c=self.join(4,size=8,invite=join)
+        send(a,f"KICK 1 {b.member}")
+        self.assertIn(c,room.players)
+        room.heartbeat()
+        send(a,f"ECHO {int(a.probe*1000)&0xffffffff}")
+        self.assertGreaterEqual(a.ping,1)
+        c.points,c.series_wins=18,1
+        room.leave(c)
+        self.relay.keys.remove(c.key)
+        back=["BACK",room.code,*flags]
+        with self.assertRaisesRegex(Invalid,"CODE"):
+            self.join(4,install=8,size=8,invite=back)
+        _,restored=self.join(4,size=8,invite=back)
+        self.assertEqual((restored.points,restored.series_wins),(18,1))
+        self.assertNotEqual(c.member,restored.member)
+        self.assertFalse(restored.prepared)
+        send(restored,"LEAVE")
+        room.leave(restored)
+        self.assertNotIn(restored.key,room.away)
+
+    def test_return_at_next_ballot(self):
+        flags=["STATS","RULES","CUPS","L"]
+        room,host=self.join(1,size=8,invite=["HOSTGP",*flags])
+        _,guest=self.join(2,size=8,invite=["JOIN",room.code,*flags])
+        back=["BACK",room.code,*flags]
+        guest.points=8
+        guest.prepared=True
+        room.command(host,["START",str(room.revision)])
+        room.phase=RACE
+        room.tick=720
+        host.last_check=720
+        room.leave(guest)
+        self.relay.keys.remove(guest.key)
+        with self.assertRaisesRegex(Invalid,"WAIT"):
+            self.join(2,size=8,invite=back)
+        room.command(host,["ORDER","21"])
+        room.deadline=-1
+        room.heartbeat()
+        _,returned=self.join(2,size=8,invite=back)
+        self.assertEqual((returned.points,returned.xp,room.round),(8,0,2))
+        room.leave(returned)
+        self.relay.keys.remove(returned.key)
+        room.away[returned.key]=(0,returned.install,8,0)
+        with self.assertRaisesRegex(Invalid,"EXPIRED"):
+            self.join(2,size=8,invite=back)
+
     def test_private_rounds_preserve_room_and_award_once(self):
         for mode in (3, 4, 6, 7):
             base = mode*10

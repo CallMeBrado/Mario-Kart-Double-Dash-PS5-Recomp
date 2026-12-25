@@ -23,6 +23,7 @@ enum { HISTORY=96, MAX_RESERVE=3 };
 static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
 static _Atomic unsigned ports,at_menu,cpus;
 static _Atomic bool cancelled;
+static _Atomic bool leaving;
 static pthread_t thread;
 static bool started;
 #if defined(MKDD_GUEST) && defined(MKDD_WSS)
@@ -40,6 +41,10 @@ static struct {
     unsigned records;
     RoomSeries series;
     unsigned rule_count,mask,displayed_revision;
+    Lobby lobby;
+    unsigned lobby_count;
+    RaceTeam requested;
+    bool changing_team;
     unsigned reserve,last_starved,trim_us;
     int x,z;
     unsigned rank;
@@ -84,6 +89,13 @@ static void fail(const char *reason) {
 
 void net_fail(const char *reason) {
     pthread_mutex_lock(&lock);
+    fail(reason);
+    pthread_mutex_unlock(&lock);
+}
+
+static void interrupted(const char *reason) {
+    pthread_mutex_lock(&lock);
+    if (live() && (linkup.room_confirmed || linkup.view.resuming)) linkup.view.retry=1;
     fail(reason);
     pthread_mutex_unlock(&lock);
 }
@@ -227,7 +239,12 @@ static bool message(char *line) {
         return true;
     }
     if (n==2 && !strcmp(v[0],"ERROR")) {
+        if (old->resuming && (!strcmp(v[1],"WAIT") || !strcmp(v[1],"DUPLICATE")))
+            old->retry=2;
         fail(!strcmp(v[1],"DESYNC") ? "Race went out of sync. No XP awarded." :
+             !strcmp(v[1],"KICKED") ? "The host removed you from this room." :
+             !strcmp(v[1],"EXPIRED") ? "Your reserved seat expired. Rejoin with the room code." :
+             !strcmp(v[1],"WAIT") ? "Waiting for the next round." :
              !strcmp(v[1],"CODE") ? "Code not found. Check the digits or ask if the match has started." :
              !strcmp(v[1],"FULL") ? "This private room is full." :
              !strcmp(v[1],"SLOW") ? "Too many attempts. Wait 30 seconds before trying another code." :
@@ -240,6 +257,26 @@ static bool message(char *line) {
              !strcmp(v[1],"INSTALL") ? "This game installation is banned from this server." :
              !strcmp(v[1],"TIMEOUT") ? "Match timed out. Please try again." :
              "Server ended the match.");
+        return true;
+    }
+    if (!strcmp(v[0],"PROBE")) {
+        unsigned stamp;
+        if (!linkup.room_confirmed || n!=2 || !number(v[1],UINT32_MAX,&stamp)) return false;
+        enqueue("ECHO %u\n",stamp,0);
+        return true;
+    }
+    if (!strcmp(v[0],"LOBBY")) {
+        if (!linkup.room_confirmed || n<4 || n>18 || n%2 || linkup.lobby_count) return false;
+        unsigned count=(n-2)/2;
+        Lobby a={0};
+        if (!number(v[1],(1u<<count)-1,&a.ready) || !(a.ready&1)) return false;
+        for (unsigned i=0;i<count;i++) {
+            if (!number(v[2+i*2],UINT32_MAX,&a.member[i]) || !a.member[i] ||
+                !number(v[3+i*2],9999,&a.ping[i])) return false;
+            for (unsigned j=0;j<i;j++) if (a.member[i]==a.member[j]) return false;
+        }
+        linkup.lobby=a;
+        linkup.lobby_count=count;
         return true;
     }
     if (!strcmp(v[0],"RULES_BUSY") && n==1 && old->room && old->phase==NET_VOTE) {
@@ -336,6 +373,11 @@ static bool message(char *line) {
     const bool launching=s.room && old->phase==NET_VOTE && s.phase==NET_LOAD;
     if (s.room) {
         const unsigned capacity=battle ? 4 : 8;
+        if (s.phase==NET_VOTE) {
+            if (linkup.lobby_count!=s.count) return false;
+            s.lobby=linkup.lobby;
+            linkup.lobby_count=0;
+        } else if (linkup.lobby_count) return false;
         const RoomRules *rules=&s.series.rules;
         if (!edited && old->phase!=NET_CONNECT &&
             (rules->cup!=old->series.rules.cup ||
@@ -409,6 +451,11 @@ static bool message(char *line) {
             !number(r[6],KART_COUNT-1,&p->team.kart) || !valid_team(p->team)) return false;
         // Seats can move during voting. Once locked, even a CPU replacement
         // must keep that kart and its drivers on every console.
+        if (i==s.seat && linkup.changing_team && s.phase==NET_VOTE &&
+            same_team(p->team,linkup.requested)) {
+            linkup.selected=p->team;
+            linkup.changing_team=false;
+        }
         if ((i==s.seat && !same_team(p->team,linkup.selected)) ||
             (old->phase>=NET_LOAD && old->phase<=NET_RACE &&
              !same_team(p->team,old->players[i].team))) return false;
@@ -584,19 +631,19 @@ static void *worker(void *unused) {
         // files or paths leave the console.
         size_t space=sizeof linkup.sends-linkup.length;
         int n=snprintf(linkup.sends+linkup.length,space,"DATA %s%s STATS%s\n",digest,linkup.invite,
-                       *linkup.invite ? " RULES CUPS" : "");
+                       *linkup.invite ? " RULES CUPS L" : "");
         if (n<0 || (size_t)n>=space) { net_fail("Could not verify the game data."); return NULL; }
         linkup.length+=(unsigned)n;
     }
 #endif
     if (*linkup.hostname && !race_resolve(linkup.hostname,&linkup.address.sin_addr,&cancelled)) {
-        net_fail("Race server name could not be resolved.");
+        interrupted("Race server name could not be resolved.");
         return NULL;
     }
 #endif
     int fd=dial(&linkup.address,&cancelled);
     if (fd<0) {
-        net_fail("Cannot reach the race server. Check your connection.");
+        interrupted("Cannot reach the race server. Check your connection.");
         return NULL;
     }
 #ifdef MKDD_WSS
@@ -605,7 +652,7 @@ static void *worker(void *unused) {
         ws=ws_open(fd,linkup.hostname,ntohs(linkup.address.sin_port),&cancelled,&error);
         if (!ws) {
             close(fd);
-            net_fail(error);
+            interrupted(error);
             return NULL;
         }
     }
@@ -613,12 +660,20 @@ static void *worker(void *unused) {
     uint64_t last=millis(),ping=last;
     char input[512],output[1024];
     unsigned used=0,pos=0,end=0;
+    bool sending_leave=false;
     for (;;) {
         uint64_t now=millis();
         if (now-last>6000) break;
         pthread_mutex_lock(&lock);
         bool active=live(),race=linkup.view.phase==NET_RACE;
         if (active && pos==end) {
+            if (sending_leave) {
+                leaving=false;
+                active=false;
+            } else if (leaving) {
+                enqueue("LEAVE\n",0,0);
+                sending_leave=true;
+            }
             if (!linkup.length && now-ping>=2000) enqueue("PING\n",0,0);
             if (linkup.length) {
                 memcpy(output,linkup.sends,linkup.length);
@@ -678,7 +733,7 @@ static void *worker(void *unused) {
     ws_free(ws);
 #endif
     close(fd);
-    net_fail("Lost the race server. Match ended.");
+    interrupted("Lost the race server. Match ended.");
     return NULL;
 }
 
@@ -690,6 +745,7 @@ void net_close(void) {
     cpus=0;
     pthread_mutex_unlock(&lock);
     if (started) pthread_join(thread,NULL);
+    leaving=false;
     started=false;
 }
 
@@ -728,10 +784,11 @@ static int open_connection(const NetProfile *p,unsigned size,bool stats_only,con
         linkup.length=snprintf(linkup.sends,sizeof linkup.sends,"MY_STATS %s\n",p->key);
     } else if (valid) {
         linkup.view.room=p->room;
+        linkup.view.resuming=p->resume;
         if (p->room==ROOM_CREATE) strcpy(linkup.invite,p->create_gp ? " HOSTGP" : " HOST");
         if (p->room==ROOM_JOIN) {
             strcpy(linkup.view.code,p->code);
-            snprintf(linkup.invite,sizeof linkup.invite," JOIN %s",p->code);
+            snprintf(linkup.invite,sizeof linkup.invite," %s %s",p->resume ? "BACK" : "JOIN",p->code);
         }
         char encoded[2*RACER_NAME_MAX+1]={0};
         for (unsigned i=0;p->name[i];i++) {
@@ -755,7 +812,7 @@ static int open_connection(const NetProfile *p,unsigned size,bool stats_only,con
 #endif
         linkup.length=snprintf(linkup.sends,sizeof linkup.sends,
                                "HELLO 7 %s %s %u %u %u %u %u%s STATS%s\n",p->key,encoded,size,
-                               p->team.front,p->team.rear,p->team.kart,mode,linkup.invite,p->room ? " RULES CUPS" : "");
+                               p->team.front,p->team.rear,p->team.kart,mode,linkup.invite,p->room ? " RULES CUPS L" : "");
         linkup.view.mode=mode;
         linkup.selected=p->team;
         linkup.view.players[0].team=p->team;
@@ -796,10 +853,12 @@ void net_poll(OnlineView *view) {
         linkup.view.course_cursor=view->course_cursor;
         linkup.view.draft=view->draft;
         linkup.view.rule_error|=view->rule_error;
+        linkup.view.menu=view->menu;
     }
     if (view->mode!=linkup.view.mode || view->series.revision!=linkup.view.series.revision) cursor=focus=0;
     if (view->phase!=NET_VOTE || linkup.view.phase!=NET_VOTE || !focus ||
         focus>linkup.view.count || focus>view->count ||
+        view->lobby.member[focus-1]!=linkup.view.lobby.member[focus-1] ||
         strcmp(view->players[focus-1].name,linkup.view.players[focus-1].name) ||
         !same_team(view->players[focus-1].team,linkup.view.players[focus-1].team)) focus=0;
     *view=linkup.view;
@@ -807,6 +866,7 @@ void net_poll(OnlineView *view) {
     linkup.view.rule_error=0;
     view->cursor=cursor;
     view->focus=focus;
+    if (!focus || view->seat || focus==1) view->menu.control=0;
     view->show_stats=focus && show;
     view->match_tick=linkup.consumed;
     pthread_mutex_unlock(&lock);
@@ -824,9 +884,51 @@ void net_start_room(void) {
     pthread_mutex_lock(&lock);
     const OnlineView *v=&linkup.view;
     if (v->phase==NET_VOTE && v->room && !v->seat && v->series.revision==linkup.displayed_revision &&
-        (v->count>=2 || v->series.rules.cpus))
+        (v->count>=2 || v->series.rules.cpus) && v->lobby.ready==(1u<<v->count)-1)
         enqueue("START %u\n",v->series.revision,0);
     pthread_mutex_unlock(&lock);
+}
+
+void net_prepare(unsigned revision,int ready) {
+    pthread_mutex_lock(&lock);
+    if (linkup.view.phase==NET_VOTE && linkup.view.room && linkup.view.seat)
+        enqueue("PREP %u %u\n",revision,!!ready);
+    pthread_mutex_unlock(&lock);
+}
+
+void net_manage(unsigned revision,unsigned member,int kick) {
+    pthread_mutex_lock(&lock);
+    if (linkup.view.phase==NET_VOTE && linkup.view.room && !linkup.view.seat)
+        enqueue(kick ? "KICK %u %u\n" : "TRANSFER %u %u\n",revision,member);
+    pthread_mutex_unlock(&lock);
+}
+
+void net_team(unsigned revision,RaceTeam team) {
+    pthread_mutex_lock(&lock);
+    OnlineView *v=&linkup.view;
+    if (v->phase==NET_VOTE && v->room && revision==v->series.revision && valid_team(team)) {
+        size_t space=sizeof linkup.sends-linkup.length;
+        int n=snprintf(linkup.sends+linkup.length,space,"TEAM %u %u %u %u\n",
+                       revision,team.front,team.rear,team.kart);
+        if (n<0 || (size_t)n>=space) fail("Unable to change teams.");
+        else {
+            linkup.length+=(unsigned)n;
+            linkup.changing_team=true;
+            linkup.requested=team;
+        }
+    }
+    pthread_mutex_unlock(&lock);
+}
+
+void net_leave(void) {
+    pthread_mutex_lock(&lock);
+    if (linkup.room_confirmed && live()) leaving=true;
+    pthread_mutex_unlock(&lock);
+    // Give a deliberate leave time to reach the relay before closing.
+    for (int i=0;i<15 && leaving;i++) {
+        struct timespec t={0,3000000};
+        nanosleep(&t,NULL);
+    }
 }
 
 void net_set_rules(const RoomRules *r,unsigned revision) {
@@ -875,6 +977,7 @@ static bool await_frame(bool grid,unsigned needed) {
     while ((grid && linkup.view.phase==NET_LOAD) ||
            (!grid && linkup.view.phase==NET_RACE && linkup.received-linkup.consumed<needed)) {
         if (millis()>=until) {
+            if (linkup.room_confirmed) linkup.view.retry=1;
             fail("Timed out waiting for the other racers.");
             return false;
         }

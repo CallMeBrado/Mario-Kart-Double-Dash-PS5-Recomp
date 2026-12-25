@@ -10,11 +10,15 @@
 #include <string.h>
 
 static OnlineView screen;
+static OnlineView team_form;
+static bool changing_team;
+static uint64_t retry_at,retry_until;
 static NetProfile profile;
 static unsigned previous;
 static uint64_t touch,repeat;
 static bool release,code_retry;
 static char preference[608];
+static char cup_path[640];
 static OnlineUserReader read_user;
 enum { NAME_AUTO, NAME_ALIAS, NAME_LOCAL };
 static struct {
@@ -26,7 +30,7 @@ static struct {
     bool configured_alias;
 } player;
 
-const OnlineView *online_view(void) { return &screen; }
+const OnlineView *online_view(void) { return changing_team ? &team_form : &screen; }
 void online_user_reader(OnlineUserReader reader) { read_user=reader; }
 
 static void error(const char *message) {
@@ -145,8 +149,17 @@ static void cache_xp(const Racer *me) {
     }
 }
 
+static void save_team(RaceTeam t);
 static void poll_profile(void) {
     net_poll(&screen);
+    if (screen.phase==NET_VOTE) {
+        retry_at=retry_until=0;
+        profile.resume=0;
+        if (screen.seat<screen.count && !same_team(screen.players[screen.seat].team,profile.team)) {
+            profile.team=screen.players[screen.seat].team;
+            save_team(profile.team);
+        }
+    } else changing_team=false;
     if ((screen.phase==NET_VOTE || screen.phase==NET_RESULTS) && screen.seat<screen.count)
         cache_xp(&screen.players[screen.seat]);
 }
@@ -254,6 +267,7 @@ static void setup(const char *data,int32_t user) {
     // A saved team is just a suggestion. Recheck it against the current
     // card before using it and require confirmation before going online.
     snprintf(preference,sizeof preference,"%s/profiles/%08x/online-team.txt",data,(unsigned)user);
+    snprintf(cup_path,sizeof cup_path,"%s/profiles/%08x/online-cup-",data,(unsigned)user);
     RaceTeam team={7,8,0},saved={0};
     f=fopen(preference,"rb");
     if (f) {
@@ -276,27 +290,27 @@ static void save_team(RaceTeam t) {
     if (fclose(f) || !ok || rename(tmp,preference)) remove(tmp);
 }
 
-static void choose_kart(RaceTeam *t) {
+static void choose_kart(OnlineView *form,RaceTeam *t) {
     unsigned list[KART_COUNT],n=team_karts(*t,list),first=n;
-    for (unsigned i=0;i<n;i++) if (screen.karts&(1u<<list[i])) {
+    for (unsigned i=0;i<n;i++) if (form->karts&(1u<<list[i])) {
         if (first==n) first=i;
         if (list[i]==t->kart) {first=i;break;}
     }
     if (first==n) { error("No compatible karts are available."); return; }
-    screen.cursor=first;
-    screen.phase=NET_KART;
+    form->cursor=first;
+    form->phase=NET_KART;
 }
 
-static void move_cursor(unsigned columns,unsigned count,unsigned keys) {
+static void move_cursor(OnlineView *form,unsigned columns,unsigned count,unsigned keys) {
     if (!count) return;
-    unsigned pos=screen.cursor, row=pos/columns, col=pos%columns;
+    unsigned pos=form->cursor, row=pos/columns, col=pos%columns;
     if (keys&(ORBIS_PAD_BUTTON_LEFT|ORBIS_PAD_BUTTON_RIGHT)) {
         unsigned len=count-row*columns;
         if (len>columns) len=columns;
-        screen.cursor=row*columns+(col+(keys&ORBIS_PAD_BUTTON_LEFT ? len-1 : 1))%len;
+        form->cursor=row*columns+(col+(keys&ORBIS_PAD_BUTTON_LEFT ? len-1 : 1))%len;
     } else {
         unsigned rows=(count-1-col)/columns+1;
-        screen.cursor=((row+(keys&ORBIS_PAD_BUTTON_UP ? rows-1 : 1))%rows)*columns+col;
+        form->cursor=((row+(keys&ORBIS_PAD_BUTTON_UP ? rows-1 : 1))%rows)*columns+col;
     }
 }
 
@@ -309,7 +323,7 @@ static void enter_code(unsigned buttons,unsigned press,uint64_t now) {
         if (screen.cursor==11) screen.cursor=0;
     } else if (buttons&directions) {
         if ((press&directions) || now>=repeat) {
-            move_cursor(3,12,buttons);
+            move_cursor(&screen,3,12,buttons);
             repeat=now+((press&directions) ? 360000 : 110000);
         }
     } else if (press&ORBIS_PAD_BUTTON_CROSS) {
@@ -330,30 +344,30 @@ static void enter_code(unsigned buttons,unsigned press,uint64_t now) {
     }
 }
 
-static void pick(unsigned buttons,unsigned press,uint64_t now) {
-    RaceTeam *t=&screen.players[0].team;
+static void pick(OnlineView *form,unsigned buttons,unsigned press,uint64_t now) {
+    RaceTeam *t=&form->players[0].team;
     unsigned list[KART_COUNT];
-    unsigned n=screen.phase==NET_KART ? team_karts(*t,list) : DRIVER_COUNT;
+    unsigned n=form->phase==NET_KART ? team_karts(*t,list) : DRIVER_COUNT;
     unsigned directions=ORBIS_PAD_BUTTON_LEFT|ORBIS_PAD_BUTTON_RIGHT|ORBIS_PAD_BUTTON_UP|ORBIS_PAD_BUTTON_DOWN;
     if (buttons&directions) {
         if ((press&directions) || now>=repeat) {
-            move_cursor(screen.phase==NET_KART ? 3 : 4,n,buttons);
+            move_cursor(form,form->phase==NET_KART ? 3 : 4,n,buttons);
             repeat=now+((press&directions) ? 360000 : 110000);
         }
     } else if (press&ORBIS_PAD_BUTTON_CROSS) {
-        unsigned id=driver_at(screen.cursor);
-        if (screen.phase==NET_DRIVER && (screen.drivers&(1u<<id))) {
-            if (id!=t->front) t->rear=driver_at(screen.cursor^1u);
+        unsigned id=driver_at(form->cursor);
+        if (form->phase==NET_DRIVER && (form->drivers&(1u<<id))) {
+            if (id!=t->front) t->rear=driver_at(form->cursor^1u);
             t->front=id;
-            screen.phase=NET_PARTNER;
-            screen.cursor=driver_index(t->rear);
-        } else if (screen.phase==NET_PARTNER && id!=t->front && (screen.drivers&(1u<<id))) {
+            form->phase=NET_PARTNER;
+            form->cursor=driver_index(t->rear);
+        } else if (form->phase==NET_PARTNER && id!=t->front && (form->drivers&(1u<<id))) {
             t->rear=id;
-            choose_kart(t);
-        } else if (screen.phase==NET_KART && screen.cursor<n && (screen.karts&(1u<<list[screen.cursor]))) {
-            t->kart=list[screen.cursor];
-            screen.phase=NET_SELECT;
-            screen.cursor=0;
+            choose_kart(form,t);
+        } else if (form->phase==NET_KART && form->cursor<n && (form->karts&(1u<<list[form->cursor]))) {
+            t->kart=list[form->cursor];
+            form->phase=NET_SELECT;
+            form->cursor=0;
         }
     }
 }
@@ -366,12 +380,75 @@ void online_stop(void) {
     memset(&player,0,sizeof player);
     previous=touch=repeat=release=0;
     code_retry=false;
+    changing_team=false;
+    retry_at=retry_until=0;
+    team_form=(OnlineView){0};
+}
+
+static void read_cups(void) {
+    RoomMenu *m=&screen.menu;
+    memset(m->saved,0,sizeof m->saved);
+    for (unsigned i=0;i<CUP_SLOTS;i++) {
+        char path[660];
+        snprintf(path,sizeof path,"%s%u.txt",cup_path,i+1);
+        FILE *f=fopen(path,"rb");
+        if (!f) continue;
+        SavedCup cup={0};
+        unsigned n,seen=0,id;
+        if (fscanf(f,"%2u",&n)==1 && n>=2 && n<=MAX_ROUNDS) {
+            while (cup.count<n && fscanf(f," %2u",&id)==1 && id && id<=16 && !(seen&(1u<<id))) {
+                seen|=1u<<id;
+                cup.tracks[cup.count++]=id;
+            }
+            char extra;
+            if (cup.count==n && fscanf(f," %c",&extra)==EOF && !ferror(f)) m->saved[i]=cup;
+        }
+        fclose(f);
+    }
+}
+
+static bool write_cup(unsigned slot,const RoomRules *r) {
+    char path[660],tmp[668];
+    snprintf(path,sizeof path,"%s%u.txt",cup_path,slot+1);
+    snprintf(tmp,sizeof tmp,"%s.tmp",path);
+    FILE *f=fopen(tmp,"wb");
+    if (!f) return false;
+    bool ok=fprintf(f,"%u",r->rounds)>0;
+    for (unsigned i=0;i<r->rounds && ok;i++) ok=fprintf(f," %u",r->tracks[i])>0;
+    if (fclose(f) || !ok || rename(tmp,path)) { remove(tmp); return false; }
+    return true;
+}
+
+static void saved_cups(unsigned press) {
+    RoomMenu *m=&screen.menu;
+    RoomRules *r=&screen.draft;
+    const SavedCup *c=&m->saved[m->slot];
+    if (!press) return;
+    m->notice=0;
+    if (press&(ORBIS_PAD_BUTTON_UP|ORBIS_PAD_BUTTON_DOWN))
+        m->slot=(m->slot+(press&ORBIS_PAD_BUTTON_UP ? CUP_SLOTS-1 : 1))%CUP_SLOTS;
+    else if (press&ORBIS_PAD_BUTTON_SQUARE) {
+        if (r->rounds<2) m->notice=3;
+        else if (c->count && !m->overwrite) { m->overwrite=1; return; }
+        else if (write_cup(m->slot,r)) { read_cups(); m->notice=1; }
+        else m->notice=2;
+    } else if ((press&ORBIS_PAD_BUTTON_CROSS) && c->count) {
+        r->rounds=c->count;
+        memcpy(r->tracks,c->tracks,sizeof r->tracks);
+        screen.editing=2;
+        screen.course_cursor=r->tracks[0]-1;
+    } else if ((press&ORBIS_PAD_BUTTON_CIRCLE) && !m->overwrite) screen.editing=2;
+    m->overwrite=0;
 }
 
 static void custom_cup(unsigned press) {
     RoomRules *r=&screen.draft;
     unsigned id=screen.course_cursor+1;
-    if (press&ORBIS_PAD_BUTTON_CIRCLE) screen.editing=1;
+    if (press&ORBIS_PAD_BUTTON_R1) {
+        screen.menu.notice=screen.menu.overwrite=screen.menu.slot=0;
+        read_cups();
+        screen.editing=3;
+    } else if (press&ORBIS_PAD_BUTTON_CIRCLE) screen.editing=1;
     else if (press&ORBIS_PAD_BUTTON_LEFT) screen.course_cursor=(id+14)%16;
     else if (press&ORBIS_PAD_BUTTON_RIGHT) screen.course_cursor=id%16;
     else if (press&ORBIS_PAD_BUTTON_UP) screen.course_cursor=(id+11)%16;
@@ -392,6 +469,7 @@ static void custom_cup(unsigned press) {
 }
 
 static void room_settings(unsigned press) {
+    if (screen.editing==3 && !screen.seat) { saved_cups(press); return; }
     if (screen.editing==2 && !screen.seat) { custom_cup(press); return; }
     if (press&(ORBIS_PAD_BUTTON_CIRCLE|ORBIS_PAD_BUTTON_L1)) {
         screen.editing=screen.rule_error=0;
@@ -446,6 +524,45 @@ static void room_settings(unsigned press) {
     }
 }
 
+static void edit_team(unsigned buttons,unsigned press,uint64_t now) {
+    RaceTeam *team=&team_form.players[0].team;
+    if (press&ORBIS_PAD_BUTTON_CIRCLE) {
+        if (team_form.phase==NET_DRIVER) changing_team=false;
+        else if (team_form.phase==NET_KART) {
+            team_form.phase=NET_PARTNER;
+            team_form.cursor=driver_index(team->rear);
+        } else {
+            team_form.phase=NET_DRIVER;
+            team_form.cursor=driver_index(team->front);
+        }
+        return;
+    }
+    pick(&team_form,buttons,press,now);
+    if (team_form.phase==NET_SELECT) {
+        net_team(screen.series.revision,*team);
+        changing_team=false;
+    }
+}
+
+static void reconnect(uint64_t now) {
+    if (!retry_until) {
+        retry_until=now+600000000;
+        profile.room=ROOM_JOIN;
+        profile.mode=MODE_VS;
+        profile.resume=1;
+        memcpy(profile.code,screen.code,sizeof profile.code);
+    }
+    if (now>=retry_until) {
+        screen.retry=0;
+        error("Reconnect timed out. Try joining again with the room code.");
+        return;
+    }
+    if (!retry_at) retry_at=now+2000000;
+    if (now<retry_at || !net_at_menu()) return;
+    retry_at=now+5000000;
+    if (net_open(&profile,8)) poll_profile();
+}
+
 int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,int allow) {
     uint32_t press=buttons & ~previous;
     previous=buttons;
@@ -474,6 +591,11 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
     if (screen.phase==NET_CONNECT || (screen.phase>=NET_SEARCH && screen.phase<=NET_RACE) ||
         (screen.phase==NET_RESULTS && screen.room))
         poll_profile();
+    if ((screen.phase==NET_ERROR && screen.retry) || (screen.phase==NET_CONNECT && screen.resuming)) {
+        if (press&ORBIS_PAD_BUTTON_CIRCLE) { online_stop(); release=true; }
+        else if (screen.phase==NET_ERROR) reconnect(now);
+        return 1;
+    }
     if (screen.phase==NET_SELECT || screen.phase==NET_VOTE ||
         (screen.phase>=NET_DRIVER && screen.phase<=NET_CODE))
         screen.population=net_population(&profile,now,screen.phase==NET_VOTE ? screen.count : 0);
@@ -483,6 +605,7 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
         if (!(buttons&ORBIS_PAD_BUTTON_TOUCH_PAD)) touch=0;
         else if (!touch) touch=now;
         else if (now>touch+1000000) {
+            net_leave();
             net_fail("You left the match. No XP awarded.");
             touch=0;
             return 1;
@@ -490,8 +613,34 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
         return 0;
     }
     if (screen.phase==NET_VOTE && screen.count) {
+        if (changing_team) { edit_team(buttons,press,now); return 1; }
+        if (screen.menu.control && screen.focus>1 && !screen.seat) {
+            RoomMenu *m=&screen.menu;
+            if (press&ORBIS_PAD_BUTTON_CIRCLE) m->control--;
+            else if (press&ORBIS_PAD_BUTTON_CROSS) {
+                if (m->control==1) m->control=2;
+                else {
+                    net_manage(screen.series.revision,screen.lobby.member[screen.focus-1],m->action);
+                    m->control=screen.focus=screen.show_stats=0;
+                }
+            } else if (m->control==1 && (press&(ORBIS_PAD_BUTTON_UP|ORBIS_PAD_BUTTON_DOWN))) m->action^=1;
+            return 1;
+        }
         if (screen.editing) {
             room_settings(press);
+            return 1;
+        }
+        if (screen.room && (press&ORBIS_PAD_BUTTON_L2)) {
+            if (screen.seat) net_prepare(screen.series.revision,0);
+            const Racer *me=&screen.players[screen.seat];
+            team_form=(OnlineView){.phase=NET_DRIVER,.cursor=driver_index(me->team.front),
+                .players={*me},.drivers=net_driver_mask(),.karts=net_kart_mask(),
+                .last_level=me->level,.last_xp=me->xp,.population=screen.population};
+            changing_team=true;
+            return 1;
+        }
+        if (screen.room && screen.seat && (press&ORBIS_PAD_BUTTON_R1)) {
+            net_prepare(screen.series.revision,!(screen.lobby.ready&(1u<<screen.seat)));
             return 1;
         }
         if (screen.room && screen.series.revision && (press&ORBIS_PAD_BUTTON_L1)) {
@@ -501,7 +650,10 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
             return 1;
         }
         if (screen.focus) {
-            if (press&ORBIS_PAD_BUTTON_CIRCLE) {
+            if (screen.room && !screen.seat && screen.focus>1 && (press&ORBIS_PAD_BUTTON_TRIANGLE)) {
+                screen.menu.control=1;
+                screen.menu.action=screen.show_stats=0;
+            } else if (press&ORBIS_PAD_BUTTON_CIRCLE) {
                 if (screen.show_stats) screen.show_stats=0;
                 else screen.focus=0;
             } else if (press&(ORBIS_PAD_BUTTON_LEFT|ORBIS_PAD_BUTTON_SQUARE)) {
@@ -549,7 +701,7 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
             code_retry=false;
             return 1;
         }
-        if (screen.phase==NET_SELECT) { choose_kart(t); return 1; }
+        if (screen.phase==NET_SELECT) { choose_kart(&screen,t); return 1; }
         if (screen.phase==NET_KART) {
             screen.phase=NET_PARTNER;
             screen.cursor=driver_index(t->rear);
@@ -573,6 +725,7 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
             while (screen.cursor<3 && online_mode_at(screen.cursor)!=screen.mode) screen.cursor++;
             return 1;
         }
+        if (screen.room && (screen.phase==NET_VOTE || screen.phase==NET_RESULTS)) net_leave();
         online_stop();
         release=true;
         return 1;
@@ -605,7 +758,7 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
         return 1;
     }
     if (screen.phase==NET_DRIVER || screen.phase==NET_PARTNER || screen.phase==NET_KART) {
-        pick(buttons,press,now);
+        pick(&screen,buttons,press,now);
         return 1;
     }
     if (screen.phase==NET_SELECT || screen.phase==NET_VOTE) {

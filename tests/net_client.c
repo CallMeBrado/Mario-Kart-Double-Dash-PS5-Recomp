@@ -135,6 +135,7 @@ static void rematch(NetProfile *profile,unsigned id,unsigned capacity)
         assert(m<4 && view.careers[0].played[m]==round && view.careers[0].wins[m]==round);
         assert(!net_cpus() && !net_ticks() && !net_ports() && !view.players[id-1].vote);
         for (int j=0;j<4;j++) assert(view.choices[j]!=last);
+        if (id==2) net_prepare(view.series.revision,1);
         net_vote(4);
         if (id==1) {
             for (int i=0;i<1000 && view.players[1].vote!=4;i++) {

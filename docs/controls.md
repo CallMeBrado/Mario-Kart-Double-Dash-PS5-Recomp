@@ -84,10 +84,14 @@ Square to delete one. The host starts with Triangle on the voting screen.
 In a private room, press **L1** to inspect the [room settings](online.md#room-settings).
 The host uses Up and Down to select a rule, Left and Right to change it,
 Cross to apply or Circle to cancel.
+In private rooms, guests press R1 to ready up. L2 changes your team.
+Hosts can press Square, highlight a guest and press Triangle to transfer
+hosting or remove the guest. Cross confirms and Circle cancels.
 
 **Grand Prix** hosts a private championship. Press L1 in the room to
 choose a cup. In the custom editor, Cross adds or removes the highlighted
 course, Square removes the last pick and Triangle applies the route.
+R1 opens saved cups. Square saves a slot and Cross loads it.
 On the schedule, the D-pad browses courses, Cross returns to the next
 course and Triangle starts the race for the host.
 

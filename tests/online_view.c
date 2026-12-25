@@ -204,6 +204,14 @@ int main(int argc,char **argv)
     gp.series=(RoomSeries){.rules={MODE_VS,1,0,0,4,CUP_MUSHROOM,{1,2,3,4}},
                         .round=2,.revision=3,.points={10,6,8,4},.wins={1,0,0,0}};
     draw(&gp,out,"schedule");
+    gp.lobby=(Lobby){.ready=7,.member={1,2,3,4},.ping={12,93,38,178}};
+    draw(&gp,out,"players-ready");
+    gp.focus=2; gp.menu.control=2;
+    draw(&gp,out,"manage");
+    gp.focus=gp.menu.control=0;
+    gp.editing=3;
+    gp.menu.saved[0]=(SavedCup){4,{4,2,15,11}};
+    draw(&gp,out,"slots");
     gp.editing=2; gp.course_cursor=13;
     gp.draft=(RoomRules){MODE_VS,1,0,0,4,CUP_CUSTOM,{5,16,14,3}};
     draw(&gp,out,"course-editor");

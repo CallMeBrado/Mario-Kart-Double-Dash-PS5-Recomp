@@ -45,8 +45,9 @@ head and body. Your own kart and CPU replacements have no label.
    **Square** deletes one digit. Select **Next**, pick your team and
    confirm **Join room**. The code selects the host's mode automatically.
    If a code fails, **Circle** returns to the keypad with your team saved.
-3. Everyone can vote. The host can press **L1** to change room settings,
-   then **Triangle** to start with at least two karts. A solo host needs
+3. Everyone can vote in VS or Battle. Guests press **R1** to ready up.
+   The host can press **L1** to change room settings, then **Triangle**
+   to start when all guests are ready with at least two karts. A solo host needs
    CPU opponents for practice. Private rooms wait for the host even when full. If the
    host leaves during voting, the next player takes over with the same code.
 
@@ -63,7 +64,31 @@ while voting is open, including when only one player remains.
 
 Public matchmaking never fills a private room. Each round awards XP and
 has its own integrity checks and race review. Everyone needs the updated
-game build for configurable rooms.
+game build for managed rooms.
+
+### Managing the lobby
+
+Each player has a ready indicator and a recent round-trip time to the
+relay in milliseconds. A dash means the first measurement is pending.
+The host is automatically ready. Press **R1** as a guest to toggle
+readiness. A new round or rule change clears guest readiness.
+
+Press **L2** to change drivers and kart in the lobby. The game checks your
+current unlocks. Confirming the kart returns you to the same room. Guests
+must ready up again after opening team selection.
+
+As host, press **Square**, highlight another player and press **Triangle**
+to manage them. Select **Make host** or **Remove from room**. Press **Cross**
+to review and **Cross** again to confirm. **Circle** cancels. A removed
+profile cannot rejoin that room. This has no effect on other rooms.
+
+If your network drops while another person keeps the room open, the game
+tries to reconnect automatically. A temporary CPU finishes an interrupted
+round. You return at the next lobby with earlier points and no credit for
+the missed finish. The relay holds your place for 90 seconds in the lobby.
+If the host disconnects, another player takes over. Returning does not
+automatically reclaim hosting. **Circle** cancels a reconnect attempt.
+Leaving deliberately releases your spot.
 
 ### Online Grand Prix
 
@@ -84,6 +109,12 @@ different courses in race order. **Cross** adds or removes a course.
 **Square** removes the last pick. Press **Triangle** to apply the cup or
 **Circle** to go back. A custom route stays with the room until you
 change it or everyone leaves.
+
+To keep a route for another session, press **R1** in the custom course
+editor. Choose one of six slots for the signed-in PS5 user. **Square** saves
+your selection. Press it twice to replace an occupied slot. **Cross** loads
+the route into the editor and **Triangle** applies it to the room. The files
+are `profiles/<user>/online-cup-1.txt` through `online-cup-6.txt`.
 
 The schedule replaces voting. Browse previews with the D-pad or left stick.
 **Cross** returns to the next course. **Triangle** starts each race for the

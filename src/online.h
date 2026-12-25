@@ -31,6 +31,15 @@ enum {
     NET_MY_STATS, NET_BOARD
 };
 enum { BOARD_METRICS=7, BOARD_ROWS=8 };
+enum { CUP_SLOTS=6 };
+typedef struct { unsigned count,tracks[MAX_ROUNDS]; } SavedCup;
+typedef struct {
+    unsigned ready,member[8],ping[8];
+} Lobby;
+typedef struct {
+    unsigned control,action,slot,overwrite,notice;
+    SavedCup saved[CUP_SLOTS];
+} RoomMenu;
 typedef struct {
     unsigned metric,weekly,page,total,rank,score,count,ready;
     struct { char name[RACER_NAME_MAX+1]; unsigned rank,score,self; } rows[BOARD_ROWS];
@@ -57,6 +66,9 @@ typedef struct {
     unsigned editing,rule_cursor,rule_error;
     unsigned create_gp,course_cursor;
     Leaderboard board;
+    Lobby lobby;
+    RoomMenu menu;
+    unsigned retry,resuming;
     unsigned cursor, winner, cpu_mask;
     unsigned choices[4]; /* One-based course IDs, in ballot order. */
     unsigned finish_seconds, match_tick;
