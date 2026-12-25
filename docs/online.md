@@ -231,3 +231,29 @@ done
 The first test waits the full minute. The others fill the lobby. Each test
 uses the normal menu controls, votes and disconnects one player mid-match
 to check CPU takeover. These short tests cover match starts and handoffs.
+
+## Measure relay capacity
+
+Run `python3 -B tests/relay_load.py --soak 120` with the gateway dependencies
+installed. It starts a separate gateway on loopback with a temporary database.
+It fills 1, 4, 6 and 8 simultaneous VS rooms, verifies that the 65th client
+gets HTTP 503 and checks frame order, room isolation and XP at the finish.
+The 64-client limit includes clients in voting, loading and results.
+
+To run on a Docker host without exposing a port or touching the live database,
+use the local server image and pass the script over stdin from the project root.
+
+```sh
+docker run --rm --pull never --network none --read-only --cap-drop ALL \
+  --security-opt no-new-privileges --memory 512m --cpus 3 \
+  --tmpfs /data:rw,uid=10001,gid=10001,size=16m \
+  --entrypoint python -i kart-server:6 -B - --soak 120 < tests/relay_load.py
+```
+
+Use `--headroom` for a 16–40 room sweep or `--headroom --hold 24 --soak 120`
+for one longer run. These options raise the limit to 320 only in a temporary
+copy. Each room uses eight simulated clients sending 60 inputs per second.
+The JSON reports input-to-frame latency, gaps between frames, simulation
+throughput and gateway CPU as a percentage of one core. CPU and memory
+readings require Linux. The test excludes game rendering, internet transit,
+TLS and reverse proxy overhead.
