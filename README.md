@@ -12,10 +12,10 @@ the disc image and any optional texture pack separately.
 
 ## Screenshots
 
-| [![Mario and Luigi racing along Rainbow Road](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.0.0/01-rainbow-road.png)](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.0.0/01-rainbow-road.png) | [![The pack races across the deck of Daisy Cruiser](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.0.0/02-daisy-cruiser.png)](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.0.0/02-daisy-cruiser.png) |
+| [![Mario and Luigi racing along Rainbow Road](screenshots/01-rainbow-road.png)](screenshots/01-rainbow-road.png) | [![The pack races across the deck of Daisy Cruiser](screenshots/02-daisy-cruiser.png)](screenshots/02-daisy-cruiser.png) |
 | :---: | :---: |
 | **Rainbow Road** | **Daisy Cruiser** |
-| [![Three karts airborne on DK Mountain](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.0.0/03-dk-mountain.png)](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.0.0/03-dk-mountain.png) | [![Four players chasing the Shine on Nintendo GameCube](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.0.0/04-shine-thief.png)](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.0.0/04-shine-thief.png) |
+| [![Three karts airborne on DK Mountain](screenshots/03-dk-mountain.png)](screenshots/03-dk-mountain.png) | [![Four players chasing the Shine on Nintendo GameCube](screenshots/04-shine-thief.png)](screenshots/04-shine-thief.png) |
 | **DK Mountain** | **Shine Thief** |
 
 Captured on PS5 with an optional HD texture pack enabled. Select any image
@@ -90,7 +90,7 @@ for progression, rankings and moderation. [Online play and data](docs/online.md)
 
 Players can use the [release ZIP](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.0.0/PPSA94042-1.0.0.zip) directly.
 To build the port, follow [Rebuild and verify](#rebuild-and-verify) with your
-own disc. Disc images, generated game code, compiled binaries, captures,
+own disc. Disc images, generated game code, compiled binaries, raw captures,
 logs and saves stay outside version control.
 
 For a custom PS5 home screen tile, put a 512 × 512, 8-bit RGB or RGBA PNG

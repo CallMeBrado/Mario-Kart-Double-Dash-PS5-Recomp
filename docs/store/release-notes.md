@@ -26,11 +26,3 @@ Anonymous performance reporting starts on. Game screenshots and Live View start 
 The release includes the native port, its runtime, icon, launch artwork and notices. It contains no disc image, texture pack, save or private settings.
 
 [Setup](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/blob/v{version}/docs/setup.md) · [Controls](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/blob/v{version}/docs/controls.md) · [Online play](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/blob/v{version}/docs/online.md) · [Reporting](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/blob/v{version}/docs/reports.md) · [SHA-256](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v{version}/SHA256SUMS)
-
-## PS5 screenshots
-
-Captured with an optional HD texture pack enabled.
-
-| ![Rainbow Road](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v{version}/01-rainbow-road.png) | ![Daisy Cruiser](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v{version}/02-daisy-cruiser.png) |
-| :---: | :---: |
-| ![DK Mountain](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v{version}/03-dk-mountain.png) | ![Shine Thief](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v{version}/04-shine-thief.png) |

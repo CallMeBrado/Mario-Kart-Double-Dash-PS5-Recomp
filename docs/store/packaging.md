@@ -21,8 +21,7 @@ script does not create tags, publish GitHub releases or submit a listing.
 ## Inspect the artifacts
 
 The version folder under `build/release/` contains the installable ZIP,
-`SHA256SUMS`, release notes and a submission draft. Keep optional screenshot
-assets outside the ZIP and out of Git. The ZIP has a single title folder
+`SHA256SUMS`, release notes and a submission draft. The ZIP has a single title folder
 with the executable, runtime, metadata, custom tile, both backdrops, player guide,
 license and third-party notices.
 
@@ -39,10 +38,10 @@ with the corresponding source, license, dependencies and build
 instructions. Check permissions for the executable, art, controller
 reference and any optional pictures before confirming distribution rights.
 
-Use `v<version>` for the release tag. Attach the ZIP and `SHA256SUMS`.
-Use the generated release notes as the body. If the README or notes link
-to screenshots, attach those PNGs to the referenced release with the exact
-filenames in the links. Keep assets referenced by older tags available.
+Use `v<version>` for the release tag. Attach only the ZIP and `SHA256SUMS`.
+Use the generated release notes as the body. Keep the four published
+gallery PNGs in `screenshots/` and use relative paths in the README.
+Keep raw captures outside Git and the installable ZIP.
 Confirm that the public download matches the verified checksum without
 signing in.
 
