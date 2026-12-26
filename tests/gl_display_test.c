@@ -165,7 +165,7 @@ static void check_game_readback(GLuint tex,uint32_t *pixels)
     assert(!gl_display_request_game(480,270));
     glClientWaitSync=wait;
     for (int pass=0;pass<3;pass++) {
-        int width=pass ? 1280 : 480,height=pass ? 720 : 270,wide=pass!=1;
+        int width=480,height=270,wide=pass!=1;
         size_t bytes=(size_t)width*height*3;
         unsigned char *rgb=malloc(bytes+1);
         assert(rgb);
@@ -213,8 +213,9 @@ static void check_game_readback(GLuint tex,uint32_t *pixels)
     gl_display_cancel_game();
     gl_display_cancel_game();
     assert(gl_display_take_game(small,480,270)==-1);
-    assert(gl_display_request_game(1280,720));
-    assert(gl_display_take_game(small,480,270)==-1);
+    assert(!gl_display_request_game(1280,720));
+    assert(gl_display_request_game(480,270));
+    assert(gl_display_take_game(small,479,270)==-1);
     assert(glGetError()==GL_NO_ERROR);
 }
 

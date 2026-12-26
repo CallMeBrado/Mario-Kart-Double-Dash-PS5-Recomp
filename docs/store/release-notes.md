@@ -1,6 +1,8 @@
 # Mario Kart: Double Dash!! for PS5 · v{version}
 
-Race with up to four players locally or eight online. Host a private Grand Prix, build a custom cup or vote on the next course with friends. Private rooms stay together after the finish.
+This privacy update removes remote game streaming and the background checks for viewing requests. The only optional image upload is a periodic 480 × 270 screenshot. Existing saves, control mappings and screenshot preferences carry over.
+
+**Updating from v1.0.0?** Close the game, update the existing `PPSA94042` folder and keep `/data/mkdd/` intact. You can keep using your installed ISO and texture pack.
 
 **Bring your own North American GameCube ISO (GM4E01).** Download [`PPSA94042-{version}.zip`](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v{version}/PPSA94042-{version}.zip) and extract the `PPSA94042` folder to `/data/homebrew/` on your homebrew-enabled PS5. Do not overwrite another title using this ID.
 
@@ -21,7 +23,7 @@ Race with up to four players locally or eight online. Host a private Grand Prix,
 
 New installations start at 448p and 60 fps. Restart after changing resolution, display mode or HD textures. Press Triangle at **How many players?** for online play. Each console contributes one online player. Performance varies with the course, effects and network.
 
-Anonymous performance reporting starts on. Game screenshots and Live View start off. Review or disable sharing in **System**. Online play uses separate player and installation identifiers. See the project's setup, controls, reporting and online guides for more detail.
+Anonymous performance reporting starts on. Periodic game screenshots start off. Review or disable sharing in **System**. Online play uses separate player and installation identifiers. See the project's setup, controls, reporting and online guides for more detail.
 
 The release includes the native port, its runtime, icon, launch artwork and notices. It contains no disc image, texture pack, save or private settings.
 

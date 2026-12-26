@@ -34,7 +34,7 @@ Supply your own ISO on first launch. Open the address on the TV from a phone or 
 
 Hold the touchpad for a second to change graphics or controls. Race in widescreen, remap the DualSense and see your assignments on the pause screen. Choose up to 2160p and interpolated 120 fps on compatible displays. Frame rate varies. New installs start at 448p and 60 fps. Press Triangle at How many players? to go online.
 
-Each registered PS5 user has a separate save. Settings, the disc and optional HD pack stay outside the app folder on new installs. Anonymous performance reports start on. Screenshots and Live View start off. Change these preferences in System. Online play shows your racer name and level, and uses separate identifiers and match records for progression and moderation.
+Each registered PS5 user has a separate save. Settings, the disc and optional HD pack stay outside the app folder on new installs. Anonymous performance reports start on. Periodic screenshots start off. Change these preferences in System. Online play shows your racer name and level, and uses separate identifiers and match records for progression and moderation.
 
 ## Credits
 

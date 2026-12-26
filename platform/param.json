@@ -8,7 +8,7 @@
   "conceptId": "94042",
   "contentBadgeType": 1,
   "contentId": "UP9000-PPSA94042_00-MKDDPS5RECOMP001",
-  "contentVersion": "01.000.000",
+  "contentVersion": "01.000.001",
   "downloadDataSize": 256,
   "gameIntent": {
     "permittedIntents": [ { "intentType": "launchActivity" } ]

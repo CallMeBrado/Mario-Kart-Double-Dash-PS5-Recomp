@@ -33,7 +33,6 @@ static struct {
     uint64_t test_time, capture_poll;
     uint64_t readback_start;
     unsigned ticket;
-    int image_w,image_h;
     unsigned char *rgb;
     unsigned test_step;
     struct {
@@ -56,8 +55,7 @@ static void record(const char *message) {
 }
 
 static void cancel_images(void) {
-    reports_media(false,false);
-    app.ui.watching=0;
+    reports_screenshots(false);
     if (app.ticket) {
         reports_drop_frame(app.ticket);
         app.ticket=0;
@@ -74,9 +72,10 @@ static void cancel_images(void) {
 // Called on the display thread before any port UI. One game image at
 // a time, with no disk access or wait for the GPU or network.
 static void game_images(const uint32_t *pixels,int stride,uint64_t now) {
+    const int w=REPORT_SHOT_W,h=REPORT_SHOT_H;
 #ifdef MKDD_OPENGL
     if (app.ticket) {
-        int ready=gl_display_take_game(app.rgb,app.image_w,app.image_h);
+        int ready=gl_display_take_game(app.rgb,w,h);
         if (!ready && now-app.readback_start<1000000) return;
         if (ready>0) reports_give_frame(app.ticket,app.rgb);
         else {
@@ -88,19 +87,16 @@ static void game_images(const uint32_t *pixels,int stride,uint64_t now) {
 #else
     (void)now;
 #endif
-    int w,h;
-    unsigned ticket=reports_want_frame(&w,&h);
+    unsigned ticket=reports_want_frame();
     if (!ticket) return;
-    if (!app.rgb) app.rgb=malloc(1280*720*3);
-    if (!app.rgb || w<1 || h<1 || w>1280 || h>720) {
+    if (!app.rgb) app.rgb=malloc(REPORT_SHOT_BYTES);
+    if (!app.rgb) {
         reports_drop_frame(ticket);
         return;
     }
 #ifdef MKDD_OPENGL
     if (app.ui.gpu) {
         if (!gl_display_request_game(w,h)) { reports_drop_frame(ticket); return; }
-        app.image_w=w;
-        app.image_h=h;
         app.readback_start=now;
         app.ticket=ticket;
         return;
@@ -621,9 +617,9 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
         app.mark=now; app.samples=0; app.last_vi=vi; app.last_gx=gx; app.last_interp=interp;
     }
     app.stats.stage = app.stage==FAILED ? "BOOT FAILED" : app.stage==LOADING ? "BOOTING" : "RUNNING";
-    const bool images=app.ui.anonymous_logs && (app.ui.screenshots || app.ui.live_view) &&
+    const bool images=app.ui.anonymous_logs && app.ui.screenshots &&
                       app.stage==RUNNING && app.first_frame && !app.pack_setup;
-    if (images) reports_media(app.ui.screenshots,app.ui.live_view);
+    if (images) reports_screenshots(true);
     else cancel_images();
     reports_tick(app.ui.anonymous_logs,now,(unsigned)(app.stats.gx_fps+.5f),
                  app.stats.active_height,app.stats.pad_mask,app.stats.pc,app.stage);
@@ -636,7 +632,6 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
         return;
     }
     if (images) game_images(dst,stride,now);
-    app.ui.watching=images && reports_watching();
 #ifdef MKDD_GUEST
     if (online->phase==NET_RACE && !app.ui.open)
         nameplates_draw(online,net_display_tags(online->seed),dst,stride,app.stats.active_widescreen,app.ui.gpu);

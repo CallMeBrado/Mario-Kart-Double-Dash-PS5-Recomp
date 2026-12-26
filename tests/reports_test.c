@@ -71,13 +71,12 @@ static void test_dns(void)
 static void test_controls(void)
 {
     ReportControl c;
-    assert(report_controls(&c," { \"ok\": true, \"shot_interval\":0, \"live\":1,"
-                            "\"live_h\":720,\"live_fps\":4,\"interval\":15 } "));
-    assert(c.live==1 && c.live_h==720 && c.live_fps==4 && c.interval==15 && !c.shot_interval);
-    assert(report_controls(&c,"{\"notice\":\"ignore \\\"live\\\":1\",\"save_request\":54}"));
-    assert(c.live==-1 && c.interval==-1);
-    const char *bad[]={"{\"live\":1", "{\"live\":1,\"live\":0}", "{\"live\":1}extra",
-                       "{\"live\":\"1\"}", "{\"live\":1.1}", "{\"more\":{\"live\":1}}"};
+    assert(report_controls(&c," { \"ok\": true, \"shot_interval\":0, \"interval\":15 } "));
+    assert(c.interval==15 && !c.shot_interval);
+    assert(report_controls(&c,"{\"notice\":\"ignore \\\"shot_interval\\\":1\",\"save_request\":54}"));
+    assert(c.shot_interval==-1 && c.interval==-1);
+    const char *bad[]={"{\"interval\":1", "{\"interval\":1,\"interval\":0}", "{\"shot_interval\":1}extra",
+                       "{\"interval\":\"1\"}", "{\"shot_interval\":1.1}", "{\"more\":{\"interval\":1}}"};
     for (unsigned i=0;i<sizeof bad/sizeof *bad;i++) assert(!report_controls(&c,bad[i]));
 }
 
@@ -145,14 +144,13 @@ static void respond(int client,const char *body)
     close(client);
 }
 
-static unsigned take_frame(uint64_t now,int w,int h)
+static unsigned take_frame(uint64_t now)
 {
-    int width,height;
     for (int i=0;i<400;i++) {
         reports_tick(true,now,60,900,5,0x80003154,2);
-        unsigned ticket=reports_want_frame(&width,&height);
+        unsigned ticket=reports_want_frame();
         if (ticket) {
-            assert(width==w && height==h && !reports_want_frame(&width,&height));
+            assert(!reports_want_frame());
             return ticket;
         }
         usleep(5000);
@@ -161,7 +159,7 @@ static unsigned take_frame(uint64_t now,int w,int h)
     return 0;
 }
 
-static int expect_request(int server,unsigned second,const char *ids,const char *kind)
+static int expect_screenshot(int server,unsigned second,const char *ids)
 {
     struct pollfd p={.fd=server,.events=POLLIN};
     for (int i=0;i<400;i++) {
@@ -194,103 +192,84 @@ static int expect_request(int server,unsigned second,const char *ids,const char 
         assert(got>0);
         used+=(size_t)got;
     }
-    if (!strcmp(kind,"poll")) {
-        assert(strstr(header,"POST /api/v1/poll HTTP/1.1\r\n")==header);
-        snprintf(expected,sizeof expected,"{\"project\":\"mkdd-ps5\",\"install\":\"%s\","
-                                         "\"session\":\"%s\"}",install,session);
-        assert(size==strlen(expected) && !memcmp(body,expected,size));
-    } else {
-        int live=!strcmp(kind,"live");
-        snprintf(expected,sizeof expected,"POST /api/v1/%s?project=mkdd-ps5&install=%s&session=%s"
-               "&width=%u&height=%u&format=%s HTTP/1.1\r\n",kind,install,session,
-               480,270,live ? "jpeg" : "rgb24");
-        assert(strstr(header,expected)==header);
-        if (live) {
-            assert(strstr(header,"Content-Type: image/jpeg\r\n"));
-            assert(size>4 && !memcmp(body,"\xff\xd8",2) && !memcmp(body+size-2,"\xff\xd9",2));
-        } else {
-            assert(strstr(header,"Content-Type: application/octet-stream\r\n"));
-            assert(size==480*270*3);
-            for (unsigned j=0;j<size;j++) assert(body[j]==(unsigned char)j);
-        }
-    }
+    snprintf(expected,sizeof expected,"POST /api/v1/screenshot?project=mkdd-ps5&install=%s&session=%s"
+             "&width=480&height=270&format=rgb24 HTTP/1.1\r\n",install,session);
+    assert(strstr(header,expected)==header);
+    assert(strstr(header,"Content-Type: application/octet-stream\r\n"));
+    assert(size==480*270*3);
+    for (unsigned j=0;j<size;j++) assert(body[j]==(unsigned char)j);
     free(body);
     return client;
 }
 
-static void test_media(int server)
+static void test_screenshots(int server)
 {
-    static unsigned char rgb[1280*720*3];
-    int w,h;
+    static unsigned char rgb[REPORT_SHOT_BYTES];
     char ids[91]={0},other[91]={0};
     struct pollfd p={.fd=server,.events=POLLIN};
-    reports_media(true,true);
+    reports_screenshots(true);
     tick(300);
     tick(305);
-    respond(receive_report(server,ids),"{\"shot_interval\":15}");
+    respond(receive_report(server,ids),"{\"shot_interval\":15,\"unknown\":1}");
     wait_for_result(305,REPORTS_DELIVERED);
     tick(309);
-    assert(!reports_want_frame(&w,&h) && !reports_watching());
-    unsigned first=take_frame(310000000,480,270);
-    for (unsigned i=0;i<480*270*3;i++) rgb[i]=(unsigned char)i;
+    assert(!reports_want_frame());
+    unsigned first=take_frame(310000000);
+    for (unsigned i=0;i<sizeof rgb;i++) rgb[i]=(unsigned char)i;
     reports_give_frame(first,rgb);
     memset(rgb,0,sizeof rgb); // caller can immediately recycle its buffer
-    respond(expect_request(server,310,ids,"screenshot"),"{}");
-    respond(expect_request(server,310,ids,"poll"),"{\"live\":1,\"live_fps\":99,\"live_h\":135}");
-    unsigned live=take_frame(310000000,480,270);
-    assert(reports_watching() && live!=first);
-    reports_give_frame(first,rgb); // stale completion must not consume a new ticket
-    reports_give_frame(live,rgb);
-    respond(expect_request(server,310,ids,"live"),"{}");
-    for (int i=0;i<20;i++) {
-        reports_tick(true,310199999,60,900,5,0x80003154,2);
-        assert(!reports_want_frame(&w,&h));
-        usleep(1000);
+    respond(expect_screenshot(server,310,ids),"{\"shot_interval\":0}");
+    // Screenshot replies carry no controls. Nothing can request a second
+    // image or generate extra network traffic before the scheduled time.
+    for (unsigned i=311;i<325;i++) {
+        tick(i);
+        assert(!reports_want_frame() && poll(&p,1,5)==0);
     }
-    live=take_frame(310200000,480,270);
-    reports_drop_frame(live);
-    reports_give_frame(live,rgb);
-    tick(313);
-    respond(receive_report(server,other),"{\"shot_interval\":0,\"live\":1,\"live_h\":9999}");
-    assert(!memcmp(ids,other,90));
-    live=take_frame(313000000,1280,720);
-    reports_tick(true,314000000,60,900,5,0x80003154,1);
-    reports_give_frame(live,rgb);
-    assert(!reports_watching() && !reports_want_frame(&w,&h));
-    reports_media(true,false);
-    tick(325);
-    assert(!reports_want_frame(&w,&h) && poll(&p,1,30)==0); // shot_interval=0
-    reports_media(true,true);
-    respond(expect_request(server,326,ids,"poll"),"{\"live\":5}");
-    live=take_frame(326000000,1280,720);
-    tick(346);
-    assert(!reports_watching());
-    reports_give_frame(live,rgb);
-    respond(expect_request(server,346,ids,"poll"),"{\"live\":1}");
-    live=take_frame(346000000,1280,720);
-    reports_media(false,false);
-    reports_give_frame(live,rgb);
-    tick(347);
-    assert(!reports_watching() && !reports_want_frame(&w,&h) && poll(&p,1,30)==0);
-    reports_media(false,true);
-    respond(expect_request(server,351,ids,"poll"),"{\"live\": 2, \"live_h\": 270}");
-    live=take_frame(351000000,480,270);
-    reports_give_frame(live,rgb);
-    int active=expect_request(server,351,ids,"live");
-    // Cancel while the worker is waiting for a reply. Restoring permissions
-    // immediately must not resurrect the pending job or renew the lease.
-    reports_media(false,false);
-    reports_media(true,true);
+    unsigned expired=take_frame(325000000);
+    tick(327);
+    reports_give_frame(expired,rgb);
+    assert(poll(&p,1,30)==0);
+    unsigned next=take_frame(340000000);
+    assert(next!=expired);
+    reports_give_frame(expired,rgb);
+    for (unsigned i=0;i<sizeof rgb;i++) rgb[i]=(unsigned char)i;
+    reports_give_frame(next,rgb);
+    int active=expect_screenshot(server,340,ids);
+    reports_screenshots(false);
+    reports_screenshots(true);
     struct pollfd wait={.fd=active,.events=POLLIN};
     assert(poll(&wait,1,1000)==1 && recv(active,rgb,1,0)==0);
     close(active);
-    tick(352);
-    assert(!reports_watching() && !reports_want_frame(&w,&h));
-    respond(expect_request(server,356,ids,"poll"),"{\"live\":1}");
-    live=take_frame(356000000,1280,720);
-    reports_tick(false,356000001,0,0,0,0,0);
-    reports_give_frame(live,rgb);
-    assert(!reports_watching() && !reports_want_frame(&w,&h) && poll(&p,1,30)==0);
+
+    unsigned paused=take_frame(355000000);
+    reports_tick(true,356000000,60,900,5,0x80003154,1);
+    reports_give_frame(paused,rgb);
+    assert(!reports_want_frame() && poll(&p,1,30)==0);
+    tick(365);
+    respond(receive_report(server,other),"{\"shot_interval\":0,\"interval\":30}");
+    wait_for_result(365,REPORTS_DELIVERED);
+    assert(!memcmp(ids,other,90));
+    tick(394);
+    assert(!reports_want_frame() && poll(&p,1,30)==0);
+    tick(395);
+    respond(receive_report(server,other),"{\"shot_interval\":15}");
+    wait_for_result(395,REPORTS_DELIVERED);
+    unsigned disabled=take_frame(395000000);
+    reports_screenshots(false);
+    reports_give_frame(disabled,rgb);
+    tick(410);
+    assert(!reports_want_frame() && poll(&p,1,30)==0);
+    reports_screenshots(true);
+    unsigned dropped=take_frame(410000000);
+    reports_drop_frame(dropped);
+    reports_give_frame(dropped,rgb);
+    tick(425);
+    respond(receive_report(server,other),"{\"shot_interval\":15}");
+    wait_for_result(425,REPORTS_DELIVERED);
+    unsigned last=take_frame(425000000);
+    reports_tick(false,425000001,0,0,0,0,0);
+    reports_give_frame(last,rgb);
+    assert(!reports_want_frame() && poll(&p,1,30)==0);
     reports_shutdown();
 }
 
@@ -313,7 +292,7 @@ static void test_loopback(void)
     char first[90], next[90];
     tick(5);
     int client = receive_report(server, first);
-    const char ok[] = "HTTP/1.1 200 OK\r\n\r\n{\"interval\":5,\"live\":1}";
+    const char ok[] = "HTTP/1.1 200 OK\r\n\r\n{\"interval\":5,\"shot_interval\":15}";
     assert(send(client, ok, sizeof ok - 1, 0) == sizeof ok - 1);
     close(client);
     wait_for_result(5, REPORTS_DELIVERED);
@@ -346,7 +325,7 @@ static void test_loopback(void)
     assert(!memcmp(first, next, sizeof first));
     close(client);
     reports_shutdown();
-    test_media(server);
+    test_screenshots(server);
     close(server);
     FILE *f=fopen(reports_test_identity,"wb");
     assert(f && fwrite("bad",1,3,f)==3 && !fclose(f));
@@ -370,10 +349,9 @@ int main(void)
 #else
     reports_tick(true, 90000000, 60, 1080, 1, 0x80003154, 1);
     assert(reports_status() == REPORTS_OFFLINE);
-    reports_media(true,true);
+    reports_screenshots(true);
     reports_tick(true, 170000000, 60, 1080, 1, 0x80003154, 2);
-    int w,h;
-    assert(!reports_want_frame(&w,&h) && !reports_watching());
+    assert(!reports_want_frame());
 #endif
     reports_shutdown();
     assert(reports_status() == REPORTS_OFF);

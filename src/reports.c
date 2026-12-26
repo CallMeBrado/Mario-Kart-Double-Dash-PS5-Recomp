@@ -13,7 +13,6 @@ int reports_status(void)
 #include "reports/wire.h"
 #include "reports/identity.h"
 #include "reports/control.h"
-#include "reports/jpeg_encode.h"
 #include "secure_ws.h"
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -24,8 +23,7 @@ int reports_status(void)
 #include <time.h>
 
 #define SECOND UINT64_C(1000000)
-enum Kind { IDLE, INGEST, POLL, SHOT, LIVE };
-enum { MAX_W=1280, MAX_H=720 };
+enum Kind { IDLE, INGEST, SHOT };
 #ifdef MKDD_REPORTS_LOOPBACK
 extern uint16_t reports_test_port;
 extern char reports_test_identity[512];
@@ -34,18 +32,15 @@ extern char reports_test_identity[512];
 #define IDENTITY "/data/mkdd/report-id.bin"
 #endif
 
-/* A single job owns both buffers from enqueue to release of busy. No
- * frame queue, allocation, compression, file or socket I/O on display. */
+/* A single job owns the screenshot buffer until busy clears. */
 static struct {
     enum Kind kind;
     uint64_t at;
-    unsigned epoch;
     ReportSample sample;
-    int width,height;
     bool ok,trusted,has_control;
     ReportControl control;
 } job;
-static unsigned char frame[MAX_W*MAX_H*3],jpeg[MAX_W*MAX_H*3/2];
+static unsigned char frame[REPORT_SHOT_BYTES];
 static _Atomic bool busy,cancel;
 static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t wake=PTHREAD_COND_INITIALIZER;
@@ -54,16 +49,13 @@ static bool started,queued,closing;
 
 /* State below belongs only to the display thread. */
 static struct {
-    bool shots,live,playing,accepted;
-    uint64_t now,start,next_report,next_shot,next_poll,next_live,live_period,live_until;
-    uint64_t next_live_report;
-    unsigned epoch,sequence;
-    int report_seconds,shot_seconds,live_height;
+    bool shots,accepted;
+    uint64_t start,next_report,next_shot;
+    unsigned sequence;
+    int report_seconds,shot_seconds;
 } schedule;
 static struct {
-    enum Kind kind;
     unsigned ticket;
-    int width,height;
     uint64_t expires;
     bool taken;
 } capture;
@@ -117,7 +109,7 @@ static bool send_all(int fd,const void *buf,size_t n,uint64_t deadline)
 }
 
 /* The optional IPv4 override is for local logs only. It never receives
- * frames or polls and its response cannot change any settings. Only the
+ * screenshots and its response cannot change any settings. Only the
  * loopback test build exercises the dashboard over cleartext. */
 static int plain_post(ReportEndpoint dest,const char *path,const char *type,
                       const void *body,size_t length,char *reply,size_t cap)
@@ -216,37 +208,30 @@ static void post(void)
         delivery_result("identity",errno);
         return;
     }
-    char ids[64],path[256],body[512],reply[2048]={0};
-    report_ids(ids,tokens);
+    char path[256],body[512],reply[2048]={0};
     const char *type="application/json";
     const void *data=body;
     size_t length;
     if (job.kind==INGEST) {
         strcpy(path,"/api/v1/ingest");
         length=report_json(body,sizeof body,job.sample,tokens);
-    } else if (job.kind==POLL) {
-        strcpy(path,"/api/v1/poll");
-        int n=snprintf(body,sizeof body,"{\"project\":\"" REPORT_PROJECT
-            "\",\"install\":\"%.32s\",\"session\":\"%.32s\"}",ids,ids+32);
-        if (n<=0 || n>=(int)sizeof body) return;
-        length=(size_t)n;
     } else {
-        bool live=job.kind==LIVE;
-        int n=snprintf(path,sizeof path,"/api/v1/%s?project=" REPORT_PROJECT
-            "&install=%.32s&session=%.32s&width=%d&height=%d&format=%s",
-            live?"live":"screenshot",ids,ids+32,job.width,job.height,live?"jpeg":"rgb24");
+        char ids[64];
+        report_ids(ids,tokens);
+        int n=snprintf(path,sizeof path,"/api/v1/screenshot?project=" REPORT_PROJECT
+            "&install=%.32s&session=%.32s&width=%d&height=%d&format=rgb24",
+            ids,ids+32,REPORT_SHOT_W,REPORT_SHOT_H);
         if (n<=0 || n>=(int)sizeof path) return;
-        type=live ? "image/jpeg" : "application/octet-stream";
-        data=live ? jpeg : frame;
-        length=live ? pokopia_jpeg_encode(frame,job.width,job.height,55,jpeg,sizeof jpeg)
-                    : (size_t)job.width*job.height*3;
+        type="application/octet-stream";
+        data=frame;
+        length=sizeof frame;
     }
     if (!length || cancel) return;
     int code=send_request(path,type,data,length,reply,sizeof reply);
     if (cancel) return;
     job.ok=code>=200 && code<300;
     if (job.kind==INGEST) delivery_result(job.trusted?"HTTPS":"HTTP",code);
-    if (job.ok && job.trusted) job.has_control=report_controls(&job.control,reply);
+    if (job.kind==INGEST && job.ok && job.trusted) job.has_control=report_controls(&job.control,reply);
 }
 
 static void *worker(void *unused)
@@ -275,8 +260,6 @@ static void enqueue(enum Kind kind)
         }
     }
     job.kind=kind;
-    job.epoch=schedule.epoch;
-    job.at=schedule.now;
     cancel=false;
     busy=true;
     pthread_mutex_lock(&lock);
@@ -285,80 +268,45 @@ static void enqueue(enum Kind kind)
     pthread_mutex_unlock(&lock);
 }
 
-static void expire_live(void)
+static void cancel_shot(void)
 {
-    schedule.live_until=0;
-    if (capture.kind==LIVE) capture.kind=IDLE;
-    if (job.kind==LIVE) cancel=true;
+    capture.ticket=0;
+    if (job.kind==SHOT) cancel=true;
 }
 
-void reports_media(bool shots,bool live)
+void reports_screenshots(bool enabled)
 {
-    if (shots==schedule.shots && live==schedule.live) return;
-    schedule.shots=shots;
-    schedule.live=live;
-    ++schedule.epoch;
-    if (!live) {
-        expire_live();
-        if (job.kind==POLL) cancel=true;
-    }
-    if (!shots) {
-        if (capture.kind==SHOT) capture.kind=IDLE;
-        if (job.kind==SHOT) cancel=true;
-    }
-}
-
-int reports_watching(void)
-{
-    return schedule.playing && schedule.live && schedule.now<schedule.live_until;
+    schedule.shots=enabled;
+    if (!enabled) cancel_shot();
 }
 
 static void finish_job(void)
 {
-    if (!cancel && job.kind==INGEST) {
-        status=job.ok ? REPORTS_DELIVERED : REPORTS_FAILED;
-        schedule.accepted=job.ok && job.trusted;
-        if (!schedule.accepted) expire_live();
-    }
-    if (cancel || !job.trusted || !job.has_control) return;
+    if (cancel || job.kind!=INGEST) return;
+    status=job.ok ? REPORTS_DELIVERED : REPORTS_FAILED;
+    schedule.accepted=job.ok && job.trusted;
+    if (!schedule.accepted || !job.has_control) return;
     ReportControl cfg=job.control;
-    if (job.kind==INGEST) {
-        if ((schedule.live || schedule.shots) && cfg.interval>=5 && cfg.interval<=900) {
-            schedule.report_seconds=cfg.interval;
-            schedule.next_report=job.at+cfg.interval*SECOND;
-        }
-        if (cfg.shot_interval==0 || (cfg.shot_interval>=15 && cfg.shot_interval<=3600))
-            schedule.shot_seconds=cfg.shot_interval;
+    if (schedule.shots && cfg.interval>=5 && cfg.interval<=900) {
+        schedule.report_seconds=cfg.interval;
+        schedule.next_report=job.at+cfg.interval*SECOND;
     }
-    if (!schedule.live || job.kind==SHOT || job.epoch!=schedule.epoch || !schedule.playing) return;
-    if (cfg.live==0) expire_live();
-    if (cfg.live<1 || cfg.live>10 || job.at+20*SECOND<=schedule.now) return;
-    if (!reports_watching()) {
-        schedule.next_live=schedule.now;
-        schedule.next_live_report=schedule.now+3*SECOND;
-    }
-    schedule.live_until=job.at+20*SECOND;
-    // Match the two sizes supported by the asynchronous GL readback.
-    // Never scale a lower requested resolution up to 720p.
-    schedule.live_height=cfg.live_h>0 && cfg.live_h<MAX_H ? 270 : MAX_H;
-    schedule.live_period=cfg.live_fps>=1 ? SECOND/(cfg.live_fps>5 ? 5 : cfg.live_fps)
-                                         : cfg.live*SECOND;
+    if (cfg.shot_interval==0 || (cfg.shot_interval>=15 && cfg.shot_interval<=3600))
+        schedule.shot_seconds=cfg.shot_interval;
 }
 
 static void stop_session(void)
 {
     cancel=true;
-    capture.kind=IDLE;
-    schedule.playing=schedule.accepted=false;
-    schedule.live_until=0;
-    ++schedule.epoch;
+    capture.ticket=0;
+    schedule.accepted=false;
     status=REPORTS_OFF;
 }
 
 void reports_shutdown(void)
 {
     stop_session();
-    reports_media(false,false);
+    schedule.shots=false;
     if (!started) return;
     pthread_mutex_lock(&lock);
     closing=true;
@@ -380,84 +328,55 @@ void reports_tick(bool enabled,uint64_t now_us,unsigned fps,unsigned height,
         status=REPORTS_PENDING;
         schedule.start=now_us;
         schedule.next_report=now_us+5*SECOND;
-        schedule.next_poll=now_us+10*SECOND;
         schedule.next_shot=now_us+10*SECOND;
         schedule.report_seconds=60;
         schedule.shot_seconds=300;
     }
-    schedule.now=now_us;
-    if (schedule.playing && boot_status!=2) {
-        ++schedule.epoch;
-        expire_live();
-        capture.kind=IDLE;
-        if (job.kind!=INGEST) cancel=true;
-    }
-    schedule.playing=boot_status==2;
-    if (schedule.live_until && now_us>=schedule.live_until) expire_live();
-    if (capture.kind!=IDLE && now_us>=capture.expires) capture.kind=IDLE;
-    if (busy || capture.kind!=IDLE) return;
+    if (boot_status!=2) cancel_shot();
+    if (capture.ticket && now_us>=capture.expires) capture.ticket=0;
+    if (busy || capture.ticket) return;
     if (job.kind!=IDLE) {
         finish_job();
         job.kind=IDLE;
     }
-    if (now_us>=schedule.next_report || (reports_watching() && now_us>=schedule.next_live_report)) {
+    if (now_us>=schedule.next_report) {
         schedule.next_report=now_us+schedule.report_seconds*SECOND;
-        schedule.next_live_report=now_us+3*SECOND;
-        schedule.next_poll=now_us+5*SECOND;
+        job.at=now_us;
         job.sample=(ReportSample){(unsigned)((now_us-schedule.start)/SECOND),
                                  fps,height,pad_mask,pc,boot_status};
         status=REPORTS_PENDING;
         enqueue(INGEST);
         return;
     }
-    if (!schedule.playing || !schedule.accepted) return;
-    if (schedule.shots && schedule.shot_seconds && now_us>=schedule.next_shot) {
-        schedule.next_shot=now_us+schedule.shot_seconds*SECOND;
-        capture.kind=SHOT;
-        capture.width=480;
-        capture.height=270;
-    } else if (reports_watching() && now_us>=schedule.next_live) {
-        schedule.next_live=now_us+schedule.live_period;
-        capture.kind=LIVE;
-        capture.height=schedule.live_height;
-        capture.width=(capture.height*16/9)&~1;
-    } else {
-        if (schedule.live && !reports_watching() && now_us>=schedule.next_poll) {
-            schedule.next_poll=now_us+5*SECOND;
-            enqueue(POLL);
-        }
-        return;
-    }
+    if (boot_status!=2 || !schedule.accepted || !schedule.shots ||
+        !schedule.shot_seconds || now_us<schedule.next_shot) return;
+    schedule.next_shot=now_us+schedule.shot_seconds*SECOND;
     capture.expires=now_us+2*SECOND;
     capture.taken=false;
     if (!++schedule.sequence) ++schedule.sequence;
     capture.ticket=schedule.sequence;
 }
 
-unsigned reports_want_frame(int *width,int *height)
+unsigned reports_want_frame(void)
 {
-    if (!width || !height || !capture.kind || capture.taken) return 0;
+    if (!capture.ticket || capture.taken) return 0;
     capture.taken=true;
-    *width=capture.width;
-    *height=capture.height;
     return capture.ticket;
 }
 
 void reports_drop_frame(unsigned ticket)
 {
-    if (capture.ticket==ticket) capture.kind=IDLE;
+    if (capture.ticket==ticket) capture.ticket=0;
 }
 
 void reports_give_frame(unsigned ticket,const unsigned char *rgb)
 {
-    if (!capture.kind || ticket!=capture.ticket || !capture.taken) return;
+    if (!ticket || ticket!=capture.ticket || !capture.taken) return;
     if (rgb) {
-        job.width=capture.width;
-        job.height=capture.height;
-        memcpy(frame,rgb,(size_t)capture.width*capture.height*3);
-        enqueue(capture.kind);
+        memcpy(frame,rgb,sizeof frame);
+        enqueue(SHOT);
     }
-    capture.kind=IDLE;
+    capture.ticket=0;
 }
 
 #else
@@ -470,10 +389,9 @@ void reports_tick(bool enabled,uint64_t now_us,unsigned fps,unsigned height,
 }
 
 void reports_shutdown(void) { status=REPORTS_OFF; }
-void reports_media(bool shots,bool live) { (void)shots; (void)live; }
-unsigned reports_want_frame(int *width,int *height) { (void)width; (void)height; return 0; }
+void reports_screenshots(bool enabled) { (void)enabled; }
+unsigned reports_want_frame(void) { return 0; }
 void reports_drop_frame(unsigned ticket) { (void)ticket; }
 void reports_give_frame(unsigned ticket,const unsigned char *rgb) { (void)ticket; (void)rgb; }
-int reports_watching(void) { return 0; }
 
 #endif

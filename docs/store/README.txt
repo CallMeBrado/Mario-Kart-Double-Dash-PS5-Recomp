@@ -56,9 +56,8 @@ Network and privacy
 -------------------
 Performance reports are on by default. They include a persistent random
 installation identifier, boot state, frame rate, render resolution and
-controller count. Game screenshots and Live View are separate options
-that start off. Live View permits a maintainer to request a video feed
-of the game without a badge on the play screen. Check System for status.
+controller count. Periodic game screenshots start off. If enabled in
+System, they share a 480 x 270 game image with the maintainer.
 Disable Send anonymous logs in System to stop all reporting. To start
 with reports off, set anonymous_logs = 0 in /data/mkdd/port-settings.ini
 before launch. Updates retain existing preferences.

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "gl_display.h"
+#include "reports.h"
 #include <glad/gl.h>
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
@@ -590,7 +591,7 @@ int gl_display_request_game(int width,int height)
 {
     GameReadback *r=&g.readback;
     if (!g.ready || !g.game || !g.scene || r->fence ||
-        !((width==480 && height==270) || (width==1280 && height==720)) ||
+        width!=REPORT_SHOT_W || height!=REPORT_SHOT_H ||
         !glFenceSync || !glClientWaitSync || !glDeleteSync || !glMapBufferRange ||
         !glUnmapBuffer || !glFlush || !glGenRenderbuffers || !glBindRenderbuffer ||
         !glRenderbufferStorage || !glFramebufferRenderbuffer || !glDeleteRenderbuffers ||

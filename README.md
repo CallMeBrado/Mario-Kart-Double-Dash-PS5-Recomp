@@ -1,6 +1,6 @@
 # Mario Kart: Double Dash!! for PS5
 
-[**Download v1.0.0 for PS5**](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.0.0/PPSA94042-1.0.0.zip) · [Release notes](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/tag/v1.0.0) · [SHA-256 checksum](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.0.0/SHA256SUMS)
+[**Download v1.0.1 for PS5**](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.0.1/PPSA94042-1.0.1.zip) · [Release notes](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/tag/v1.0.1) · [SHA-256 checksum](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.0.1/SHA256SUMS)
 
 Race with up to four players on one PS5, share a kart in co-op, or host an
 eight-player Grand Prix online. This unofficial native port adds widescreen
@@ -23,7 +23,7 @@ to open it at full size.
 
 ## Install and play
 
-1. Extract [`PPSA94042-1.0.0.zip`](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.0.0/PPSA94042-1.0.0.zip) into
+1. Extract [`PPSA94042-1.0.1.zip`](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.0.1/PPSA94042-1.0.1.zip) into
    `/data/homebrew/` so the executable is at `/data/homebrew/PPSA94042/eboot.bin`.
    Check that another title isn't already using this ID.
 2. Run ShadowMountPlus and launch the game as the registered PS5 user who
@@ -76,9 +76,8 @@ Close the game before switching users. If migrating a shared save, launch
 first as the user who should inherit it.
 
 Performance reports start on and use a persistent random installation ID.
-**Game screenshots and Live View start off.** If enabled, Live View lets
-the maintainer request a stream of the game without an on-screen badge.
-Check **System** for its status and to change sharing preferences. To
+**Game screenshots start off.** Enabling them shares periodic 480 × 270
+game images with the maintainer. Review sharing preferences in **System**. To
 disable reports before first launch, set `anonymous_logs = 0` in
 `/data/mkdd/port-settings.ini`. [Reporting details](docs/reports.md)
 
@@ -88,7 +87,7 @@ for progression, rankings and moderation. [Online play and data](docs/online.md)
 
 ## Build from source
 
-Players can use the [release ZIP](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.0.0/PPSA94042-1.0.0.zip) directly.
+Players can use the [release ZIP](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.0.1/PPSA94042-1.0.1.zip) directly.
 To build the port, follow [Rebuild and verify](#rebuild-and-verify) with your
 own disc. Disc images, generated game code, compiled binaries, raw captures,
 logs and saves stay outside version control.
@@ -214,9 +213,9 @@ If the game fails to start, check the following files under `/data/mkdd/`. The l
 | `profiles/<user>/memcard_a.raw` | The launch user's virtual memory card. A validated card is backed up at the next launch |
 | `memcard_a.raw` | Original shared card from earlier versions, preserved after one-time import |
 
-**Send anonymous logs** defaults to On for performance data. **Game screenshots**
-and **Live View** are separate opt-in features. Hold the touchpad and press L1
-for **System**. Turning logs off stops all three. Saved choices persist across
+**Send anonymous logs** defaults to On for performance data. To opt in to
+**Game screenshots**, hold the touchpad and press L1 for **System**.
+Turning logs off also stops screenshots. Saved choices persist across
 updates. See the [reporting guide](docs/reports.md) for details.
 
 ## What works on the PC

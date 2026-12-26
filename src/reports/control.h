@@ -5,7 +5,7 @@
 
 /* The collector returns a flat JSON object. Parse only unsigned timing
  * fields. Strings (including escaped notices) cannot authorize a frame. */
-typedef struct { int interval, shot_interval, live, live_fps, live_h; } ReportControl;
+typedef struct { int interval, shot_interval; } ReportControl;
 
 static inline const char *report_space(const char *p)
 {
@@ -30,7 +30,7 @@ static inline const char *report_string(const char *p)
 
 static inline bool report_controls(ReportControl *control, const char *text)
 {
-    ReportControl cfg = {-1,-1,-1,-1,-1};
+    ReportControl cfg = {-1,-1};
     const char *p = report_space(text);
     if (*p != '{') return false;
     p = report_space(p + 1);
@@ -46,9 +46,6 @@ static inline bool report_controls(ReportControl *control, const char *text)
 #define FIELD(f) if (size == sizeof(#f) + 1 && !memcmp(key + 1,#f,sizeof(#f)-1)) value=&cfg.f
         FIELD(interval);
         FIELD(shot_interval);
-        FIELD(live);
-        FIELD(live_fps);
-        FIELD(live_h);
 #undef FIELD
         if (*p >= '0' && *p <= '9') {
             if (*p == '0' && p[1] >= '0' && p[1] <= '9') return false;

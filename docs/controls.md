@@ -63,8 +63,8 @@ For softer edges at 1440p, try Low anti-aliasing first. If the image looks too s
 
 **System** controls the FPS counter, debug panel and [game reports](reports.md).
 The FPS counter and anonymous performance logs default to On.
-Debug info, screenshots and Live View start off. Turning off anonymous logs stops both image features
-and stays off across updates. Live View streams silently, with no on-screen badge; the System tab shows its status.
+Debug info and periodic game screenshots start off. Turning off anonymous
+logs also stops screenshot uploads. Settings persist across updates.
 The menu consumes player one's input while open. The game continues to run
 and players two through four retain control. Press Options first to pause
 an offline race.
