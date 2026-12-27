@@ -26,7 +26,7 @@ unsigned guest_texture_pack(const char *dir, int enabled) {
 int guest_boot(const char *image, const char *dir, int height, int widescreen, int32_t user) {
     assert(user==1);
     (void)dir;
-    assert(setup_valid_disc(image) && height==448 && widescreen);
+    assert(setup_valid_disc(image) && height==1440 && widescreen);
     starts++;
     return 0;
 }
@@ -90,6 +90,24 @@ void close_pack_menu(void) {
     tap(0x2000);
     tap(0x2000);
     assert(screen[0]==0xffabcdef);
+}
+/* The first start asks for a resolution. A button still held from setup
+ * does not answer. */
+int choose_resolution(void) {
+    step(0x4000);
+    step(0x4000);
+    assert(app_launch_ready() && !starts && screen[0]==0xff101e3b);
+    step(0);
+    FILE *out=fopen("build/preview/resolution.bgra","wb");
+    if (out) {
+        fwrite(screen,1,sizeof screen,out);
+        fclose(out);
+    }
+    tap(0x40);
+    tap(0x10);
+    assert(!starts);
+    tap(0x4000);
+    return (int)starts;
 }
 int boot_tick(void) {
     step(0);

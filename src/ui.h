@@ -25,6 +25,7 @@ typedef struct {
     char notice[128];          /* shown while not empty */
     const ReportUpdate *update; /* NULL until the app has one */
     int updates_page, scroll, check_update;
+    int choose_resolution, choice; /* asked once, before the game starts */
 } Ui;
 
 typedef struct {
@@ -48,6 +49,11 @@ static inline float ui_rendered_fps(const UiStats *stats)
 /* The caller owns ini_path for the lifetime of ui. NULL keeps changes in memory. */
 void ui_init(Ui *ui, const char *ini_path);
 void ui_pack_installed(Ui *ui);
+/* Render heights offered before the first start. The second is preselected. */
+static const int resolution_choices[] = {2160, 1440, 1080, 448};
+enum { RESOLUTION_CHOICES = 4, RECOMMENDED_HEIGHT = 1440 };
+/* Returns 0 once a resolution is chosen and saved. */
+int ui_choose_resolution(Ui *ui, uint32_t buttons, uint64_t now_us);
 /* Poll with raw DualSense bits. A nonzero return consumes the pad for this tick. */
 int ui_input(Ui *ui, uint32_t buttons, uint64_t now_us);
 

@@ -39,7 +39,7 @@ def test(root):
         data = root / "data"
         data.mkdir()
         (data / "port-settings.ini").write_text(
-            "render_height = 448\nframe_cap = 60\nfps_counter = 0\nanonymous_logs = 0\n")
+            "render_height = 448\nresolution_chosen = 1\nframe_cap = 60\nfps_counter = 0\nanonymous_logs = 0\n")
         return data
 
     # Produce a legacy fixture using a real game save in an isolated directory.

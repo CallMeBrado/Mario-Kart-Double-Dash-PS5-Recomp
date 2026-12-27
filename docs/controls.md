@@ -6,6 +6,8 @@ Hold the first controller's touchpad for one second to open **Port settings**. U
 
 **Graphics** offers a 30, 60 or 120 fps cap and native 448p, 720p, 900p, 1080p, 1296p, 1440p or 2160p rendering. New settings start at native 448p and 60 fps.
 
+Versions after 1.0.3 ask for a resolution before the first start: 2160p, 1440p (recommended), 1080p or 448p. Select with Up and Down, then press Cross. The choice applies right away. The console's output size follows at the next start, so 2160p is shown at 1440p until then. Players who update are asked once if they still use 448p.
+
 Use R1 to cycle through Graphics, Picture, Play, Audio, View, Controls and
 System. L1 goes in reverse. Press Square to reset an adjustment.
 

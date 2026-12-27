@@ -67,12 +67,14 @@ void ui_init(Ui *ui, const char *ini_path)
                .picture = {100,100,100}, .anisotropy = 1, .max_anisotropy = 1, .interpolation = 1,
                .volume = 100, .dead_zone = 15, .sensitivity = 100,
                .tune={.right_dead=15,.trigger=234,.music=100,.engine=100,.effects=100,
-                      .fov=100,.distance=100,.hud_scale=100,.hud_x=50,.hud_y=50}};
+                      .fov=100,.distance=100,.hud_scale=100,.hud_x=50,.hud_y=50},
+               .choose_resolution = 1, .choice = 1};
     Tuning *t=&ui->tune;
     memcpy(t->keys,default_keys,BIND_COUNT);
     if (!ini_path) return;
     FILE *file = fopen(ini_path, "r");
     if (!file) return;
+    int chosen = 0;
     char line[160];
     while (fgets(line, sizeof line, file)) {
         /* A malformed saved reporting preference must not enable uploads. */
@@ -125,8 +127,11 @@ void ui_init(Ui *ui, const char *ini_path)
         if (!strcmp(key, "debug_info")) ui->show_debug = n;
         if (!strcmp(key, "anonymous_logs")) ui->anonymous_logs = n;
         if (!strcmp(key, "notifications")) ui->notifications = n;
+        if (!strcmp(key, "resolution_chosen")) chosen = n;
     }
     fclose(file);
+    /* Earlier versions started at 448p without asking. */
+    ui->choose_resolution = !chosen && ui->render_height == 448;
     unsigned used=0;
     for (int i=0;i<BIND_COUNT;i++) {
         if (used&(1u<<t->keys[i])) {memcpy(t->keys,default_keys,BIND_COUNT); break;}
@@ -151,12 +156,12 @@ static int save_settings(const Ui *ui)
         "# anonymous_logs: 1 sends anonymous performance data, screenshots and Live View, 0 sends nothing.\n"
         "anonymous_logs = %d\n"
         "# notifications: 1 shows messages from the maintainer and new versions outside online play.\n"
-        "notifications = %d\nhd_textures = %d\n",
+        "notifications = %d\nhd_textures = %d\nresolution_chosen = %d\n",
         ui->target_fps, ui->render_height, ui->widescreen, ui->anti_aliasing, ui->sharpness,
         ui->show_fps, ui->show_debug, ui->anisotropy, ui->interpolation,
         ui->picture.brightness, ui->picture.contrast, ui->picture.saturation,
         ui->volume, ui->dead_zone, ui->sensitivity, ui->anonymous_logs,
-        ui->notifications, ui->hd_textures);
+        ui->notifications, ui->hd_textures, !ui->choose_resolution);
     const Tuning *t=&ui->tune;
     if (fprintf(file,"music = %d\nengine = %d\neffects = %d\nright_dead = %d\ntrigger = %d\nswap_sticks = %d\n"
                      "camera_fov = %d\ncamera_distance = %d\nhud_scale = %d\nhud_x = %d\nhud_y = %d\n",
@@ -177,6 +182,30 @@ void ui_pack_installed(Ui *ui)
 {
     ui->pack_installed = ui->pack_changed = ui->hd_textures = 1;
     ui->save_failed = !save_settings(ui);
+}
+
+int ui_choose_resolution(Ui *ui, uint32_t buttons, uint64_t now_us)
+{
+    uint32_t pressed = buttons & ~ui->previous;
+    ui->previous = buttons;
+    if (ui->wait_release) {
+        if (buttons) return 1;
+        ui->wait_release = 0;
+    }
+    if (pressed & PAD_CROSS) {
+        ui->render_height = resolution_choices[ui->choice];
+        ui->choose_resolution = 0;
+        ui->save_failed = !save_settings(ui);
+        return 0;
+    }
+    if (buttons & (PAD_UP | PAD_DOWN)) {
+        int fresh = (pressed & (PAD_UP | PAD_DOWN)) != 0;
+        if (fresh || now_us >= ui->repeat_us) {
+            ui->choice = (ui->choice + RESOLUTION_CHOICES + ((buttons & PAD_UP) ? -1 : 1)) % RESOLUTION_CHOICES;
+            ui->repeat_us = now_us + (fresh ? 380000 : 90000);
+        }
+    }
+    return 1;
 }
 
 static int cycle(int value, int step, const int *values, int count)

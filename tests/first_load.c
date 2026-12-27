@@ -117,7 +117,7 @@ int main(int argc, char **argv) {
     // Give each smoke run an explicit configuration. Never touch PS5 settings.
     FILE *settings=fopen("build/preview/port-settings.ini","w");
     assert(settings);
-    fprintf(settings,"frame_cap = %u\nrender_height = %u\ndebug_info = 1\n",hz,height);
+    fprintf(settings,"frame_cap = %u\nrender_height = %u\nresolution_chosen = 1\ndebug_info = 1\n",hz,height);
     assert(fclose(settings)==0);
     AppPad pads[4]={{0,128,128,128,128,0,0,1}};
     for (unsigned i=1;i<ports;++i) pads[i]=pads[0];

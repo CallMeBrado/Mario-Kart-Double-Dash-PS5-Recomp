@@ -29,7 +29,7 @@ static struct {
     int32_t save_user;
     const char *failure;
     bool booted, blocked, first_frame, previews;
-    bool test_start, setup_active, pack_setup;
+    bool test_start, setup_active, pack_setup, choosing;
     uint64_t test_time, capture_poll;
     uint64_t readback_start;
     unsigned ticket;
@@ -191,11 +191,14 @@ void app_save_user(int32_t user) {
 
 int app_target_fps(void) { return app.ui.target_fps; }
 int app_launch_ready(void) {
-    return app.stage==RUNNING || app.stage==FAILED || app.setup_active || app.pack_setup;
+    return app.stage==RUNNING || app.stage==FAILED || app.setup_active || app.pack_setup || app.choosing;
 }
 #ifdef MKDD_OPENGL
 /* The one-shot test height is never persisted to port-settings.ini. */
-void app_test_height(int height) { app.stats.active_height=height; }
+void app_test_height(int height) {
+    app.stats.active_height=height;
+    app.ui.choose_resolution=0;
+}
 #endif
 
 static const char *status(void) {
@@ -515,6 +518,23 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
         setup_stop();
         app.setup_active=false;
         begin_game();
+    }
+    // The game reads its resolution once, when it starts. One-shot tests
+    // have nobody to ask.
+    if (app.stage==LOADING && !app.booted && app.ui.choose_resolution && !app.test_start && !app.menu.active) {
+        unsigned held=buttons;
+        if (pads[0].connected && !(held&0xf0)) {
+            if (pads[0].ly<64) held|=0x10;
+            else if (pads[0].ly>192) held|=0x40;
+        }
+        if (!app.choosing) app.ui.wait_release=1;
+        app.choosing=ui_choose_resolution(&app.ui,held,now)!=0;
+        if (app.choosing) {
+            resolution_draw(dst,stride,app.ui.choice);
+            return;
+        }
+        app.stats.active_height=app.ui.render_height;
+        record("Resolution chosen");
     }
     int consume = 0;
 #ifdef MKDD_GUEST

@@ -185,7 +185,10 @@ def test(directory, iso):
         result = poll()
         assert result.complete and result.received == result.total == iso.stat().st_size
         assert c.c_uint.in_dll(server, "test_syncs").value == synced + 1
+        assert server.choose_resolution() == 1
         assert server.boot_tick() == 1 and server.boot_tick() == 1
+        saved = (directory/"port-settings.ini").read_text()
+        assert "render_height = 1440" in saved and "resolution_chosen = 1" in saved
         server.app_shutdown()
         assert digest(image) == digest(iso) and not part.exists()
         temp.write_bytes(b"cut off")

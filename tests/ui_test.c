@@ -494,6 +494,38 @@ static void test_updates(void)
     assert(!ui.open);
 }
 
+/* Asked once. Players from earlier versions who left 448p are not asked. */
+static void test_choice(const char *path)
+{
+    static const struct { const char *text; int ask, height; } saved[] = {
+        {NULL, 1, 448}, {"render_height = 448\n", 1, 448}, {"frame_cap = 120\n", 1, 448},
+        {"render_height = 2160\n", 0, 2160}, {"render_height = 448\nresolution_chosen = 1\n", 0, 448},
+        {"resolution_chosen = 1\nrender_height = 448\n", 0, 448}, {"resolution_chosen = 2\n", 1, 448},
+    };
+    Ui ui;
+    for (unsigned i = 0; i < sizeof saved / sizeof saved[0]; ++i) {
+        remove(path);
+        FILE *file = saved[i].text ? fopen(path, "w") : NULL;
+        if (file) assert(fputs(saved[i].text, file) >= 0 && !fclose(file));
+        ui_init(&ui, path);
+        assert(ui.choose_resolution == saved[i].ask && ui.render_height == saved[i].height);
+    }
+    for (int i = 0; i < RESOLUTION_CHOICES; ++i) {
+        assert(!remove(path));
+        ui_init(&ui, path);
+        assert(resolution_choices[ui.choice] == RECOMMENDED_HEIGHT);
+        ui.wait_release = 1;
+        assert(ui_choose_resolution(&ui, CROSS, us) && ui_choose_resolution(&ui, 0, us));
+        assert(ui_choose_resolution(&ui, CIRCLE | TOUCH | SQUARE, us) && ui.choose_resolution);
+        for (int n = 0; n < i; ++n)
+            assert(ui_choose_resolution(&ui, DOWN, ++us) && ui_choose_resolution(&ui, 0, ++us));
+        const int height = resolution_choices[(1 + i) % RESOLUTION_CHOICES];
+        assert(!ui_choose_resolution(&ui, CROSS, ++us) && ui.render_height == height && !ui.save_failed);
+        ui_init(&ui, path);
+        assert(!ui.choose_resolution && ui.render_height == height && ui.target_fps == 60 && ui.anonymous_logs);
+    }
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2) {
@@ -547,6 +579,8 @@ int main(int argc, char **argv)
     ui_init(&ui,argv[1]);
     assert(ui.render_height==2160 && ui.target_fps==60 && ui.anti_aliasing==2 && ui.anisotropy==16);
     assert(!ui.anonymous_logs);
+    assert(remove(argv[1]) == 0);
+    test_choice(argv[1]);
     assert(remove(argv[1]) == 0);
     test_label_reuse();
     test_draw();

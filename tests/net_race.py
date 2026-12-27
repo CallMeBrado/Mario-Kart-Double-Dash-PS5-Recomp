@@ -65,7 +65,7 @@ def test(root, peer, racers, count, ticks, drop, mode, private):
             data = root / name
             data.mkdir()
             (data / "port-settings.ini").write_text(
-                "render_height = 448\nframe_cap = 60\nfps_counter = 0\nanonymous_logs = 0\n")
+                "render_height = 448\nresolution_chosen = 1\nframe_cap = 60\nfps_counter = 0\nanonymous_logs = 0\n")
             (data / "online-server.txt").write_text(f"{host} {port} {name}\n")
             cmd = [exe, game, name, "1" if peer else "0", str(racers), str(ticks), str(int(drop)), str(mode)]
             if private:

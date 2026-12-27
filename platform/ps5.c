@@ -509,7 +509,10 @@ int main(void)
     if (remove(DATA_DIR "/software.once")!=0) {
         /* The native driver's optional disk cache does synchronous file
          * I/O on first draw. Prime GX programs in memory during boot. */
-        hz=gl_display_init(test_height ? test_height : saved.render_height,saved.target_fps,record);
+        /* The output size is fixed before the player can be asked. The next
+         * start matches the output to the resolution they picked. */
+        hz=gl_display_init(test_height ? test_height : saved.choose_resolution ? RECOMMENDED_HEIGHT :
+                           saved.render_height,saved.target_fps,record);
     }
 #endif
     if (!hz) {

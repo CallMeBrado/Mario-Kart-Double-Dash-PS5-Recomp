@@ -30,3 +30,5 @@ int setup_start_pack(const char *data_dir);
 void setup_poll(SetupStatus *out);
 void setup_stop(void);
 void setup_draw(uint32_t *dst, int stride, const SetupStatus *status);
+/* The first-start question, in the same style. */
+void resolution_draw(uint32_t *dst, int stride, int selected);

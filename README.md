@@ -62,7 +62,8 @@ for engine class, item rules and CPU opponents.
 
 - **Widescreen** is on by default. Races show extra scenery on both sides.
   Menus and movies keep their original 4:3 framing.
-- **Resolution and frame rate** start at 448p and 60 fps. For 4K on a 120 Hz
+- **Resolution and frame rate** start at 448p and 60 fps. Versions after 1.0.3
+  ask for a resolution on the first start. For 4K on a 120 Hz
   display, choose **Graphics → Render resolution → 2160p** and the **120 fps**
   cap. Leave **Picture → Frame interpolation** on and restart. Interpolation
   adds intermediate race views while the simulation stays near 60 Hz.
