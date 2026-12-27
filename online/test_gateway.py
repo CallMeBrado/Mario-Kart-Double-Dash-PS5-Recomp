@@ -2,7 +2,12 @@
 """Loopback tests. Run python -B online/test_gateway.py after installing requirements."""
 import asyncio
 import hashlib
+import json
+import os
 import sqlite3
+import sys
+import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -11,7 +16,33 @@ from websockets.exceptions import ConnectionClosed, InvalidStatus
 
 from gateway import gateway
 from server import Relay
-from review import MANIFEST, Store
+from activity import Activity, DAY, KEEP_DAYS
+from review import MANIFEST, Store, control_socket
+
+
+class HistoryTest(unittest.IsolatedAsyncioTestCase):
+    async def test_retention_pagination_and_restart(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp,"history")
+            async with Activity(path) as log:
+                with patch("activity.time.time",return_value=time.time()-(KEEP_DAYS+1)*DAY):
+                    log.start().finish("Disconnected")
+                for _ in range(32):
+                    log.start("Player count").finish("Served")
+                page=await log.snapshot({"history":True})
+                self.assertEqual(page["attempts"],32)
+                self.assertTrue(page["more"])
+                before=page["entries"][-1][0]
+                log.start("Join").finish("Joined","VS race")
+            async with Activity(path) as log:
+                page=await log.snapshot({"history":True,"before":before})
+                self.assertFalse(page["more"])
+                self.assertEqual(len(page["entries"]),7)
+                self.assertEqual(page["joins"],1)
+                self.assertEqual(page["attempts"],33)
+                for bad in ({"before":-1},{"before":2**64},{"scope":"bad"},{"scope":[]}):
+                    with self.assertRaises(ValueError):
+                        await log.snapshot(bad)
 
 
 class GatewayTest(unittest.IsolatedAsyncioTestCase):
@@ -79,6 +110,49 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
         await one.close()
         await pending.close()
         await self.count_online(1)
+
+    async def test_activity(self):
+        self.relay.store=Store(self.db)
+        await self.count_online(0)
+        stats=await self.open()
+        await stats.send(f"MY_STATS {12:032x}\n")
+        await asyncio.wait_for(stats.recv(),2)
+        rejected=await self.private(44," JOIN 87654321")
+        await self.read(rejected,b"ERROR CODE")
+        ws=await self.private(45," HOST")
+        await self.read(ws,b"ROOM ")
+        await self.read(ws,b"STATE 2 ")
+        await ws.send("VOTE 1\n")
+        self.assertEqual(self.relay.live_counts(),
+                         dict(players=1,lobbies=1,races=0,trials=0,battles=0))
+        log=self.relay.activity
+        summary=await log.snapshot({})
+        self.assertNotIn("entries",summary)
+        self.assertEqual((summary["attempts"],summary["joins"],summary["rejected"]),(4,2,1))
+        page=await log.snapshot({"history":True})
+        self.assertEqual([row[2:] for row in page["entries"]],
+                         [("Join","Joined","VS race"),("Join","Rejected","CODE"),
+                          ("Stats","Served",""),("Player count","Served","HTTP")])
+        for token in ("87654321",f"{45:032x}",MANIFEST,"Test Player"):
+            self.assertNotIn(token,json.dumps(page))
+        for scope,n in (("checks",1),("joins",2),("rejected",1)):
+            page=await log.snapshot({"history":True,"scope":scope})
+            self.assertEqual(len(page["entries"]),n)
+        if hasattr(asyncio,"start_unix_server"):
+            with tempfile.TemporaryDirectory() as tmp:
+                path=os.path.join(tmp,"activity.sock")
+                if sys.platform=="linux":
+                    # Linux abstract namespace also works on WSL mounts
+                    # without filesystem socket support. No inode to chmod.
+                    path="\0kart-test-"+os.path.basename(tmp)
+                    self.enterContext(patch("review.os.chmod"))
+                async with control_socket(self.relay,path):
+                    reader,writer=await asyncio.open_unix_connection(path)
+                    writer.write(b'{"action":"activity","history":true}\n')
+                    answer=json.loads(await asyncio.wait_for(reader.readline(),2))
+                    writer.close()
+                    await writer.wait_closed()
+                    self.assertEqual((answer["players"],answer["lobbies"],len(answer["entries"])),(1,1,4))
 
     async def test_my_stats(self):
         self.relay.store = Store(self.db)
@@ -196,6 +270,8 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data,replay)
         await trial.send("READY\n")
         await self.read(trial,b"GO\n")
+        self.assertEqual(self.relay.live_counts()["trials"],1)
+        self.assertEqual(self.relay.live_counts()["races"],0)
         await trial.send("ENDRUN 12 1 70000 0 0 7 1 "+"0001"*12+"\n")
         await self.read(trial,b"ERROR TRIAL_INVALID\n")
         report=self.relay.store.summaries()[0]
@@ -221,6 +297,9 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(InvalidStatus) as error:
                 await self.open()
             self.assertEqual(error.exception.response.status_code, 503)
+        page=await self.relay.activity.snapshot({"history":True})
+        self.assertEqual([r[2:] for r in page["entries"]],
+                         [("Handshake","Rejected","HTTP 503"),("Handshake","Rejected","HTTP 403")])
 
     async def test_mixed_match(self):
         # Both transports use the same Relay object and race database.
@@ -265,10 +344,13 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
         await two.send(self.hello(2) + "VOTE 1\nREADY\n")
         await self.read(one, b"STATE 2 ")
         await self.read(one, b"STATE 3 ")
+        self.assertEqual(self.relay.live_counts()["races"],0)
         await one.send(b"READY\n")
         await self.read(one, b"STATE 4 ")
+        self.assertEqual(self.relay.live_counts()["races"],1)
         await two.close()
         await self.read(one, b"BOT 0 1\n")
+        self.assertEqual(self.relay.live_counts(),dict(players=1,lobbies=0,races=1,trials=0,battles=0))
         await self.read(one, b"STATE 4 ")
         await one.send(b"PAD 0 1\n")
         await self.read(one, b"FRAME 0 1 0\n")
@@ -310,6 +392,10 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(state[-1], b"7")
                 if i == 3:
                     self.assertEqual(state[6], arenas[0])
+        for ws in peers:
+            await ws.send(b"READY\n")
+        await self.read(peers[0],b"STATE 4 ")
+        self.assertEqual(self.relay.live_counts(),dict(players=4,lobbies=0,races=0,battles=1,trials=0))
 
     async def test_heartbeat_and_errors(self):
         ws = await self.open()

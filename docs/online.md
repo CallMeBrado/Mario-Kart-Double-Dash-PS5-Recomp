@@ -467,6 +467,32 @@ it creates a new identity on the next visit. The relay stores a digest of
 the key and cumulative XP in `build/online-server/profiles.sqlite3` by default.
 Moving to a new host requires moving that database with both services stopped.
 
+## Matchmaking activity in Player Logs
+
+Sign in to [Player Logs](https://logs.callmebrado.xyz/) and select
+**mkdd-ps5**. The **Matchmaking** panel refreshes every five seconds while
+the tab is visible. **Players online** uses the same count as the game.
+It includes people in rooms from voting through results. It excludes CPU
+seats, disconnected players and people checking the menu. **Reporting now**
+is a separate count from game reports and can include offline play.
+
+Each race in progress counts once, including an active Grand Prix round.
+Battles, time trials and voting lobbies have their own counts. Loading and
+results do not count as races. If the relay is unreachable, the panel
+shows dashes and retries.
+
+Open **Connection log** for local timestamps, request types, outcomes and
+rejection reasons. A join attempt is a request to enter a room or trial.
+Retries count separately. All requests also includes rejected WebSocket
+handshakes, profile and leaderboard lookups, presence and player-count
+checks. Health checks and traffic stopped before reaching the gateway are
+outside this log.
+
+The relay stores this history separately from performance reports, even
+when reporting is off. The newest one million entries are available for
+up to 30 days. The log contains no IP addresses, player names, identifiers,
+room codes or message bodies. The 24-hour totals cover retained entries only.
+
 ## Integrity checks and race review
 
 Before joining a secure race, the port reads the game executable and

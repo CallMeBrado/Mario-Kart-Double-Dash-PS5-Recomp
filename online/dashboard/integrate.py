@@ -37,6 +37,23 @@ def prepare(root):
     replace(static/"index.html",'  $("page-title").textContent = project;',
             '''  $("page-title").textContent = project;
   $("kart-review").style.display = project === "mkdd-ps5" ? "inline-flex" : "none";''')
+    replace(static/"index.html",'  $("kart-review").style.display = project === "mkdd-ps5" ? "inline-flex" : "none";',
+            '''  $("kart-review").style.display = project === "mkdd-ps5" ? "inline-flex" : "none";
+  kartActivity.show(project === "mkdd-ps5");''')
+    replace(static/"index.html",'["Online now", s.online,',
+            '[project === "mkdd-ps5" ? "Reporting now" : "Online now", s.online,')
+    index = static/"index.html"
+    text = index.read_text(encoding="utf-8")
+    start, end = "<!-- kart-activity -->", "<!-- /kart-activity -->"
+    anchor = '  <div class="kpis" id="tiles"></div>'
+    if start in text or end in text:
+        if text.count(start)!=1 or text.count(end)!=1 or text.index(start)>text.index(end):
+            raise ValueError("Review the existing activity panel before updating")
+        text = text[:text.index(start)]+text[text.index(end)+len(end):].removeprefix("\n")
+    if text.count(anchor)!=1:
+        raise ValueError("Review Player Logs summary layout before updating")
+    panel = (here/"activity.html").read_text(encoding="utf-8")
+    index.write_text(text.replace(anchor,start+"\n"+panel.rstrip()+"\n"+end+"\n"+anchor),encoding="utf-8")
     replace(root/"compose.yaml","      - ./data:/data","      - ./data:/data\n      - kart_control:/control:ro")
     compose = root/"compose.yaml"
     text = compose.read_text(encoding="utf-8")

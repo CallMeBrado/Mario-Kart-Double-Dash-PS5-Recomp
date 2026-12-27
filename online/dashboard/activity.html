@@ -1,0 +1,151 @@
+<style>
+#kart-activity { margin-bottom:20px; background:var(--surface); border:1px solid var(--line2); border-radius:var(--radius); overflow:hidden }
+#kart-activity [hidden],#kart-activity[hidden] { display:none }
+#kart-activity .ka-row { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:12px 20px }
+#kart-activity .ka-row strong { font-size:15px }
+#kart-activity .ka-note { color:var(--ink2); font-size:12px }
+#kart-activity .ka-end { margin-left:auto }
+#kart-activity .ka-counts { display:grid; grid-template-columns:repeat(6,1fr); gap:15px 0; padding:4px 0 18px }
+#kart-activity .ka-counts div { padding:0 20px; border-left:1px solid var(--line); color:var(--ink2); font-size:13px }
+#kart-activity .ka-counts div:first-child { border:0 }
+#kart-activity b { display:block; font-size:26px; line-height:1.25; font-weight:650; color:var(--ink); font-variant-numeric:tabular-nums }
+#kart-activity .ka-live::before { content:""; display:inline-block; width:7px; height:7px; margin-right:6px; border-radius:50%; background:var(--good) }
+#kart-activity .ka-warn { color:var(--warn) }
+#kart-activity .ka-ok { color:var(--good) }
+#kart-activity .ka-table { max-height:330px; overflow:auto }
+#kart-activity .ka-actions { display:flex; gap:6px; margin-left:auto }
+#kart-activity table { display:table; min-width:530px; width:100%; border-collapse:collapse; font-size:13px }
+#kart-activity td,#kart-activity th { padding:9px 20px; text-align:left; white-space:nowrap; border-top:1px solid var(--line) }
+#kart-activity th { position:sticky; top:0; background:var(--surface2); z-index:1 }
+#kart-activity button:disabled { opacity:.45; cursor:default }
+#ka-log { border-top:1px solid var(--line); background:var(--bg) }
+@media(max-width:980px){ #kart-activity .ka-counts { grid-template-columns:repeat(3,1fr) } }
+@media(max-width:600px){
+  #kart-activity .ka-counts { grid-template-columns:repeat(2,1fr) }
+  #kart-activity .ka-counts div,#kart-activity .ka-row { padding-left:12px; padding-right:12px }
+  #ka-status,#ka-summary { order:3; width:100% }
+  #kart-activity table { min-width:0; table-layout:fixed }
+  #kart-activity td,#kart-activity th { padding:8px 10px; font-size:12px; white-space:normal; overflow-wrap:anywhere }
+  #kart-activity th:first-child { width:34% }
+  #kart-activity th:nth-child(2) { width:28% }
+  #kart-activity td:last-child,#kart-activity th:last-child { display:none }
+  #kart-activity td[data-detail]::after { display:block; content:attr(data-detail); color:var(--ink2); font-size:11px }
+  #kart-activity .ka-actions button { padding:5px 8px }
+}
+</style>
+<section id="kart-activity" aria-label="Double Dash matchmaking" hidden>
+  <div class="ka-row">
+    <strong>Matchmaking</strong>
+    <span id="ka-status" class="ka-note"></span>
+    <button id="ka-toggle" class="btn ka-end" aria-controls="ka-log" aria-expanded="false">Connection log</button>
+  </div>
+  <div class="ka-counts">
+    <div title="Connected humans in rooms, including lobbies and results"><b id="ka-players">—</b>Players online</div>
+    <div><b id="ka-races">—</b>Races in progress</div>
+    <div><b id="ka-battles">—</b>Battles</div>
+    <div><b id="ka-trials">—</b>Time trials</div>
+    <div><b id="ka-lobbies">—</b>Voting lobbies</div>
+    <div><b id="ka-joins">—</b>Join attempts · 24h</div>
+  </div>
+  <div id="ka-log" hidden>
+    <div class="ka-row">
+      <select id="ka-scope" class="sel" aria-label="Filter connections">
+        <option value="all">All requests</option><option value="joins">Join attempts</option>
+        <option value="rejected">Rejected</option><option value="checks">Automatic checks</option>
+      </select>
+      <span class="ka-note" id="ka-summary"></span>
+      <div class="ka-actions">
+        <button id="ka-newer" class="btn" disabled>Newer</button>
+        <button id="ka-older" class="btn" disabled>Older</button>
+      </div>
+    </div>
+    <div class="ka-table">
+      <table aria-label="Connection history">
+        <thead><tr><th>Local time</th><th>Request</th><th>Result</th><th>Detail</th></tr></thead>
+        <tbody id="ka-rows"></tbody>
+      </table>
+    </div>
+    <div class="ka-row ka-note" id="ka-retention"></div>
+  </div>
+</section>
+<script>
+const kartActivity = (() => {
+  const el = id => document.getElementById('ka-'+id);
+  const panel = document.getElementById('kart-activity');
+  const metrics = ['players','races','battles','trials','lobbies','joins'];
+  const number = n => Number.isInteger(n) ? n.toLocaleString() : '—';
+  const pages = [0];
+  let running, timer, last = 0;
+  function render(data) {
+    for (const key of metrics) el(key).textContent = number(data?.[key]);
+    el('status').className = 'ka-note ' + (data ? 'ka-live' : 'ka-warn');
+    el('status').textContent = data ? 'Live · '+new Date().toLocaleTimeString() : 'Server unavailable · retrying';
+    if (el('log').hidden) return;
+    const rows = el('rows'), entries = data?.entries || [];
+    const fresh = document.createDocumentFragment();
+    for (const [id,at,kind,result,detail] of entries) {
+      const row = document.createElement('tr');
+      for (const value of [new Date(at*1000).toLocaleString(), kind, result, detail || '—'])
+        row.insertCell().textContent = value;
+      if (detail) row.cells[2].dataset.detail = detail;
+      if (result==='Rejected' || result==='Timed out') row.cells[2].className='ka-warn';
+      if (result==='Joined') row.cells[2].className='ka-ok';
+      fresh.append(row);
+    }
+    if (!entries.length) {
+      const cell = document.createElement('tr').insertCell();
+      cell.colSpan = 4;
+      cell.textContent = data?.entries ? 'No matching connections yet.' : 'Connection history unavailable.';
+      fresh.append(cell.parentNode);
+    }
+    rows.replaceChildren(fresh);
+    last = entries.at(-1)?.[0] || 0;
+    el('older').disabled = !data?.more;
+    el('newer').disabled = pages.length===1;
+    el('summary').textContent = data?.entries ?
+      'Last 24 hours · '+number(data.attempts)+' requests · '+number(data.rejected)+' rejected' : '';
+    el('retention').textContent = data?.entries ?
+      'Includes automatic checks. Only people in rooms count as online. Latest '+number(data.limit)+' requests, up to '+data.days+' days.' : '';
+  }
+  async function refresh() {
+    clearTimeout(timer);
+    running?.abort();
+    if (panel.hidden || document.hidden) return;
+    const call = running = new AbortController();
+    const timeout = setTimeout(() => call.abort(), 6000);
+    try {
+      const response = await fetch('/api/kart/review', {
+        method:'POST', credentials:'same-origin', signal:call.signal,
+        headers:{'Content-Type':'application/json','X-Kart-Review':'1'},
+        body:JSON.stringify({action:'activity', history:!el('log').hidden,
+                             before:pages.at(-1), scope:el('scope').value})
+      });
+      if (!response.ok) throw Error();
+      const data = await response.json();
+      if (running===call) render(data);
+    } catch {
+      if (running===call && !panel.hidden) render(null);
+    } finally {
+      clearTimeout(timeout);
+      if (running===call && !panel.hidden && !document.hidden) timer=setTimeout(refresh,5000);
+    }
+  }
+  function navigate() {
+    el('rows').closest('.ka-table').scrollTop=0;
+    el('older').disabled = el('newer').disabled = true;
+    refresh();
+  }
+  el('toggle').onclick = () => {
+    el('log').hidden = !el('log').hidden;
+    el('toggle').setAttribute('aria-expanded',String(!el('log').hidden));
+    el('toggle').textContent = el('log').hidden ? 'Connection log' : 'Hide log';
+    pages.length=1;
+    navigate();
+  };
+  el('scope').onchange = () => { pages.length=1; navigate(); };
+  el('older').onclick = () => { pages.push(last); navigate(); };
+  el('newer').onclick = () => { pages.pop(); navigate(); };
+  document.addEventListener('visibilitychange',refresh);
+  return {show(active) { panel.hidden=!active; refresh(); }};
+})();
+</script>

@@ -11,9 +11,11 @@ import time
 from collections import deque
 from pathlib import Path
 if __package__:
+    from .activity import Activity, MODES
     from .review import MANIFEST, Review, identity
     from . import trials, progress, people
 else:
+    from activity import Activity, MODES
     from review import MANIFEST, Review, identity
     import trials, progress, people
 
@@ -825,6 +827,8 @@ class Relay:
     def __init__(self, db, store=None):
         self.db = db
         self.store = store
+        path = db.execute("PRAGMA database_list").fetchone()[2]
+        self.activity = Activity(path+".connections" if path else ":memory:")
         db.execute("CREATE TABLE IF NOT EXISTS profiles (key BLOB PRIMARY KEY, xp INTEGER NOT NULL)")
         db.execute("""CREATE TABLE IF NOT EXISTS careers (
             key BLOB PRIMARY KEY, races INTEGER NOT NULL, race_wins INTEGER NOT NULL,
@@ -889,6 +893,17 @@ class Relay:
         # seats aren't players, even while their sockets are closing.
         return sum(1 for room in self.rooms if room.phase
                    for p in room.players if not p.cpu and not p.writer.is_closing())
+
+    def live_counts(self):
+        counts = dict(players=self.population(), races=0, battles=0, trials=0, lobbies=0)
+        for room in self.rooms:
+            if not any(not p.cpu and not p.writer.is_closing() for p in room.players):
+                continue
+            if room.phase==RACE:
+                counts["races" if room.mode==VS else "battles" if room.mode in BATTLES else "trials"] += 1
+            elif room.phase==VOTE:
+                counts["lobbies"] += 1
+        return counts
 
     def private_room(self, player, request, size, protocol, mode):
         if protocol != 7:
@@ -1056,6 +1071,7 @@ class Relay:
     async def client(self, reader, writer):
         player = Player(writer)
         room = None
+        attempt = self.activity.start()
         self.clients += 1
         try:
             if self.clients > MAX_CLIENTS:
@@ -1075,6 +1091,7 @@ class Relay:
                     raise Invalid("RATE")
                 words = line[:-1].decode("ascii").split(" ")
                 if room is None:
+                    attempt.command(words[0])
                     if words[0] in ("PEOPLE","HERE"):
                         if len(words)<2 or not re.fullmatch("[0-9a-f]{32}",words[1]):
                             raise Invalid("FORMAT")
@@ -1089,18 +1106,22 @@ class Relay:
                             self.people.lookup(player,self.rooms,number(words[3],4),number(words[4],1000000),
                                                number(words[5],7),number(words[6],99999999))
                         await asyncio.wait_for(writer.drain(),2)
+                        attempt.finish("Served")
                         return
                     if words[0]=="TIMES":
                         trials.standings(self.db,player,words)
                         await asyncio.wait_for(writer.drain(),timeout=2)
+                        attempt.finish("Served")
                         return
                     if words[0] == "BOARD":
                         self.leaderboard(player, words)
                         await asyncio.wait_for(writer.drain(), timeout=2)
+                        attempt.finish("Served")
                         return
                     if words == ["COUNT"]:
                         player.send(f"ONLINE {self.population()}")
                         await writer.drain()
+                        attempt.finish("Served")
                         return
                     if words[0] == "PROFILE":
                         if len(words)<2 or not re.fullmatch("[0-9a-f]{32}",words[1]):
@@ -1114,6 +1135,7 @@ class Relay:
                                 raise Invalid("LOCKED")
                         player.send(player.stats_line())
                         await asyncio.wait_for(writer.drain(),timeout=2)
+                        attempt.finish("Served")
                         return
                     if words[0] == "MY_STATS":
                         # Prove ownership with the same secret used to join.
@@ -1123,6 +1145,7 @@ class Relay:
                         self.load_record(player, hashlib.sha256(words[1].encode("ascii")).digest())
                         player.send(player.stats_line())
                         await asyncio.wait_for(writer.drain(), timeout=2)
+                        attempt.finish("Served")
                         return
                     manifest = None
                     invite = None
@@ -1132,12 +1155,15 @@ class Relay:
                             raise Invalid("HELLO")
                         manifest, *invite = proof[5:-1].decode("ascii").split(" ")
                     room = self.join(player, words, manifest, invite)
+                    attempt.finish("Joined", MODES[room.mode])
                 else:
                     room.command(player, words)
                 await asyncio.wait_for(writer.drain(), timeout=2)
         except trials.InvalidTrial as exc:
+            attempt.reject(str(exc))
             player.send(f"ERROR {exc}")
         except Invalid as exc:
+            attempt.reject(str(exc))
             if room and room.review and room.phase in (LOAD, RACE):
                 room.review.event(room.tick, "Rejected input", room.players.index(player),
                                   str(exc), True)
@@ -1146,13 +1172,18 @@ class Relay:
                 writer.close()
                 room.close("LEFT")
         except ValueError:  # Line over the stream limit
+            attempt.reject("FORMAT")
             if room and room.protocol != 7 and room.phase in (LOAD, RACE):
                 room.close("FORMAT")
-        except (OSError, asyncio.TimeoutError):
-            pass
+        except asyncio.TimeoutError:
+            attempt.finish("Timed out")
+        except OSError:
+            attempt.finish("Disconnected")
         except sqlite3.Error:
+            attempt.reject("STORAGE")
             player.send("ERROR STORAGE")
         finally:
+            attempt.finish("Disconnected")
             writer.close()
             self.clients -= 1
             if room is not None:
@@ -1167,7 +1198,7 @@ async def serve(args):
     db = sqlite3.connect(args.db, timeout=0.25)
     try:
         relay = Relay(db)
-        async with await asyncio.start_server(relay.client, args.host, args.port, limit=128):
+        async with relay.activity, await asyncio.start_server(relay.client, args.host, args.port, limit=128):
             print(f"Listening on {args.host}:{args.port}", flush=True)
             while True:
                 await asyncio.sleep(1)

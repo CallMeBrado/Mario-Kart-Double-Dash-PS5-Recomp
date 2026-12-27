@@ -18,7 +18,7 @@ def kart_action(handler):
         return handler.send(HTTPStatus.FORBIDDEN, {"error":"Use the Player Logs page."})
     try:
         data = json.loads(handler.body(2048) or b"{}")
-        if not isinstance(data,dict) or data.get("action") not in ("list","review","preview","ban","lift"):
+        if not isinstance(data,dict) or data.get("action") not in ("activity","list","review","preview","ban","lift"):
             raise ValueError
         packet = json.dumps(data,separators=(",",":")).encode()+b"\n"
         if len(packet)>4096:

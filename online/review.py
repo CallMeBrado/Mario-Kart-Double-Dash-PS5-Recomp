@@ -182,7 +182,11 @@ async def control_socket(relay, path):
     async def handle(reader, writer):
         try:
             request = json.loads(await asyncio.wait_for(reader.readline(),2))
-            answer = relay.store.admin(request, relay.rooms)
+            if isinstance(request,dict) and request.get("action")=="activity":
+                answer = await relay.activity.snapshot(request)
+                answer.update(relay.live_counts())
+            else:
+                answer = relay.store.admin(request, relay.rooms)
         except ValueError as exc:
             answer = {"error":str(exc)[:160]}
         except (sqlite3.Error, OSError, asyncio.TimeoutError, TypeError, RecursionError):

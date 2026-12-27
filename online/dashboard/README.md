@@ -1,7 +1,8 @@
 # Player Logs integration
 
-The game relay owns all review records and bans. This adapter adds a
-signed-in **Race review & bans** link to the **mkdd-ps5** tab in Player
+The game relay owns connection history, review records and bans. This
+adapter adds live matchmaking counts, a filterable **Connection log** and
+a **Race review & bans** link to the signed-in **mkdd-ps5** tab in Player
 Logs. The two containers communicate through a Unix socket on a dedicated
 volume. The dashboard has no access to the relay database or raw keys.
 
@@ -12,7 +13,8 @@ volume. The dashboard has no access to the relay database or raw keys.
    preserving that layout. Keep the deployed files and image for rollback.
 3. Run `python3 -B online/dashboard/integrate.py <staging-directory>`
    from this repository. Review the diff before replacing the files.
-   The script also adds `app/kart_review.py` and `app/static/kart.html`.
+   The script embeds `activity.html` in the project page and also adds
+   `app/kart_review.py` and `app/static/kart.html`.
    It requires the known Player Logs routes and will stop if those
    integration points change.
 4. Rebuild the logs image with the updated app, validate Compose and
@@ -21,8 +23,14 @@ volume. The dashboard has no access to the relay database or raw keys.
    read-only at `/control` only in the dashboard. Never mount this volume
    into untrusted containers. Access to its socket permits ban decisions.
 5. Check that signed-out requests to `/api/kart/review` return 401 and
-   that a signed-in dashboard loads `/kart/review`. Use same-origin HTTPS
+   that a signed-in dashboard loads `/kart/review`. Check the counts and
+   log on the project page. Use same-origin HTTPS
    and preserve the browser's Host header. No new public port is needed.
+
+History lives in `/data/profiles.sqlite3.connections` in the relay volume.
+A background worker writes batches every second and flushes on shutdown.
+The dashboard reads the live room counts and paged log through the
+`activity` action. See [counting and retention](../../docs/online.md#matchmaking-activity-in-player-logs).
 
 The dashboard uses the existing administrator session. State-changing
 requests require JSON, a same-origin custom header, an explicit target
