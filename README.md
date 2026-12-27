@@ -1,15 +1,15 @@
 # Mario Kart: Double Dash!! for PS5
 
-[**Download v1.0.3 for PS5**](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.0.3/PPSA94042-1.0.3.zip) · [Release notes](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/tag/v1.0.3) · [SHA-256 checksum](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.0.3/SHA256SUMS)
+[**Download v1.1.0 for PS5**](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.1.0/PPSA94042-1.1.0.zip) · [Release notes](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/tag/v1.1.0) · [SHA-256 checksum](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.1.0/SHA256SUMS)
 
 Race with up to four players on one PS5, share a kart in co-op, or host an
 eight-player Grand Prix online. This unofficial native port adds widescreen
 racing, remappable DualSense controls and optional frame interpolation.
 
-**New in v1.0.3** — The **How many players?** screen now shows the DualSense
-touchpad icon beside **Online Play**. Hold player one's touchpad for one
-second to open **Port settings**. The prompt disappears when you leave
-player selection.
+**New in v1.1.0** — The game asks for a resolution on the first start, with
+1440p preselected, so new players no longer start at 448p. **Port settings →
+System** gains an **Updates** page with release notes and a **Notifications**
+switch. Hold player one's touchpad for one second to open **Port settings**.
 
 **You need a homebrew-enabled PS5 and your own uncompressed North American
 GameCube ISO (`GM4E01`).** The download contains the port and runtime. Supply
@@ -28,7 +28,7 @@ to open it at full size.
 
 ## Install and play
 
-1. Extract [`PPSA94042-1.0.3.zip`](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.0.3/PPSA94042-1.0.3.zip) into
+1. Extract [`PPSA94042-1.1.0.zip`](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.1.0/PPSA94042-1.1.0.zip) into
    `/data/homebrew/` so the executable is at `/data/homebrew/PPSA94042/eboot.bin`.
    Check that another title isn't already using this ID.
 2. Run ShadowMountPlus and launch the game as the registered PS5 user who
@@ -36,7 +36,7 @@ to open it at full size.
    phone or computer on the same trusted network.
 3. Enter the six-digit code if prompted. Select your ISO, optionally add a
    [Dolphin texture ZIP](docs/setup.md#hd-texture-packs), then choose **Send to PS5**.
-   After verification, the game starts automatically. Later launches skip setup.
+   After verification, choose a resolution and the game starts. Later launches skip setup.
 4. Press **Options** to start. Hold player one's **touchpad for one second**
    outside an online match to open Port settings. Use **L1** and **R1**
    to change tabs.
@@ -62,8 +62,8 @@ for engine class, item rules and CPU opponents.
 
 - **Widescreen** is on by default. Races show extra scenery on both sides.
   Menus and movies keep their original 4:3 framing.
-- **Resolution and frame rate** start at 448p and 60 fps. Versions after 1.0.3
-  ask for a resolution on the first start. For 4K on a 120 Hz
+- **Resolution** is your choice on the first start: 4K, 1440p (recommended),
+  1080p or the original 448p. The frame rate starts at 60 fps. For 4K on a 120 Hz
   display, choose **Graphics → Render resolution → 2160p** and the **120 fps**
   cap. Leave **Picture → Frame interpolation** on and restart. Interpolation
   adds intermediate race views while the simulation stays near 60 Hz.
@@ -84,8 +84,8 @@ first as the user who should inherit it.
 **The port sends anonymous reports by default** to help find and fix problems.
 They contain performance data, the console model and system software
 version, a persistent random installation ID and periodic 480 × 270 game
-screenshots, visible to the maintainer. Versions after 1.0.3 also let the
-maintainer watch a game live. To stop all of it, turn off
+screenshots, visible to the maintainer. Since v1.1.0 the maintainer can
+also watch a game live, except during online play. To stop all of it, turn off
 **System → Send anonymous logs**. To disable reports before first launch,
 set `anonymous_logs = 0` in `/data/mkdd/port-settings.ini`.
 [Reporting details](docs/reports.md)
@@ -96,7 +96,7 @@ for progression, rankings and moderation. [Online play and data](docs/online.md)
 
 ## Build from source
 
-Players can use the [release ZIP](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.0.3/PPSA94042-1.0.3.zip) directly.
+Players can use the [release ZIP](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.1.0/PPSA94042-1.1.0.zip) directly.
 To build the port, follow [Rebuild and verify](#rebuild-and-verify) with your
 own disc. Disc images, generated game code, compiled binaries, raw captures,
 logs and saves stay outside version control.
@@ -207,7 +207,7 @@ The detailed trace also averages the time in microseconds spent acquiring a game
 1. Use the same homebrew setup as [Pokopia](https://github.com/CallMeBrado/Pokopia-PS5-Recomp). Check that `PPSA94042` is unused. If it belongs to another installed title, stop before copying.
 2. For a new installation, copy the entire `build/setup/PPSA94042` folder into `/data/homebrew/`. This version excludes the ISO. The alternative private build in `build/title/PPSA94042` contains your game image. Both use the same title ID. Install only one.
 3. Run ShadowMountPlus and launch the title. A valid `game/game.iso` or `/data/mkdd/game.iso` starts the game immediately. Otherwise use the [first-launch browser uploader](docs/setup.md) on your phone or computer. After verification the server closes and the game starts automatically. **Options** maps to Start.
-4. Keep **Native 448p** and **60 fps** for the first race. Hold P1's touchpad for one second to open **Port settings**. Tap L1 for **System** and enable **Debug info**. Close with Circle. Resolution changes take effect at the next launch.
+4. Choose **448p** on the first start and keep **60 fps** for the first race. Hold P1's touchpad for one second to open **Port settings**. Tap L1 for **System** and enable **Debug info**. Close with Circle. Resolution changes take effect at the next launch.
 5. Confirm the title screen, music, steering and a race start. For split screen, sign additional controllers into separate users and verify P1–P4. For a 120 Hz OpenGL test, set the cap to 120, restart, and confirm **DISPLAY 120 HZ**. **VI** should stay near 60. In a race, check **GAME** for original views and **INTERP** for generated views.
 
 If the game fails to start, check the following files under `/data/mkdd/`. The local logs work independently of report uploads.

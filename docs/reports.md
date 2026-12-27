@@ -11,7 +11,7 @@ in `/data/mkdd/port-settings.ini` before launch.
 | --- | --- |
 | Performance reports | Performance and boot status after five seconds, then once a minute by default. |
 | Game screenshots | A 480×270 game image around ten seconds after launch, then every five minutes by default. |
-| Live View (after 1.0.3) | Live pictures of the game, only while the maintainer is watching this session. |
+| Live View (since 1.1.0) | Live pictures of the game, only while the maintainer is watching this session. |
 
 Version 1.0.1 and earlier had a separate **Game screenshots** setting that
 started off. Later versions ignore that saved choice: screenshots follow
@@ -24,7 +24,7 @@ transit might already have reached the collector.
 
 ## Live View
 
-Versions after 1.0.3 can show the maintainer the game live on the dashboard.
+Since version 1.1.0, the port can show the maintainer the game live on the dashboard.
 Nothing on the console shows that someone is watching.
 
 * It follows **Send anonymous logs**, so switching that off stops it at once.
@@ -48,7 +48,7 @@ Nothing on the console shows that someone is watching.
 
 ## Notifications and updates
 
-Versions after 1.0.3 add two options to **System**. Both use the same server,
+Version 1.1.0 adds two options to **System**. Both use the same server,
 so they work only while **Send anonymous logs** is on.
 
 * **Notifications** shows messages sent from the dashboard's **Notices** card,

@@ -1,8 +1,14 @@
-# Mario Kart: Double Dash!! for PS5 · v{version}
+# Mario Kart: Double Dash!! for PS5 v{version}
 
 ## What's new
 
-On **How many players?**, look beside **Online Play** for the new DualSense touchpad icon. Hold player one's touchpad for one second to open **Port settings**. The prompt sits above the first controller and disappears when you leave player selection.
+**A sharper picture from the first start.** The game now asks which resolution you want before it starts: 4K, 1440p (recommended), 1080p or the original 448p. Your choice applies right away. If you update and still use 448p, you are asked once. Any other resolution you already chose stays as it is.
+
+**See updates inside the game.** Open **Port settings → System → Updates** to check for a new version and read what changed. The game never downloads or installs anything by itself.
+
+**Messages on screen.** New versions and messages from the maintainer can appear at the top of the screen for a few seconds, never during online play. Turn them off with **System → Notifications**. Updates and messages both need **Send anonymous logs** to be on.
+
+**Clearer upload errors.** When setup refuses a disc or texture pack, the browser now shows the reason instead of a lost connection.
 
 **Updating from an earlier version?** Close the game, update the existing `PPSA94042` folder and keep `/data/mkdd/` intact. You can keep using your installed ISO and texture pack.
 
@@ -10,7 +16,7 @@ On **How many players?**, look beside **Online Play** for the new DualSense touc
 
 1. Launch the game. Open the address on the TV from a phone or computer on the same trusted network.
 2. Enter the displayed code and send your uncompressed ISO. A compatible Dolphin texture ZIP is optional.
-3. After verification, the game starts automatically. Hold the touchpad for one second to open settings.
+3. After verification, choose a resolution and the game starts. Hold the touchpad for one second to open settings.
 
 ## Highlights
 
@@ -23,9 +29,9 @@ On **How many players?**, look beside **Online Play** for the new DualSense touc
 
 ## Before you play
 
-New installations start at 448p and 60 fps. Restart after changing resolution, display mode or HD textures. Press Triangle at **How many players?** for online play. Each console contributes one online player. Performance varies with the course, effects and network.
+New installations start at 60 fps. If you choose 4K on the first start, full 4K output begins with the next launch. Restart after changing resolution, display mode or HD textures. Press Triangle at **How many players?** for online play. Each console contributes one online player. Performance varies with the course, effects and network.
 
-**Reporting is on by default.** Since v1.0.2, **Send anonymous logs** includes periodic 480 × 270 game screenshots, performance data, the console model and system software version. If you upgrade from v1.0.0 or v1.0.1 with logs on, screenshots are included even if you previously turned them off separately. Turn off **System → Send anonymous logs** to stop reporting. Online play uses separate player and installation identifiers.
+**Reporting is on by default.** **Send anonymous logs** includes performance data, periodic 480 × 270 game screenshots, the console model and system software version. New in v1.1.0, it also includes Live View: the maintainer can watch your game live, except during online play. Pictures are sent only while someone is watching and are never saved, and nothing on screen shows it. If you upgrade from v1.0.0 or v1.0.1 with logs on, screenshots are included even if you previously turned them off separately. Turn off **System → Send anonymous logs** to stop reporting. Online play uses separate player and installation identifiers.
 
 The release includes the native port, its runtime, icon, launch artwork and notices. It contains no disc image, texture pack, save or private settings.
 

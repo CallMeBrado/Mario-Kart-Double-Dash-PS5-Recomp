@@ -12,7 +12,7 @@ First launch
    six-digit code if prompted. Keep this port off the public internet.
 3. Choose an uncompressed GM4E01 ISO and, optionally, a Dolphin texture
    pack ZIP. Choose Send to PS5. Leave the page open through verification.
-   The game starts automatically. Later launches go from the PS5
+   Choose a resolution and the game starts. Later launches go from the PS5
    launch artwork straight into the game.
 
 If setup rejects the image, check the region and revision. RVZ, compressed
@@ -27,9 +27,9 @@ accelerates, Circle brakes, L2 or R2 drifts and R1 switches drivers.
 
 Look for the touchpad icon beside Online Play on the How many players?
 screen. Hold player one's touchpad for one second outside an online match
-to open Port settings. Use L1 and R1 to switch tabs. Start at the default 448p
-and 60 fps or choose a higher resolution in Graphics. For 4K at up to
-120 fps, select 2160p and the 120 fps cap, leave frame interpolation on
+to open Port settings. Use L1 and R1 to switch tabs. The game asks for
+a resolution on the first start. Change it later in Graphics. For 4K at
+up to 120 fps, select 2160p and the 120 fps cap, leave frame interpolation on
 in Picture, then restart. A 120 Hz display is required. Interpolation
 adds race views while physics and inputs keep their normal timing.
 
@@ -58,7 +58,9 @@ Network and privacy
 Anonymous reports are on by default. They include a persistent random
 installation identifier, console model and system software version, boot
 state, frame rate, render resolution, controller count and periodic
-480 x 270 game screenshots for the maintainer. Turn off Send anonymous
+480 x 270 game screenshots for the maintainer. The maintainer can also
+watch a game live, except during online play. Pictures are sent only
+while someone is watching and are never saved. Turn off Send anonymous
 logs in System to stop all of it.
 To start with reports off, set anonymous_logs = 0 in
 /data/mkdd/port-settings.ini before launch. Updates keep this choice.
