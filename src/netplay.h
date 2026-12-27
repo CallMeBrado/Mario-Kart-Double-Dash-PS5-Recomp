@@ -25,6 +25,8 @@ typedef struct {
 void net_tags(unsigned seed,const NetTag *tags);
 const NetTag *net_display_tags(unsigned seed);
 void net_menu(int here);
+/* A private room dropped and will rejoin from player selection. */
+int net_returning(void);
 unsigned net_ports(void);
 unsigned net_ticks(void);
 int net_plan(NetPlan *plan);

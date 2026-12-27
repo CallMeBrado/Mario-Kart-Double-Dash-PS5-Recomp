@@ -52,7 +52,7 @@ static struct {
     bool times_only;
     unsigned people;
     TrialGhost ghost;
-    bool room_confirmed;
+    bool room_confirmed,jumping;
     char invite[32];
     uint16_t frames[HISTORY][8];
     unsigned cpu_tick[8];
@@ -67,6 +67,15 @@ static uint64_t millis(void) {
 
 void net_menu(int here) { at_menu=here; }
 int net_at_menu(void) { return at_menu!=0; }
+
+int net_returning(void) {
+    pthread_mutex_lock(&lock);
+    const OnlineView *v=&linkup.view;
+    int yes=(v->phase==NET_ERROR && v->retry) || (v->phase==NET_CONNECT && v->resuming);
+    pthread_mutex_unlock(&lock);
+    return yes;
+}
+
 unsigned net_ports(void) { return ports; }
 unsigned net_cpus(void) { return cpus; }
 
@@ -98,8 +107,11 @@ void net_fail(const char *reason) {
 
 static void interrupted(const char *reason) {
     pthread_mutex_lock(&lock);
-    if (live() && (linkup.room_confirmed || linkup.view.resuming)) linkup.view.retry=1;
+    // Leaving also closes the link. Only a dropped one is worth retrying.
+    if (leaving) reason="You left the match. No XP awarded.";
+    else if (live() && (linkup.room_confirmed || linkup.view.resuming)) linkup.view.retry=1;
     fail(reason);
+    leaving=false;
     pthread_mutex_unlock(&lock);
 }
 
@@ -467,7 +479,8 @@ static bool message(char *line) {
         if (n!=3 || old->phase!=NET_CONNECT || !old->room || linkup.room_confirmed ||
             !valid_code(v[1]) || !number(v[2],MODE_SHINE,&mode) ||
             (mode!=MODE_VS && !battle_mode(mode)) ||
-            (old->room==ROOM_JOIN && strcmp(v[1],old->code)) ||
+            // A friend may have opened a new room since the list loaded.
+            (old->room==ROOM_JOIN && !linkup.jumping && strcmp(v[1],old->code)) ||
             (old->room==ROOM_CREATE && old->mode!=mode)) return false;
         strcpy(old->code,v[1]);
         old->mode=mode;
@@ -609,10 +622,10 @@ static bool message(char *line) {
             !number(r[6],KART_COUNT-1,&p->team.kart) || !valid_team(p->team)) return false;
         // Seats can move during voting. Once locked, even a CPU replacement
         // must keep that kart and its drivers on every console.
-        if (i==s.seat && linkup.changing_team && s.phase==NET_VOTE &&
-            same_team(p->team,linkup.requested)) {
+        // Two quick changes are answered in turn, so follow each reply.
+        if (i==s.seat && linkup.changing_team && s.phase==NET_VOTE) {
             linkup.selected=p->team;
-            linkup.changing_team=false;
+            if (same_team(p->team,linkup.requested)) linkup.changing_team=false;
         }
         if ((i==s.seat && !same_team(p->team,linkup.selected)) ||
             (old->phase>=NET_LOAD && old->phase<=NET_RACE &&
@@ -825,10 +838,8 @@ static void *worker(void *unused) {
         pthread_mutex_lock(&lock);
         bool active=live(),race=linkup.view.phase==NET_RACE;
         if (active && pos==end) {
-            if (sending_leave) {
-                leaving=false;
-                active=false;
-            } else if (leaving) {
+            if (sending_leave) active=false;
+            else if (leaving) {
                 enqueue("LEAVE\n",0,0);
                 sending_leave=true;
             }
@@ -971,7 +982,8 @@ static int open_connection(const NetProfile *p,unsigned size,bool stats_only,con
         if (p->room==ROOM_CREATE) strcpy(linkup.invite,p->create_gp ? " HOSTGP" : " HOST");
         if (p->room==ROOM_JOIN) {
             strcpy(linkup.view.code,p->code);
-            if (p->friend_code && !p->resume)
+            linkup.jumping=p->friend_code && !p->resume;
+            if (linkup.jumping)
                 snprintf(linkup.invite,sizeof linkup.invite," JUMP %08u",p->friend_code);
             else snprintf(linkup.invite,sizeof linkup.invite," %s %s",p->resume ? "BACK" : "JOIN",p->code);
         }

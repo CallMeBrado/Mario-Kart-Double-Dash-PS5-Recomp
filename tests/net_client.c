@@ -208,6 +208,63 @@ static void championship(NetProfile *p) {
     net_close();
 }
 
+static void wait_team(RaceTeam team) {
+    for (unsigned i=0;i<2000 && !same_team(view.players[0].team,team);i++) {
+        usleep(1000);
+        net_poll(&view);
+    }
+    assert(view.phase==NET_VOTE && same_team(view.players[0].team,team));
+}
+
+/* Leaving on purpose must not look like a dropped link. */
+static void walk_out(NetProfile *p) {
+    p->room=ROOM_CREATE;
+    for (unsigned racing=0;racing<2;racing++) {
+        assert(net_open(p,8));
+        wait_for(NET_VOTE,1);
+        /* Both changes are on the wire before the first reply. */
+        net_team(view.series.revision,picks[1]);
+        net_team(view.series.revision,picks[4]);
+        wait_team(picks[4]);
+        RoomRules r={MODE_VS,1,0,1,1};
+        net_set_rules(&r,view.series.revision);
+        for (unsigned i=0;i<2000 && !view.series.rules.cpus;i++) {
+            usleep(1000);
+            net_poll(&view);
+        }
+        net_vote(4);
+        for (unsigned i=0;i<2000 && !view.players[0].vote;i++) {
+            usleep(1000);
+            net_poll(&view);
+        }
+        net_start_room();
+        wait_for(NET_LOAD,2);
+        if (racing) {
+            uint16_t frame[8];
+            assert(net_grid() && net_input(1,frame));
+            net_poll(&view);
+            assert(view.phase==NET_RACE);
+        }
+        net_leave();
+        wait_for(NET_ERROR,2);
+        assert(!view.retry && !net_returning() && !net_ports());
+        assert(!strcmp(view.error,"You left the match. No XP awarded."));
+        net_close();
+    }
+}
+
+/* The friend closed the listed room and opened another. */
+static void follow(NetProfile *p) {
+    FILE *f=fopen("friend","r");
+    assert(f && fscanf(f,"%u",&p->friend_code)==1 && !fclose(f));
+    p->room=ROOM_JOIN;
+    strcpy(p->code,"00000000");
+    assert(net_open(p,8));
+    wait_for(NET_VOTE,2);
+    assert(strcmp(view.code,p->code) && view.seat==1);
+    net_close();
+}
+
 int main(int argc, char **argv)
 {
     assert(argc == 5);
@@ -238,6 +295,8 @@ int main(int argc, char **argv)
     snprintf(profile.key, sizeof profile.key, "%032x", id);
     profile.mode = atoi(argv[4]);
     unsigned size = battle_mode(profile.mode) ? 4 : 8;
+    if (done==9) { follow(&profile); return 0; }
+    if (done==8) { walk_out(&profile); return 0; }
     if (done==7) { championship(&profile); return 0; }
     if (done==6) {
         assert(net_my_stats(&profile));

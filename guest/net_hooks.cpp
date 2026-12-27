@@ -54,17 +54,24 @@ bool matches_plan() {
 
 // An edge on an existing virtual pad lasts one scene update. Restore the
 // original bits so other parts of the game cannot see menu navigation.
-void confirm(CPU *c, void (*calc)(CPU *), unsigned ports) {
+void confirm(CPU *c, void (*calc)(CPU *), unsigned ports, uint32_t button=0x100) {
     uint32_t edge[4]{},old[4]{};
     for (unsigned i=0;i<ports;i++) {
         auto pad=mem_r32(0x803527f8+4*i);
         if (!valid(pad)) continue;
         edge[i]=pad+0x1c;
         old[i]=mem_r32(edge[i]);
-        mem_w32(edge[i],0x100);
+        mem_w32(edge[i],button);
     }
     calc(c);
     for (unsigned i=0;i<ports;i++) if (edge[i]) mem_w32(edge[i],old[i]);
+}
+
+// A private room can drop while its race is loading. Press B until the menus
+// are back at player selection, the only place a reconnect can start.
+bool back_out() {
+    static unsigned wait;
+    return run.plan.seed && !run.course && net_returning() && !(wait++%15);
 }
 }
 
@@ -151,6 +158,9 @@ void __wrap_fn_801598DC(CPU *c) {
     NetPlan plan;
     if (!net_plan(&plan)) {
         wait=0;
+        if (state!=1) {
+            if (back_out()) return confirm(c,__real_fn_801598DC,2,0x200);
+        } else if (!net_ports()) run={}; // An offline race must not inherit it.
         return __real_fn_801598DC(c);
     }
     if (plan.mode!=3 && plan.mode!=1 && (!arena(plan) || plan.size<2 || plan.size>4 || plan.track<1 || plan.track>6)) {
@@ -201,7 +211,10 @@ void __wrap_fn_8016A470(CPU *c) {
             return confirm(c,__real_fn_8016A470,1);
         }
         --wait;
-    } else wait=0;
+    } else {
+        wait=0;
+        if (mem_r32(c->r[3]+0x338)==1 && back_out()) return confirm(c,__real_fn_8016A470,1,0x200);
+    }
     __real_fn_8016A470(c);
 }
 
@@ -211,6 +224,7 @@ void __wrap_fn_80174014(CPU *c) {
     if (net_plan(&plan) && arena(plan) && run.plan.seed==plan.seed && !run.course &&
         mem_r32(c->r[3]+0x24c)==1)
         return confirm(c,__real_fn_80174014,1);
+    if (mem_r32(c->r[3]+0x24c)==1 && back_out()) return confirm(c,__real_fn_80174014,1,0x200);
     __real_fn_80174014(c);
 }
 
@@ -466,11 +480,12 @@ void __wrap_fn_8019F74C(CPU *c) {
                 run={};
             } else if (seconds) net_countdown(seconds);
         }
-    } else if (run.seeded) {
+    } else if (run.course && !net_ports() && mem_r32(c->r[3]+12)==17) {
         // Only the machine that left the session takes this path. Use
         // the game's own quit-to-player-select fade rather than leaving
-        // a one-camera VS race running without its input stream.
-        if (mem_r32(c->r[3]+12)==17 && matches_plan()) leave_race(c);
+        // a one-camera VS race running without its input stream. A link
+        // lost while loading waits here for the race it had chosen.
+        leave_race(c);
         run={};
     }
     __real_fn_8019F74C(c);

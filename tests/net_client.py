@@ -2,6 +2,7 @@
 """Run from the project root with python3 -B tests/net_client.py in WSL."""
 import asyncio
 from contextlib import closing
+import hashlib
 import os
 from pathlib import Path
 import sqlite3
@@ -59,6 +60,24 @@ async def handoff(root, relay):
             writer.close()
 
 
+async def follow(root, relay):
+    async with await asyncio.start_server(relay.client, "127.0.0.1", 0, limit=128) as listener:
+        reader, writer = await asyncio.open_connection(*listener.sockets[0].getsockname())
+        try:
+            writer.write(b"HELLO 7 " + b"a"*32 + b" 416e6e 8 7 8 0 3 HOST STATS RULES CUPS L A\n")
+            assert (await reader.readline()).startswith(b"ROOM ")
+            room, = relay.rooms
+            guest = hashlib.sha256(b"%032x" % 1).digest()
+            relay.people.register(guest, "Racer0000001")
+            (root / "friend").write_text(str(relay.people.register(room.players[0].key, "Ann")))
+            with relay.db:
+                relay.db.executemany("INSERT INTO contacts VALUES(?,?,1)",
+                                     [(guest, room.players[0].key), (room.players[0].key, guest)])
+            await run_clients(root, relay.client, [1], 9)
+        finally:
+            writer.close()
+
+
 async def test(root):
     subprocess.run(["clang", "-std=gnu11", "-pthread", "-O2", "-Isrc",
                     "tests/net_client.c", "src/net_client.c", "-o", root / "client"],
@@ -101,6 +120,12 @@ async def test(root):
         await asyncio.wait_for(handoff(root, Relay(db)), 15)
     with closing(sqlite3.connect(":memory:")) as db:
         await run_clients(root, Relay(db).client, [1], 4)
+    with closing(sqlite3.connect(":memory:")) as db:
+        relay = Relay(db)
+        await run_clients(root, relay.client, [1], 8)
+        assert not relay.rooms and not relay.keys
+    with closing(sqlite3.connect(":memory:")) as db:
+        await follow(root, Relay(db))
 
     async def bad_count(reader, writer):
         assert await reader.readline() == b"COUNT\n"

@@ -969,7 +969,7 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
             while (screen.cursor<3 && online_mode_at(screen.cursor)!=screen.mode) screen.cursor++;
             return 1;
         }
-        if (screen.room && (screen.phase==NET_VOTE || screen.phase==NET_RESULTS)) net_leave();
+        if (screen.room && (screen.phase==NET_VOTE || screen.phase==NET_LOAD || screen.phase==NET_RESULTS)) net_leave();
         online_stop();
         release=true;
         return 1;
