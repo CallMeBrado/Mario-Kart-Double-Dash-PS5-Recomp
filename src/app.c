@@ -43,7 +43,7 @@ static struct {
         unsigned vi, gx, interp, seen, seen_interp, slow, slow_images;
     } menu;
     unsigned previous, samples, last_vi, last_gx, last_interp, audio_peak;
-    uint64_t mark;
+    uint64_t mark, notice_end;
 } app;
 
 static void record(const char *message) {
@@ -461,6 +461,23 @@ static void boot_progress(const uint32_t *pixels, int stride, uint64_t now, unsi
 }
 #endif
 
+// Notices sent from the dashboard, across the top for eight seconds. One that
+// arrives while notifications are off waits until they are switched on, and
+// one that arrives during online play waits until it ends.
+static void show_notice(uint64_t now) {
+    Ui *u=&app.ui;
+    bool allow=u->notifications;
+#ifdef MKDD_GUEST
+    unsigned phase=online_view()->phase;
+    allow=allow && (phase==NET_OFF || phase==NET_HINT);
+#endif
+    if (!allow || now>=app.notice_end) u->notice[0]=0;
+    if (allow && !u->notice[0] && reports_notice(u->notice,sizeof u->notice)) {
+        app.notice_end=now+8000000;
+        record("Notice shown");
+    }
+}
+
 void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
     uint32_t buttons = pads[0].connected ? pads[0].buttons : 0;
     unsigned pressed = buttons & ~app.previous;
@@ -625,6 +642,11 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
     reports_tick(app.ui.anonymous_logs,now,(unsigned)(app.stats.gx_fps+.5f),
                  app.stats.active_height,app.stats.pad_mask,app.stats.pc,app.stage);
     app.stats.log_status=status();
+    app.ui.update=reports_update();
+    if (app.ui.check_update) {
+        app.ui.check_update=0;
+        reports_check_update();
+    }
     if (app.stage!=RUNNING) {
         for (int y=0;y<1080;y++) memset(dst+stride*y,0,1920*sizeof *dst);
         if (app.stage==FAILED)
@@ -637,6 +659,7 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
     if (online->phase==NET_RACE && !app.ui.open)
         nameplates_draw(online,net_display_tags(online->seed),dst,stride,app.stats.active_widescreen,app.ui.gpu);
 #endif
+    show_notice(now);
     UiPanels panels=ui_draw(&app.ui,dst,stride,&app.stats);
 #ifdef MKDD_GUEST
     if (online->phase!=NET_OFF && !app.ui.open) {

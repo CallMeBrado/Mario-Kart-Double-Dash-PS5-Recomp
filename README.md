@@ -222,6 +222,7 @@ If the game fails to start, check the following files under `/data/mkdd/`. The l
 
 **Send anonymous logs** defaults to On and covers performance data and game
 screenshots. To turn both off, hold the touchpad and press L1 for **System**.
+That also stops update checks and messages from the maintainer.
 The saved choice persists across updates. See the
 [reporting guide](docs/reports.md) for details.
 

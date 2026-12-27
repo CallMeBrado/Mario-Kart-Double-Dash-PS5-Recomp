@@ -3,10 +3,16 @@
 #include "reports.h"
 
 static int status = REPORTS_OFF;
+static ReportUpdate update;
 
 int reports_status(void)
 {
     return status;
+}
+
+const ReportUpdate *reports_update(void)
+{
+    return &update;
 }
 
 #if defined(__PROSPERO__) || defined(MKDD_REPORTS_LOOPBACK)
@@ -23,7 +29,7 @@ int reports_status(void)
 #include <time.h>
 
 #define SECOND UINT64_C(1000000)
-enum Kind { IDLE, INGEST, SHOT };
+enum Kind { IDLE, INGEST, SHOT, RELEASE };
 #ifdef MKDD_REPORTS_LOOPBACK
 extern uint16_t reports_test_port;
 extern char reports_test_identity[512];
@@ -39,6 +45,8 @@ static struct {
     ReportSample sample;
     bool ok,trusted,has_control;
     ReportControl control;
+    ReportNotice notice;
+    ReportUpdate update;
 } job;
 static unsigned char frame[REPORT_SHOT_BYTES];
 static _Atomic bool busy,cancel;
@@ -50,7 +58,7 @@ static bool started,queued,closing;
 /* State below belongs only to the display thread. */
 static struct {
     bool shots,accepted;
-    uint64_t start,next_report,next_shot;
+    uint64_t now,start,next_report,next_shot,next_update,last_update;
     unsigned sequence;
     int report_seconds,shot_seconds;
 } schedule;
@@ -59,6 +67,13 @@ static struct {
     uint64_t expires;
     bool taken;
 } capture;
+
+/* A server repeats a notice in every reply while it lasts. Show it once. */
+static struct {
+    ReportNotice next;
+    int64_t shown[8];
+    unsigned count;
+} notices;
 
 static void delivery_result(const char *step,int code)
 {
@@ -160,8 +175,13 @@ static int plain_post(ReportEndpoint dest,const char *path,const char *type,
 #endif
     }
     reply[used]=0;
+#ifdef MKDD_REPORTS_LOOPBACK
+    /* Error replies can explain themselves in the body, as over HTTPS. */
+    if (used>=13 && !memcmp(reply,"HTTP/1.1 ",9)) {
+#else
     if (report_http_ok(reply,used)) {
-        result=200+10*(reply[10]-'0')+reply[11]-'0';
+#endif
+        result=100*(reply[9]-'0')+10*(reply[10]-'0')+reply[11]-'0';
 #ifdef MKDD_REPORTS_LOOPBACK
         char *payload=strstr(reply,"\r\n\r\n");
         if (payload && used+1<cap) memmove(reply,payload+4,strlen(payload+4)+1);
@@ -216,14 +236,40 @@ static bool load_ids(void)
     return identified;
 }
 
+static void read_release(int code, const char *reply)
+{
+    ReportUpdate *u=&job.update;
+    int64_t newer=0;
+    char error[32]="";
+    const ReportField fields[]={
+        {.name="update",.number=&newer},
+        {.name="latest",.text=u->latest,.size=sizeof u->latest},
+        {.name="notes",.text=u->notes,.size=sizeof u->notes},
+        {.name="error",.text=error,.size=sizeof error},
+    };
+    if (!report_fields(reply,fields,4)) return;
+    if (code==503 && !strcmp(error,"not checked yet")) u->state=UPDATE_UNLISTED;
+    if (code==200 && u->latest[0]) u->state=newer ? UPDATE_AVAILABLE : UPDATE_CURRENT;
+}
+
 static void post(void)
 {
+    static char reply[8192]; /* release notes can fill several KiB */
     job.ok=job.trusted=job.has_control=false;
+    job.notice.id=0;
+    reply[0]=0;
+    if (job.kind==RELEASE) {
+        job.update=(ReportUpdate){.state=UPDATE_FAILED};
+        int code=send_request("/api/v1/release","application/json",REPORT_RELEASE,
+                              sizeof REPORT_RELEASE-1,reply,sizeof reply);
+        if (!cancel && job.trusted) read_release(code,reply);
+        return;
+    }
     if (job.kind==INGEST && !load_ids()) {
         delivery_result("identity",errno);
         return;
     }
-    char path[256],body[768],reply[2048]={0};
+    char path[256],body[768];
     const char *type="application/json";
     const void *data=body;
     size_t length;
@@ -246,7 +292,10 @@ static void post(void)
     if (cancel) return;
     job.ok=code>=200 && code<300;
     if (job.kind==INGEST) delivery_result(job.trusted?"HTTPS":"HTTP",code);
-    if (job.kind==INGEST && job.ok && job.trusted) job.has_control=report_controls(&job.control,reply);
+    if (job.kind==INGEST && job.ok && job.trusted) {
+        job.has_control=report_controls(&job.control,reply);
+        report_notice(&job.notice,reply);
+    }
 }
 
 static void *worker(void *unused)
@@ -271,6 +320,7 @@ static void enqueue(enum Kind kind)
         started=pthread_create(&thread,NULL,worker,NULL)==0;
         if (!started) {
             status=REPORTS_FAILED;
+            update.state=UPDATE_FAILED;
             return;
         }
     }
@@ -295,9 +345,26 @@ void reports_screenshots(bool enabled)
     if (!enabled) cancel_shot();
 }
 
+static void receive_notice(void)
+{
+    if (!job.notice.id) return;
+    for (unsigned i=0;i<8;++i) if (notices.shown[i]==job.notice.id) return;
+    notices.shown[notices.count++%8]=job.notice.id;
+    notices.next=job.notice;
+}
+
 static void finish_job(void)
 {
-    if (cancel || job.kind!=INGEST) return;
+    if (cancel) return;
+    if (job.kind==RELEASE) {
+        bool failed=job.update.state==UPDATE_FAILED;
+        if (failed) schedule.next_update=schedule.now+120*SECOND;
+        /* A background check that fails keeps the last good answer. */
+        if (!failed || update.state==UPDATE_CHECKING) update=job.update;
+        return;
+    }
+    if (job.kind!=INGEST) return;
+    receive_notice();
     status=job.ok ? REPORTS_DELIVERED : REPORTS_FAILED;
     schedule.accepted=job.ok && job.trusted;
     if (!schedule.accepted || !job.has_control) return;
@@ -315,12 +382,32 @@ static void stop_session(void)
     cancel=true;
     capture.ticket=0;
     schedule.accepted=false;
+    schedule.last_update=0;
     status=REPORTS_OFF;
+    update.state=UPDATE_OFF;
+    notices.next.id=0;
+}
+
+void reports_check_update(void)
+{
+    if (status==REPORTS_OFF || (busy && job.kind==RELEASE) ||
+        (schedule.last_update && schedule.now<schedule.last_update+10*SECOND)) return;
+    schedule.next_update=schedule.now;
+    update.state=UPDATE_CHECKING;
+}
+
+bool reports_notice(char *out, size_t size)
+{
+    if (!notices.next.id) return false;
+    snprintf(out,size,"%s",notices.next.text);
+    notices.next.id=0;
+    return true;
 }
 
 void reports_shutdown(void)
 {
     stop_session();
+    memset(&notices,0,sizeof notices);
     schedule.shots=false;
     if (!started) return;
     pthread_mutex_lock(&lock);
@@ -339,11 +426,14 @@ void reports_tick(bool enabled,uint64_t now_us,unsigned fps,unsigned height,
         if (status!=REPORTS_OFF) stop_session();
         return;
     }
+    schedule.now=now_us;
     if (status==REPORTS_OFF) {
         status=REPORTS_PENDING;
         schedule.start=now_us;
         schedule.next_report=now_us+5*SECOND;
         schedule.next_shot=now_us+10*SECOND;
+        schedule.next_update=now_us+20*SECOND;
+        update.state=UPDATE_CHECKING;
         schedule.report_seconds=60;
         schedule.shot_seconds=300;
     }
@@ -361,6 +451,12 @@ void reports_tick(bool enabled,uint64_t now_us,unsigned fps,unsigned height,
                                  fps,height,pad_mask,pc,boot_status};
         status=REPORTS_PENDING;
         enqueue(INGEST);
+        return;
+    }
+    if (now_us>=schedule.next_update) {
+        schedule.last_update=now_us;
+        schedule.next_update=now_us+1800*SECOND;
+        enqueue(RELEASE);
         return;
     }
     if (boot_status!=2 || !schedule.accepted || !schedule.shots ||
@@ -401,9 +497,13 @@ void reports_tick(bool enabled,uint64_t now_us,unsigned fps,unsigned height,
 {
     (void)now_us; (void)fps; (void)height; (void)pad_mask; (void)pc; (void)boot_status;
     status=enabled ? REPORTS_OFFLINE : REPORTS_OFF;
+    update.state=enabled ? UPDATE_OFFLINE : UPDATE_OFF;
 }
 
-void reports_shutdown(void) { status=REPORTS_OFF; }
+void reports_check_update(void) {}
+bool reports_notice(char *out,size_t size) { (void)out; (void)size; return false; }
+
+void reports_shutdown(void) { status=REPORTS_OFF; update.state=UPDATE_OFF; }
 void reports_screenshots(bool enabled) { (void)enabled; }
 unsigned reports_want_frame(void) { return 0; }
 void reports_drop_frame(unsigned ticket) { (void)ticket; }

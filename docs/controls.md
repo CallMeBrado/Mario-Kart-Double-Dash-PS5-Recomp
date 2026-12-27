@@ -65,6 +65,9 @@ For softer edges at 1440p, try Low anti-aliasing first. If the image looks too s
 The FPS counter and anonymous logs default to On. Debug info starts off.
 **Send anonymous logs** covers performance data and periodic game
 screenshots. Turning it off stops both. Settings persist across updates.
+**Notifications** shows [messages from the maintainer](reports.md#notifications-and-updates)
+outside online play and defaults to On. **Updates** shows new versions and
+what changed. Both need **Send anonymous logs**.
 The menu consumes player one's input while open. The game continues to run
 and players two through four retain control. Press Options first to pause
 an offline race.

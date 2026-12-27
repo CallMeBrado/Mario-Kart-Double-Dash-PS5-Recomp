@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include "app.h"
 #include "picture.h"
+#include "reports.h"
 #include "tuning.h"
 
 typedef struct {
@@ -20,6 +21,10 @@ typedef struct {
     int max_anisotropy, stick_x, stick_y, gpu;
     Tuning tune;
     int binding,listen,pause_guide;
+    int notifications;
+    char notice[128];          /* shown while not empty */
+    const ReportUpdate *update; /* NULL until the app has one */
+    int updates_page, scroll, check_update;
 } Ui;
 
 typedef struct {

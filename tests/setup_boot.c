@@ -81,7 +81,7 @@ void open_pack_menu(void) {
     step(0x100000);
     tap(0x100000);
     tap(0x400);
-    for (unsigned i=0;i<3;++i) tap(0x40);
+    for (unsigned i=0;i<4;++i) tap(0x40);
     tap(0x4000);
     assert(screen[0]==0xff101e3b);
 }

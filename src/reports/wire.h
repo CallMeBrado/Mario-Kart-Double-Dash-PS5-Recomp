@@ -13,6 +13,8 @@
 #define REPORT_VERSION "1.0.3"
 #define REPORT_PROJECT "mkdd-ps5"
 #define REPORT_DEFAULT_SERVER "logs.callmebrado.xyz"
+/* The update check names the game and its version, and carries no IDs. */
+#define REPORT_RELEASE "{\"project\":\"" REPORT_PROJECT "\",\"version\":\"" REPORT_VERSION "\"}"
 
 typedef struct {
     char host[128];

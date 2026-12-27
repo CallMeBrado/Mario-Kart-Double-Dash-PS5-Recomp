@@ -176,13 +176,173 @@ static void expect_relaunch(const char before[90],const char after[90])
     assert(!memcmp(after+INSTALL,ids,HEX) && memcmp(after+SESSION,ids+HEX,HEX));
 }
 
-static void respond(int client,const char *body)
+static void respond_code(int client,int code,const char *body)
 {
-    char reply[512];
-    int n=snprintf(reply,sizeof reply,"HTTP/1.1 200 OK\r\nConnection: close\r\n"
-                   "Content-Length: %zu\r\n\r\n%s",strlen(body),body);
+    char reply[4096];
+    int n=snprintf(reply,sizeof reply,"HTTP/1.1 %d Test\r\nConnection: close\r\n"
+                   "Content-Length: %zu\r\n\r\n%s",code,strlen(body),body);
     assert(n>0 && n<(int)sizeof reply && send(client,reply,n,0)==n);
     close(client);
+}
+
+static void respond(int client,const char *body) { respond_code(client,200,body); }
+
+/* Only the game and its version. No IDs. */
+static int receive_check(int server,unsigned second)
+{
+    struct pollfd p={.fd=server,.events=POLLIN};
+    for (int i=0;i<400 && poll(&p,1,5)!=1;i++) tick(second);
+    assert(p.revents&POLLIN);
+    int client=accept(server,NULL,NULL);
+    assert(client>=0);
+    char request[1024]={0};
+    size_t size=0;
+    p.fd=client;
+    do {
+        assert(poll(&p,1,2000)==1);
+        ssize_t n=recv(client,request+size,sizeof request-size-1,0);
+        assert(n>0);
+        size+=(size_t)n;
+    } while (request[size-1]!='}');
+    assert(strstr(request,"POST /api/v1/release HTTP/1.1\r\nHost: 127.0.0.1:")==request);
+    const char *body=strstr(request,"\r\n\r\n");
+    assert(body && !strcmp(body+4,"{\"project\":\"mkdd-ps5\",\"version\":\"" REPORT_VERSION "\"}"));
+    return client;
+}
+
+static void answer_check(int server,unsigned second,int code,const char *body,int state)
+{
+    respond_code(receive_check(server,second),code,body);
+    for (int i=0;i<400 && reports_update()->state!=state;i++) {
+        usleep(5000);
+        tick(second);
+    }
+    assert(reports_update()->state==state);
+}
+
+static void ingest(int server,unsigned second,const char *body)
+{
+    char ids[90];
+    tick(second);
+    respond(receive_report(server,ids),body);
+    wait_for_result(second,REPORTS_DELIVERED);
+}
+
+static void no_traffic(int server,unsigned second)
+{
+    struct pollfd p={.fd=server,.events=POLLIN};
+    for (int i=0;i<10;i++) {
+        tick(second);
+        assert(poll(&p,1,5)==0);
+    }
+}
+
+static const char current[]="{\"ok\":true,\"update\":0,\"latest\":\"2.10.0\",\"notes\":\"\"}";
+
+static void test_updates(int server)
+{
+    const ReportUpdate *u=reports_update();
+    const char *quiet="{\"interval\":900,\"shot_interval\":0}";
+    assert(u->state==UPDATE_OFF);
+    reports_screenshots(true);
+    tick(0);
+    assert(u->state==UPDATE_CHECKING);
+    ingest(server,5,quiet);
+    no_traffic(server,19);
+    answer_check(server,20,200,"{\"ok\": true, \"update\": 1, \"latest\": \"2.10.0\", "
+                 "\"notes\": \"- One \\\"two\\\"\\n- caf\\u00e9 \\\\ \\ttab\"}",UPDATE_AVAILABLE);
+    assert(!strcmp(u->latest,"2.10.0") && !strcmp(u->notes,"- One \"two\"\n- caf? \\  tab"));
+    /* Asking again too soon changes nothing. */
+    reports_check_update();
+    assert(u->state==UPDATE_AVAILABLE);
+    no_traffic(server,29);
+    ingest(server,905,quiet);
+    ingest(server,1805,quiet);
+    no_traffic(server,1819);
+    /* A background failure keeps the answer and is retried in two minutes. */
+    answer_check(server,1820,500,"{}",UPDATE_AVAILABLE);
+    no_traffic(server,1821);
+    assert(u->state==UPDATE_AVAILABLE);
+    no_traffic(server,1939);
+    answer_check(server,1941,200,current,UPDATE_CURRENT);
+    assert(reports_status()==REPORTS_DELIVERED);
+    static const struct { int code; const char *body; int state; } answers[]={
+        {503,"{\"error\": \"not checked yet\"}",UPDATE_UNLISTED},
+        {503,"<html>",UPDATE_FAILED},
+        {200,"{\"ok\":true,\"update\":1}",UPDATE_FAILED},
+        {200,"{\"latest\":\"3\",\"update\":\"1\"}",UPDATE_FAILED},
+        {400,"{\"error\":\"bad project\"}",UPDATE_FAILED},
+        {200,current,UPDATE_CURRENT},
+    };
+    for (unsigned i=0;i<sizeof answers/sizeof answers[0];i++) {
+        unsigned second=1952+11*i;
+        tick(second);
+        reports_check_update();
+        assert(u->state==UPDATE_CHECKING);
+        answer_check(server,second,answers[i].code,answers[i].body,answers[i].state);
+    }
+    /* Turning logs off cancels a check in progress. */
+    tick(2100);
+    reports_check_update();
+    int client=receive_check(server,2100);
+    reports_tick(false,2101*UINT64_C(1000000),0,0,0,0,0);
+    assert(u->state==UPDATE_OFF);
+    char byte;
+    struct pollfd p={.fd=client,.events=POLLIN};
+    assert(poll(&p,1,1000)==1 && recv(client,&byte,1,0)==0);
+    close(client);
+    reports_check_update();
+    assert(u->state==UPDATE_OFF);
+    reports_shutdown();
+}
+
+static void test_notices(int server)
+{
+    char text[128]="";
+    const char *first="{\"ok\": true, \"interval\": 5, \"notice_id\": 1001002003, "
+                      "\"notice\": \"Say \\\"hi\\\"\\nnow \\u2019\"}";
+    assert(!reports_notice(text,sizeof text));
+    reports_screenshots(false);
+    reports_screenshots(true);
+    tick(0);
+    ingest(server,5,"{\"interval\":5,\"shot_interval\":0}");
+    reports_check_update();
+    answer_check(server,6,200,current,UPDATE_CURRENT);
+    /* It waits until the display takes it, then never repeats in this run. */
+    ingest(server,10,first);
+    ingest(server,15,first);
+    assert(reports_notice(text,sizeof text) && !strcmp(text,"Say \"hi\" now ?"));
+    ingest(server,20,first);
+    assert(!reports_notice(text,sizeof text));
+    ingest(server,25,"{\"interval\":5,\"notice_id\":7,\"notice\":\"Next\"}");
+    assert(reports_notice(text,sizeof text) && !strcmp(text,"Next"));
+    /* A malformed notice is ignored and leaves the timing in charge. */
+    static const char *const bad[]={
+        "{\"interval\":5,\"notice_id\":0,\"notice\":\"zero\"}", "{\"interval\":5,\"notice_id\":8}",
+        "{\"interval\":5,\"notice\":\"no id\"}", "{\"interval\":5,\"notice_id\":9,\"notice\":null}",
+        "{\"interval\":5,\"notice_id\":\"9\",\"notice\":\"text id\"}",
+        "{\"interval\":5,\"notice_id\":9,\"notice\":\"a\",\"notice\":\"b\"}",
+    };
+    unsigned second=30;
+    for (unsigned i=0;i<sizeof bad/sizeof bad[0];i++,second+=5) {
+        ingest(server,second,bad[i]);
+        assert(!reports_notice(text,sizeof text));
+    }
+    /* Text inside a notice cannot change the timing, and long text is cut. */
+    char longest[600];
+    snprintf(longest,sizeof longest,"{\"interval\":5,\"notice_id\":11,\"notice\":\"\\\",\\\"interval\\\":900%0300d\"}",0);
+    ingest(server,second,longest);
+    ingest(server,second+5,longest);
+    assert(reports_notice(text,sizeof text) && strlen(text)==127 && !strncmp(text,"\",\"interval\":9",14));
+    /* Switching logs off drops a waiting notice. A relaunch shows it again. */
+    ingest(server,second+10,"{\"interval\":5,\"notice_id\":12,\"notice\":\"Wait\"}");
+    reports_tick(false,(second+11)*UINT64_C(1000000),0,0,0,0,0);
+    assert(!reports_notice(text,sizeof text));
+    reports_shutdown();
+    tick(0);
+    ingest(server,5,first);
+    assert(reports_notice(text,sizeof text) && !strncmp(text,"Say",3));
+    reports_shutdown();
 }
 
 static unsigned take_frame(uint64_t now)
@@ -253,6 +413,9 @@ static void test_screenshots(int server)
     tick(305);
     respond(receive_report(server,ids),"{\"shot_interval\":15,\"unknown\":1}");
     wait_for_result(305,REPORTS_DELIVERED);
+    /* Get the first update check out of the way of the exact counts below. */
+    reports_check_update();
+    answer_check(server,306,200,current,UPDATE_CURRENT);
     tick(309);
     assert(!reports_want_frame());
     unsigned first=take_frame(310000000);
@@ -337,6 +500,7 @@ static void test_loopback(void)
     assert(send(client, ok, sizeof ok - 1, 0) == sizeof ok - 1);
     close(client);
     wait_for_result(5, REPORTS_DELIVERED);
+    answer_check(server, 20, 200, current, UPDATE_CURRENT);
     tick(64);
     assert(poll(&wait, 1, 50) == 0);
     tick(65);
@@ -367,6 +531,8 @@ static void test_loopback(void)
     close(client);
     reports_shutdown();
     test_screenshots(server);
+    test_updates(server);
+    test_notices(server);
     close(server);
     FILE *f=fopen(reports_test_identity,"wb");
     assert(f && fwrite("bad",1,3,f)==3 && !fclose(f));
@@ -390,7 +556,7 @@ int main(void)
     test_loopback();
 #else
     reports_tick(true, 90000000, 60, 1080, 1, 0x80003154, 1);
-    assert(reports_status() == REPORTS_OFFLINE);
+    assert(reports_status() == REPORTS_OFFLINE && reports_update()->state == UPDATE_OFFLINE);
     reports_screenshots(true);
     reports_tick(true, 170000000, 60, 1080, 1, 0x80003154, 2);
     assert(!reports_want_frame());

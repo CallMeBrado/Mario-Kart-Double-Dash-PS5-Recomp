@@ -22,6 +22,24 @@ console interface, browser setup and port overlays. Turning reports off
 cancels pending work. A request in transit might already have reached the
 collector.
 
+## Notifications and updates
+
+Versions after 1.0.3 add two options to **System**. Both use the same server,
+so they work only while **Send anonymous logs** is on.
+
+* **Notifications** shows messages sent from the dashboard's **Notices** card,
+  including its reminder to players on an older version. Each message covers
+  the top of the screen for eight seconds, once per launch. It arrives with
+  the next report. Messages never appear during online play and wait until it
+  ends. The setting is on by default, and a message received while it is off
+  appears if it is switched on again during that launch. Screenshots never
+  contain the message.
+* **Updates** shows whether a newer version is out and its release notes. The
+  game checks 20 seconds after reporting starts and then every 30 minutes, or
+  after two minutes if a check fails. Opening the page or pressing Cross on it
+  checks right away, at most once every ten seconds. The check sends only the
+  project key and the version. The game never downloads or installs anything.
+
 ## Docker collector
 
 The client follows the [Pokopia reporting protocol](https://github.com/CallMeBrado/Pokopia-PS5-Recomp/blob/bd1a2b5bbf982e08d6c2a446ea25989efb3f545b/gfx-bridge/telemetry.c).
@@ -29,6 +47,10 @@ It posts JSON to `https://logs.callmebrado.xyz/api/v1/ingest` with the
 project key **mkdd-ps5**. The existing Docker collector accepts that key
 alongside the Pokopia and Z-A projects. If deploying a new instance,
 include the project key in its `PROJECTS` allowlist. Any HTTP 2xx status counts as delivery.
+The update check posts to `/api/v1/release`. For that, the collector's
+`GITHUB_REPOS` setting needs the entry
+`mkdd-ps5=CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp`. Until then the page
+says **No release yet**.
 The client verifies the server's certificate and ignores redirects.
 Once the game is running, the dashboard can set the report interval to 5–900 seconds and the
 screenshot interval to 15–3,600 seconds. A zero screenshot interval stops
@@ -38,7 +60,8 @@ To point the title at a different Docker host, put a single line such as
 `192.168.1.20:8080` in `/data/mkdd/telemetry-server.txt` on PS5. Use the host's
 LAN IPv4 address and published port. This legacy HTTP override allows
 text reports only on a trusted LAN. Remove the file to use the HTTPS
-collector and screenshots. A malformed override prevents delivery.
+collector and screenshots. The override also stops update checks and
+messages. A malformed override prevents delivery.
 
 ## Data and limits
 
@@ -70,7 +93,8 @@ collector and screenshots. A malformed override prevents delivery.
 
 Run the following from the project root on Linux or WSL. The loopback
 test binds an ephemeral port on 127.0.0.1. It checks actual requests,
-response handling, cadence, cancellation, stable IDs and screenshot uploads.
+response handling, cadence, cancellation, stable IDs, screenshot uploads,
+notices and update answers.
 
     mkdir -p .local/reports
     export TMPDIR="$PWD/.local/reports"

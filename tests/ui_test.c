@@ -181,11 +181,23 @@ static void test_menu(Ui *ui, const char *path)
     assert(!saved.anonymous_logs);
     tap(ui, DOWN);
     tap(ui, CROSS);
+    ui_init(&saved, path);
+    assert(!ui->notifications && !saved.notifications && !saved.anonymous_logs);
+    tap(ui, SQUARE);
+    assert(!ui->notifications);
+    tap(ui, LEFT);
+    ui_init(&saved, path);
+    assert(ui->notifications && saved.notifications);
+    tap(ui, DOWN);
+    tap(ui, CROSS);
     assert(ui->upload_pack);
     ui->upload_pack = 0;
-    /* One reporting toggle. Close follows the texture upload directly. */
+    /* One reporting toggle, then notifications, textures, updates and Close. */
     tap(ui, DOWN);
-    assert(ui->row==4);
+    tap(ui, RIGHT);
+    assert(ui->row==5 && !ui->updates_page && !ui->check_update);
+    tap(ui, DOWN);
+    assert(ui->row==6);
     tap(ui, DOWN);
     assert(ui->row==0);
     tap(ui, DOWN); tap(ui, DOWN); tap(ui, CROSS);
@@ -349,6 +361,8 @@ static void test_draw(void)
     assert(ui_label_width(19, "OpenGL interpolates race frames at 120 Hz. Game speed stays the same.") < 888);
     assert(ui_label_width(19, "16:9 shows more of the track on both sides. Restart to apply.") < 888);
     assert(ui_label_width(19, "Shares performance data and periodic game screenshots. Off stops both.") < 888);
+    assert(ui_label_width(19, "Shows new versions and messages from the maintainer outside online play.") < 888);
+    assert(ui_label_width(19, "Messages arrive with reports. Turn on Send anonymous logs to get them.") < 888);
     assert(ui_label_width(19, "Reporting is off. No performance data or screenshots are sent.") < 888);
     assert(ui_label_width(21, "Current render size    2160p  16:9        Display    60 Hz  (limits frame rate)") < 888);
     tap(&ui, DOWN);
@@ -392,6 +406,94 @@ static void test_draw(void)
         for (int i = 1920; i < STRIDE; ++i) assert(!fb[j][i]);
 }
 
+static unsigned painted(const uint32_t *p, UiRect r)
+{
+    unsigned hash=2166136261u;
+    for (int y=r.y;y<r.y+r.h;y++) for (int x=r.x;x<r.x+r.w;x++) hash=(hash^p[STRIDE*y+x])*16777619u;
+    return hash;
+}
+
+static void test_notice(void)
+{
+    static uint32_t p[H * STRIDE];
+    UiStats stats = {.gx_fps = 60.f, .display_hz = 60, .active_height = 448, .active_widescreen = 1};
+    Ui ui;
+    ui_init(&ui, NULL);
+    ui.open = ui.show_debug = 1;
+    memset(ui.notice, 'W', sizeof ui.notice - 1);
+    /* Clear of the menu and counters, at any text length and in every layout. */
+    for (int layout = FRAME_STANDARD; layout <= FRAME_WIDE_RESULTS; ++layout) {
+        stats.layout = layout;
+        UiPanels out = ui_draw(&ui, p, STRIDE, &stats);
+        assert(out.count == 4);
+        for (int i = 0; i < 4; ++i) for (int j = 0; j < i; ++j) {
+            UiRect a = out.rects[i], b = out.rects[j];
+            assert(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y);
+        }
+        /* The player selection prompt starts at y=164. */
+        UiRect r = out.rects[1];
+        assert(r.y + r.h < 164);
+        for (int y = r.y + 3; y < r.y + r.h - 3; ++y)
+            for (int x = r.x + r.w - 30; x < r.x + r.w - 3; ++x)
+                assert(p[STRIDE * y + x] == p[STRIDE * (r.y + 3) + x]);
+    }
+    ui.notice[0] = 0;
+    assert(ui_draw(&ui, p, STRIDE, &stats).count == 3);
+}
+
+static void test_updates(void)
+{
+    static uint32_t p[H * STRIDE];
+    static ReportUpdate update;
+    const UiStats stats = {.active_height = 448, .active_widescreen = 1};
+    Ui ui;
+    ui_init(&ui, NULL);
+    ui.show_fps = 0;
+    ui.update = &update;
+    open_menu(&ui);
+    tap(&ui, L1);
+    for (int i = 0; i < 5; ++i) tap(&ui, DOWN);
+    tap(&ui, CROSS);
+    assert(ui.updates_page && ui.check_update);
+    ui.check_update = 0;
+    strcpy(update.latest, "1.2.3");
+    unsigned seen[UPDATE_FAILED + 1];
+    for (int s = 0; s <= UPDATE_FAILED; ++s) {
+        update.state = s;
+        UiPanels out = ui_draw(&ui, p, STRIDE, &stats);
+        assert(out.count == 1);
+        seen[s] = painted(p, out.rects[0]);
+        for (int i = 0; i < s; ++i) assert(seen[i] != seen[s]);
+    }
+    /* Long notes scroll to the end and stop. Every line stays in the box. */
+    update.state = UPDATE_AVAILABLE;
+    size_t n = 0;
+    for (int i = 0; i < 25; ++i) n += (size_t)snprintf(update.notes + n, sizeof update.notes - n,
+        "- Item %d fixes a longer problem that needs more than a single line to describe in full\n", i);
+    memset(update.notes + n, 'W', sizeof update.notes - n - 1);
+    unsigned page = painted(p, ui_draw(&ui, p, STRIDE, &stats).rects[0]);
+    for (int i = 0; i < 160; ++i) {
+        int before = ui.scroll;
+        tap(&ui, DOWN);
+        UiRect r = ui_draw(&ui, p, STRIDE, &stats).rects[0];
+        for (int y = r.y + 250; y < r.y + 590; ++y)
+            for (int x = r.x + r.w - 62; x < r.x + r.w - 40; ++x) assert(p[STRIDE * y + x] == 0xfff7f8fa);
+        unsigned next = painted(p, r);
+        assert((ui.scroll != before) == (next != page));
+        page = next;
+    }
+    assert(ui.scroll > 30 && ui.scroll < 150);
+    int last = ui.scroll;
+    tap(&ui, UP);
+    assert(ui.scroll == last - 1 && !ui.check_update);
+    tap(&ui, CROSS);
+    assert(ui.check_update && !ui.scroll && ui.updates_page);
+    tap(&ui, CIRCLE);
+    assert(ui.open && !ui.updates_page && ui.row == 5);
+    tap(&ui, CIRCLE);
+    assert(!ui.open);
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2) {
@@ -413,7 +515,7 @@ int main(int argc, char **argv)
     assert(!fclose(file));
     ui_init(&ui, argv[1]);
     assert(ui.widescreen && ui.render_height == 1440 && ui.target_fps == 60);
-    assert(ui.anti_aliasing == 1 && ui.sharpness == 2 && !ui.anonymous_logs);
+    assert(ui.anti_aliasing == 1 && ui.sharpness == 2 && !ui.anonymous_logs && ui.notifications);
     /* The separate screenshot preference from v1.0.1 has no effect either way. */
     for (int logs = 0; logs < 2; ++logs) {
         file = fopen(argv[1], "w");
@@ -431,6 +533,7 @@ int main(int argc, char **argv)
           "anti_aliasing=-1\nsharpness=-2\nanti_aliasing=1bad\nsharpness=2.5\n"
           "game_screenshots=1\ngame_screenshots=2\nunknown_setting=1\n"
           "anonymous_logs=1bad\nanonymous_logs=-1\n"
+          "notifications=2\nnotifications=-1\n"
           "anonymous_logs=100000\nfps_counter=5\ndebug_info=2\n", file);
     assert(!fclose(file));
     test_menu(&ui, argv[1]);
@@ -447,6 +550,8 @@ int main(int argc, char **argv)
     assert(remove(argv[1]) == 0);
     test_label_reuse();
     test_draw();
+    test_notice();
+    test_updates();
     puts("Port settings, persistence and HUD tests passed.");
     return 0;
 }

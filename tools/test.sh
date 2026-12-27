@@ -30,6 +30,8 @@ $cc tests/reports_test.c src/reports.c -o "$out/reports"
 "$out/reports"
 $cc -DMKDD_REPORTS_LOOPBACK tests/reports_test.c src/reports.c -o "$out/loopback"
 "$out/loopback"
+$cc -DMKDD_GUEST tests/notice_test.c -o "$out/notices"
+"$out/notices"
 for name in pads tev finish_clock; do
     $cxx tests/"$name"_test.cpp -o "$out/$name"
     "$out/$name"
