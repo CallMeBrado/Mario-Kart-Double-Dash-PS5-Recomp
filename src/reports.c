@@ -64,7 +64,7 @@ static bool started,queued,closing,hang_up;
 /* State below belongs only to the display thread. */
 static struct {
     bool shots,accepted,live_allowed;
-    uint64_t now,start,next_report,next_shot,next_update,last_update,
+    uint64_t now,start,next_report,next_shot,last_shot,next_update,last_update,
              last_report,next_poll,next_live,live_until;
     ReportLive live;
     unsigned sequence;
@@ -445,8 +445,13 @@ static void finish_job(void)
         schedule.report_seconds=cfg.interval;
         schedule.next_report=job.at+cfg.interval*SECOND;
     }
-    if (cfg.shot_interval==0 || (cfg.shot_interval>=15 && cfg.shot_interval<=3600))
+    if (cfg.shot_interval==0 || (cfg.shot_interval>=15 && cfg.shot_interval<=3600)) {
+        /* Count from the last screenshot, or a shorter interval would only
+         * start after the one already planned. */
         schedule.shot_seconds=cfg.shot_interval;
+        if (schedule.last_shot)
+            schedule.next_shot=schedule.last_shot+cfg.shot_interval*SECOND;
+    }
 }
 
 static void stop_session(void)
@@ -552,6 +557,7 @@ void reports_tick(bool enabled,uint64_t now_us,unsigned fps,unsigned height,
         schedule.start=now_us;
         schedule.next_report=now_us+5*SECOND;
         schedule.next_shot=now_us+10*SECOND;
+        schedule.last_shot=0;
         schedule.next_update=now_us+20*SECOND;
         update.state=UPDATE_CHECKING;
         schedule.report_seconds=60;
@@ -591,6 +597,7 @@ void reports_tick(bool enabled,uint64_t now_us,unsigned fps,unsigned height,
     }
     if (capture.ticket || boot_status!=2 || !schedule.accepted) return;
     if (shot_due()) {
+        schedule.last_shot=now_us;
         schedule.next_shot=now_us+schedule.shot_seconds*SECOND;
         offer_picture(SHOT,REPORT_SHOT_W,REPORT_SHOT_H);
     } else if (live_due()) {

@@ -540,6 +540,43 @@ static void rest(int server,uint64_t now)
     }
 }
 
+/* A shorter interval counts from the last screenshot. It must not wait for
+ * the one planned at the old interval. */
+static void test_shot_interval(int server)
+{
+    unsigned char *none;
+    int w,h;
+    char ids[91]={0};
+    reports_screenshots(true);
+    tick(0);
+    tick(5);
+    respond(receive_report(server,ids),"{\"interval\":30,\"shot_interval\":300}");
+    wait_for_result(5,REPORTS_DELIVERED);
+    reports_check_update();
+    answer_check(server,6,200,current,UPDATE_CURRENT);
+    unsigned ticket=take_frame(10000000);
+    for (unsigned i=0;i<REPORT_SHOT_BYTES;i++) buffer[i]=(unsigned char)i;
+    reports_give_frame(ticket);
+    respond(expect_screenshot(server,10,ids),"{}");
+    tick(34);
+    assert(!reports_want_frame(&none,&w,&h));
+    struct pollfd p={.fd=server,.events=POLLIN};
+    for (int i=0;i<400;i++) {
+        tick(35);
+        if (poll(&p,1,5)==1) break;
+    }
+    respond(receive_report(server,ids),"{\"interval\":900,\"shot_interval\":30}");
+    wait_for_result(35,REPORTS_DELIVERED);
+    tick(39);
+    assert(!reports_want_frame(&none,&w,&h));
+    ticket=take_frame(40000000);
+    reports_drop_frame(ticket);
+    tick(69);
+    assert(!reports_want_frame(&none,&w,&h));
+    reports_drop_frame(take_frame(70000000));
+    reports_shutdown();
+}
+
 static void test_live(int server)
 {
     const char *on="{\"ok\":true,\"shot_interval\":0,\"live\":1,\"live_fps\":5,\"live_h\":720}";
@@ -717,6 +754,7 @@ static void test_loopback(void)
     test_screenshots(server);
     test_updates(server);
     test_notices(server);
+    test_shot_interval(server);
     test_live(server);
     test_fast_live(server);
     close(server);
