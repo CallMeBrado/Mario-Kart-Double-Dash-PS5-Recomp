@@ -46,10 +46,14 @@ collector and screenshots. A malformed override prevents delivery.
   loading, in-game or stopped state, integer boot status, DOL entry address,
   FPS, render height and connected controller count. The log is a single
   line generated from those values. Firmware and hardware fields are empty.
-* The collector's install and session fields are two random 128-bit values
-  in `/data/mkdd/report-id.bin`. Relaunches, updates, user switches and
-  disabling then re-enabling reports all retain the same dashboard entry.
-  Removing the file with the game closed starts a new history.
+* The collector's install and session fields are two random 128-bit values.
+  The install ID stays in `/data/mkdd/report-id.bin` through relaunches,
+  updates and user switches, so a console remains one player on the
+  dashboard. Removing the file with the game closed starts a new history.
+* Every launch gets a new session ID, so earlier sessions keep their own
+  status, logs and screenshots. Disabling then re-enabling reports during a
+  launch continues its session. Versions 1.0.0 and 1.0.1 reused one session
+  for every launch.
 * Reporting excludes save files, PS5 profile details, hardware IDs,
   arbitrary files and online profile keys. A reverse proxy can see
   source IPs. The persistent ID links reports from this installation.

@@ -200,11 +200,23 @@ static int send_request(const char *path,const char *type,const void *data,size_
     return plain_post(dest,path,type,data,n,reply,cap);
 }
 
+/* The saved installation ID, then a session ID for this launch only. The
+ * collector keeps one entry per session, so reusing one overwrites the
+ * previous launch and pushes out its screenshots. The file keeps its v1.0.1
+ * size. Its second half was the permanent session ID and is now ignored. */
+static uint8_t tokens[32];
+static bool identified;
+
+static bool load_ids(void)
+{
+    if (!identified) identified=report_identity(IDENTITY,tokens) && random_bytes(tokens+16,16);
+    return identified;
+}
+
 static void post(void)
 {
-    static uint8_t tokens[32];
     job.ok=job.trusted=job.has_control=false;
-    if (job.kind==INGEST && !report_identity(IDENTITY,tokens)) {
+    if (job.kind==INGEST && !load_ids()) {
         delivery_result("identity",errno);
         return;
     }
@@ -313,7 +325,7 @@ void reports_shutdown(void)
     pthread_cond_signal(&wake);
     pthread_mutex_unlock(&lock);
     pthread_join(thread,NULL);
-    started=closing=busy=false;
+    started=closing=busy=identified=false;
     job.kind=IDLE;
 }
 

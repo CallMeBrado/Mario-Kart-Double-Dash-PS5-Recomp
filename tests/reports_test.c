@@ -135,6 +135,20 @@ static int receive_report(int server, char ids[90])
     return client;
 }
 
+/* A relaunch keeps the installation ID and starts another session. */
+static void expect_relaunch(const char before[90],const char after[90])
+{
+    enum { INSTALL=11, SESSION=56, HEX=32 };
+    assert(!memcmp(before,"\"install\":\"",INSTALL) && !memcmp(before+44,",\"session\":\"",12));
+    assert(!memcmp(before,after,SESSION));
+    assert(memcmp(before+SESSION,after+SESSION,HEX));
+    uint8_t saved[32];
+    char ids[64];
+    assert(report_identity(reports_test_identity,saved));
+    report_ids(ids,saved);
+    assert(!memcmp(after+INSTALL,ids,HEX) && memcmp(after+SESSION,ids+HEX,HEX));
+}
+
 static void respond(int client,const char *body)
 {
     char reply[512];
@@ -322,7 +336,7 @@ static void test_loopback(void)
     tick(200);
     tick(205);
     client = receive_report(server, next);
-    assert(!memcmp(first, next, sizeof first));
+    expect_relaunch(first, next);
     close(client);
     reports_shutdown();
     test_screenshots(server);
