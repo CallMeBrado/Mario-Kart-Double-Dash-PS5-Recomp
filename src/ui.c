@@ -24,13 +24,13 @@ enum {
 };
 enum { CAP, RESOLUTION, WIDESCREEN, ANTI_ALIASING, SHARPNESS, TEXTURES, COUNTER, DEBUG_INFO, LOGS, UPLOAD,
        ANISOTROPY, INTERPOLATION, BRIGHTNESS, CONTRAST, SATURATION, VOLUME, DEAD_ZONE, RESPONSE,
-       SHOTS, PRESET, MUSIC, ENGINE, EFFECTS, FOV, DISTANCE, HUD_SCALE, HUD_X, HUD_Y,
+       PRESET, MUSIC, ENGINE, EFFECTS, FOV, DISTANCE, HUD_SCALE, HUD_X, HUD_Y,
        ACTION, ASSIGN, SWAP, RIGHT_DEAD, TRIGGER, RESTORE, CLOSE_MENU };
 enum { GRAPHICS, PICTURE, GAMEPLAY, AUDIO, VIEW, CONTROLS, SYSTEM };
 static const int graphics_rows[] = {CAP, RESOLUTION, WIDESCREEN, ANTI_ALIASING, SHARPNESS, TEXTURES, CLOSE_MENU};
 static const int picture_rows[] = {ANISOTROPY, INTERPOLATION, BRIGHTNESS, CONTRAST, SATURATION, PRESET, CLOSE_MENU};
 static const int gameplay_rows[] = {VOLUME, DEAD_ZONE, RESPONSE, CLOSE_MENU};
-static const int system_rows[] = {COUNTER, DEBUG_INFO, LOGS, UPLOAD, SHOTS, CLOSE_MENU};
+static const int system_rows[] = {COUNTER, DEBUG_INFO, LOGS, UPLOAD, CLOSE_MENU};
 static const int audio_rows[] = {VOLUME,MUSIC,ENGINE,EFFECTS,CLOSE_MENU};
 static const int view_rows[] = {FOV,DISTANCE,HUD_SCALE,HUD_X,HUD_Y,CLOSE_MENU};
 static const int control_rows[] = {ACTION,ASSIGN,SWAP,RIGHT_DEAD,TRIGGER,RESTORE,CLOSE_MENU};
@@ -75,10 +75,8 @@ void ui_init(Ui *ui, const char *ini_path)
     while (fgets(line, sizeof line, file)) {
         /* A malformed saved reporting preference must not enable uploads. */
         char field[40];
-        if (sscanf(line, " %39[a-z_]", field)==1) {
-            if (!strcmp(field,"anonymous_logs")) ui->anonymous_logs=0;
-            if (!strcmp(field,"game_screenshots")) ui->screenshots=0;
-        }
+        if (sscanf(line, " %39[a-z_]", field)==1 && !strcmp(field,"anonymous_logs"))
+            ui->anonymous_logs=0;
         if (!strchr(line, '\n') && !feof(file)) {
             int ch;
             do { ch = fgetc(file); } while (ch != '\n' && ch != EOF);
@@ -124,7 +122,6 @@ void ui_init(Ui *ui, const char *ini_path)
         if (!strcmp(key, "fps_counter")) ui->show_fps = n;
         if (!strcmp(key, "debug_info")) ui->show_debug = n;
         if (!strcmp(key, "anonymous_logs")) ui->anonymous_logs = n;
-        if (!strcmp(key, "game_screenshots")) ui->screenshots = n;
     }
     fclose(file);
     unsigned used=0;
@@ -148,13 +145,12 @@ static int save_settings(const Ui *ui)
         "anti_aliasing = %d\nsharpness = %d\nfps_counter = %d\ndebug_info = %d\n"
         "anisotropy = %d\ninterpolation = %d\nbrightness = %d\ncontrast = %d\nsaturation = %d\n"
         "volume = %d\ndead_zone = %d\nsensitivity = %d\n"
-        "# Picture sharing requires anonymous logs. Set anonymous_logs to 0 to stop all reporting.\n"
-        "anonymous_logs = %d\ngame_screenshots = %d\nhd_textures = %d\n",
+        "# anonymous_logs: 1 sends anonymous performance data and game screenshots, 0 sends nothing.\n"
+        "anonymous_logs = %d\nhd_textures = %d\n",
         ui->target_fps, ui->render_height, ui->widescreen, ui->anti_aliasing, ui->sharpness,
         ui->show_fps, ui->show_debug, ui->anisotropy, ui->interpolation,
         ui->picture.brightness, ui->picture.contrast, ui->picture.saturation,
-        ui->volume, ui->dead_zone, ui->sensitivity, ui->anonymous_logs,
-        ui->screenshots, ui->hd_textures);
+        ui->volume, ui->dead_zone, ui->sensitivity, ui->anonymous_logs, ui->hd_textures);
     const Tuning *t=&ui->tune;
     if (fprintf(file,"music = %d\nengine = %d\neffects = %d\nright_dead = %d\ntrigger = %d\nswap_sticks = %d\n"
                      "camera_fov = %d\ncamera_distance = %d\nhud_scale = %d\nhud_x = %d\nhud_y = %d\n",
@@ -235,7 +231,6 @@ static void change(Ui *ui, int row, int step)
     case COUNTER: ui->show_fps = !ui->show_fps; break;
     case DEBUG_INFO: ui->show_debug = !ui->show_debug; break;
     case LOGS: ui->anonymous_logs = !ui->anonymous_logs; break;
-    case SHOTS: if (!ui->anonymous_logs) return; ui->screenshots=!ui->screenshots; break;
     case ANISOTROPY: {
         int limit=ui->max_anisotropy;
         if (limit<2) return;
@@ -543,7 +538,6 @@ static const char *value_text(const Ui *ui, int row, char *s, size_t len)
     case COUNTER: return ui->show_fps ? "On" : "Off";
     case DEBUG_INFO: return ui->show_debug ? "On" : "Off";
     case LOGS: return ui->anonymous_logs ? "On" : "Off";
-    case SHOTS: return ui->anonymous_logs && ui->screenshots ? "On" : "Off";
     default: return "";
     }
 }
@@ -573,7 +567,7 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
         "FPS counter", "Debug info", "Send anonymous logs", "Upload texture pack",
         "Anisotropic filtering", "Frame interpolation", "Brightness", "Contrast", "Saturation",
         "Master volume", "Left stick dead zone", "Steering sensitivity",
-        "Game screenshots", "Graphics preset", "Music", "Engines", "Sound effects",
+        "Graphics preset", "Music", "Engines", "Sound effects",
         "Field of view", "Camera distance", "Race HUD scale", "HUD horizontal offset", "HUD vertical offset",
         "Game action", "Assigned button", "Swap sticks", "Right stick dead zone", "Trigger threshold", "Default layout"
     };
@@ -618,7 +612,6 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
         char value[24];
         center(c, vx + 126, mid + 8, 23, ink, value_text(ui, row, value, sizeof value));
         if (ui->row == i && row != UPLOAD && row!=ASSIGN && row!=RESTORE && (row != TEXTURES || ui->pack_installed) &&
-            (row!=SHOTS || ui->anonymous_logs) &&
             (row!=ANISOTROPY || ui->max_anisotropy>1) && (row!=INTERPOLATION || ui->gpu)) {
             center(c, vx + 20, mid + 8, 23, ink, "<");
             center(c, vx + 232, mid + 8, 23, ink, ">");
@@ -680,9 +673,8 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
             : selected==COUNTER ? "Shows the number of game and interpolated frames drawn per second."
             : selected==DEBUG_INFO ? "Displays frame rates, render size, audio level and connected controllers."
             : selected==CLOSE_MENU ? "Return to the game."
-            : !ui->anonymous_logs ? "Reporting is off. Enable anonymous logs to share screenshots."
-            : selected==SHOTS ? "Saves periodic game images with your reports for the maintainer."
-            : "Shares performance data. Turning this off also stops screenshots.";
+            : !ui->anonymous_logs ? "Reporting is off. No performance data or screenshots are sent."
+            : "Shares performance data and periodic game screenshots. Off stops both.";
         center(c,WIDTH/2,TOP+481,21,band,status);
         center(c,WIDTH/2,TOP+509,19,ink,help);
     }

@@ -1,21 +1,26 @@
-# Performance reports and optional screenshots
+# Anonymous reports and screenshots
 
-Hold the touchpad for a second and press L1 for **System**. The PS5 port
-starts with performance reports on and periodic screenshots off. Saved
-choices persist across updates. Turning off **Send anonymous logs** stops
-both types of upload. To start without reporting, set `anonymous_logs = 0` in
-`/data/mkdd/port-settings.ini` before launch.
+To help find and fix problems, the PS5 port sends anonymous performance
+reports and game screenshots to the maintainer. This is **on by default**.
+To turn all of it off, hold the touchpad for a second, press L1 for
+**System** and set **Send anonymous logs** to **Off**. The saved choice
+persists across updates. To start without reporting, set `anonymous_logs = 0`
+in `/data/mkdd/port-settings.ini` before launch.
 
-| Setting | What the maintainer receives |
+| While Send anonymous logs is on | What the maintainer receives |
 | --- | --- |
-| Send anonymous logs | Performance and boot status after five seconds, then once a minute by default. |
+| Performance reports | Performance and boot status after five seconds, then once a minute by default. |
 | Game screenshots | A 480×270 game image around ten seconds after launch, then every five minutes by default. |
 
-Only the player can enable **Game screenshots**. The collector cannot
-request an immediate capture. Text inside the game, including initials, can appear.
-The capture excludes audio, other apps, the console interface,
-browser setup and port overlays. Disabling a feature cancels pending
-work. A request in transit might already have reached the collector.
+Version 1.0.1 and earlier had a separate **Game screenshots** setting that
+started off. Later versions ignore that saved choice: screenshots follow
+**Send anonymous logs**.
+
+The collector cannot request an immediate capture. Text inside the game,
+including initials, can appear. The capture excludes audio, other apps, the
+console interface, browser setup and port overlays. Turning reports off
+cancels pending work. A request in transit might already have reached the
+collector.
 
 ## Docker collector
 
@@ -25,7 +30,7 @@ project key **mkdd-ps5**. The existing Docker collector accepts that key
 alongside the Pokopia and Z-A projects. If deploying a new instance,
 include the project key in its `PROJECTS` allowlist. Any HTTP 2xx status counts as delivery.
 The client verifies the server's certificate and ignores redirects.
-When screenshots are enabled, the dashboard can set the report interval to 5–900 seconds and the
+Once the game is running, the dashboard can set the report interval to 5–900 seconds and the
 screenshot interval to 15–3,600 seconds. A zero screenshot interval stops
 periodic captures. The collector stores those images as PNG files.
 
@@ -33,7 +38,7 @@ To point the title at a different Docker host, put a single line such as
 `192.168.1.20:8080` in `/data/mkdd/telemetry-server.txt` on PS5. Use the host's
 LAN IPv4 address and published port. This legacy HTTP override allows
 text reports only on a trusted LAN. Remove the file to use the HTTPS
-collector and optional screenshots. A malformed override prevents delivery.
+collector and screenshots. A malformed override prevents delivery.
 
 ## Data and limits
 

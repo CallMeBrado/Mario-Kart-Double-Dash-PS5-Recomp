@@ -617,8 +617,8 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
         app.mark=now; app.samples=0; app.last_vi=vi; app.last_gx=gx; app.last_interp=interp;
     }
     app.stats.stage = app.stage==FAILED ? "BOOT FAILED" : app.stage==LOADING ? "BOOTING" : "RUNNING";
-    const bool images=app.ui.anonymous_logs && app.ui.screenshots &&
-                      app.stage==RUNNING && app.first_frame && !app.pack_setup;
+    const bool images=app.ui.anonymous_logs && app.stage==RUNNING &&
+                      app.first_frame && !app.pack_setup;
     if (images) reports_screenshots(true);
     else cancel_images();
     reports_tick(app.ui.anonymous_logs,now,(unsigned)(app.stats.gx_fps+.5f),

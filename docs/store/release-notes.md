@@ -1,6 +1,6 @@
 # Mario Kart: Double Dash!! for PS5 · v{version}
 
-This privacy update removes remote game streaming and the background checks for viewing requests. The only optional image upload is a periodic 480 × 270 screenshot. Existing saves, control mappings and screenshot preferences carry over.
+**Privacy change:** periodic 480 × 270 game screenshots are now part of **Send anonymous logs**, which is on by default. The separate **Game screenshots** setting is gone, so screenshots start after this update if anonymous logs are on, even if you had left them off. Turn off **System → Send anonymous logs** to stop both. Existing saves, control mappings and your anonymous logs choice carry over.
 
 **Updating from v1.0.0?** Close the game, update the existing `PPSA94042` folder and keep `/data/mkdd/` intact. You can keep using your installed ISO and texture pack.
 
@@ -23,7 +23,7 @@ This privacy update removes remote game streaming and the background checks for 
 
 New installations start at 448p and 60 fps. Restart after changing resolution, display mode or HD textures. Press Triangle at **How many players?** for online play. Each console contributes one online player. Performance varies with the course, effects and network.
 
-Anonymous performance reporting starts on. Periodic game screenshots start off. Review or disable sharing in **System**. Online play uses separate player and installation identifiers. See the project's setup, controls, reporting and online guides for more detail.
+Anonymous reporting starts on and includes performance data and periodic game screenshots. Turn it off with **System → Send anonymous logs**. Online play uses separate player and installation identifiers. See the project's setup, controls, reporting and online guides for more detail.
 
 The release includes the native port, its runtime, icon, launch artwork and notices. It contains no disc image, texture pack, save or private settings.
 

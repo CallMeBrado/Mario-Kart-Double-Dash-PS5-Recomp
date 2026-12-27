@@ -35,6 +35,17 @@ static void open_menu(Ui *ui)
     input(ui, 0);
 }
 
+static int saved_text(const char *path, const char *text)
+{
+    char all[4096];
+    FILE *file = fopen(path, "r");
+    assert(file);
+    size_t n = fread(all, 1, sizeof all - 1, file);
+    assert(n && n < sizeof all - 1 && !fclose(file));
+    all[n] = 0;
+    return strstr(all, text) != NULL;
+}
+
 static void test_menu(Ui *ui, const char *path)
 {
     ui_init(ui, path);
@@ -172,25 +183,18 @@ static void test_menu(Ui *ui, const char *path)
     tap(ui, CROSS);
     assert(ui->upload_pack);
     ui->upload_pack = 0;
+    /* One reporting toggle. Close follows the texture upload directly. */
     tap(ui, DOWN);
-    assert(ui->row==4 && !ui->screenshots);
-    tap(ui, CROSS);
-    assert(!ui->screenshots && !ui->anonymous_logs);
-    tap(ui, UP); tap(ui, UP); tap(ui, CROSS);
-    tap(ui, DOWN); tap(ui, DOWN); tap(ui, CROSS);
-    ui_init(&saved,path);
-    assert(saved.anonymous_logs && saved.screenshots);
-    tap(ui, DOWN);
-    assert(ui->row==5);
+    assert(ui->row==4);
     tap(ui, DOWN);
     assert(ui->row==0);
-    tap(ui, UP); tap(ui, UP);
-    assert(ui->row==4 && ui->screenshots);
+    tap(ui, DOWN); tap(ui, DOWN); tap(ui, CROSS);
+    ui_init(&saved,path);
+    assert(ui->row==2 && saved.anonymous_logs);
+    assert(saved_text(path,"anonymous_logs = 1\n") && !saved_text(path,"game_screenshots"));
     tap(ui, CROSS);
     ui_init(&saved,path);
-    assert(saved.anonymous_logs && !saved.screenshots);
-    tap(ui, UP); tap(ui, UP); tap(ui, CROSS);
-    assert(!ui->anonymous_logs);
+    assert(!ui->anonymous_logs && !saved.anonymous_logs);
     tap(ui,L1); tap(ui,L1); tap(ui,L1);
     assert(ui->tab==3);
     tap(ui,DOWN); tap(ui,LEFT); tap(ui,DOWN); tap(ui,LEFT); tap(ui,DOWN); tap(ui,LEFT);
@@ -277,8 +281,7 @@ static void test_draw(void)
     ui.render_height = stats.active_height;
     UiPanels panels = ui_draw(&ui, p, STRIDE, &stats);
     assert(panels.count == 1 && panels.rects[0].x == 1780);
-    assert(ui.anonymous_logs && !ui.screenshots);
-    ui.screenshots=1;
+    assert(ui.anonymous_logs);
     ui.show_fps=0;
     assert(ui_draw(&ui,p,STRIDE,&stats).count==0);
     ui.anonymous_logs=0;
@@ -345,6 +348,8 @@ static void test_draw(void)
     assert(ui_label_width(19, "Restart to request 120 Hz. Interpolation needs a compatible display.") < 888);
     assert(ui_label_width(19, "OpenGL interpolates race frames at 120 Hz. Game speed stays the same.") < 888);
     assert(ui_label_width(19, "16:9 shows more of the track on both sides. Restart to apply.") < 888);
+    assert(ui_label_width(19, "Shares performance data and periodic game screenshots. Off stops both.") < 888);
+    assert(ui_label_width(19, "Reporting is off. No performance data or screenshots are sent.") < 888);
     assert(ui_label_width(21, "Current render size    2160p  16:9        Display    60 Hz  (limits frame rate)") < 888);
     tap(&ui, DOWN);
     ui.render_height = 2160;
@@ -395,7 +400,6 @@ int main(int argc, char **argv)
     }
     Ui ui;
     ui_init(&ui, NULL);
-    assert(!ui.screenshots);
     assert(ui.widescreen && ui.anonymous_logs && !ui.anti_aliasing && !ui.sharpness);
     ui_init(&ui, argv[1]);
     assert(ui.widescreen && ui.anonymous_logs);
@@ -410,7 +414,14 @@ int main(int argc, char **argv)
     ui_init(&ui, argv[1]);
     assert(ui.widescreen && ui.render_height == 1440 && ui.target_fps == 60);
     assert(ui.anti_aliasing == 1 && ui.sharpness == 2 && !ui.anonymous_logs);
-    assert(!ui.screenshots);
+    /* The separate screenshot preference from v1.0.1 has no effect either way. */
+    for (int logs = 0; logs < 2; ++logs) {
+        file = fopen(argv[1], "w");
+        assert(file && fprintf(file, "anonymous_logs = %d\ngame_screenshots = %d\n", logs, !logs) > 0);
+        assert(!fclose(file));
+        ui_init(&ui, argv[1]);
+        assert(ui.anonymous_logs == logs);
+    }
     file = fopen(argv[1], "w");
     assert(file);
     fputs("anisotropy=3\ninterpolation=3\nvolume=101\ndead_zone=33\nsensitivity=151\n"
@@ -432,7 +443,7 @@ int main(int argc, char **argv)
     tap(&ui,RIGHT);
     ui_init(&ui,argv[1]);
     assert(ui.render_height==2160 && ui.target_fps==60 && ui.anti_aliasing==2 && ui.anisotropy==16);
-    assert(!ui.anonymous_logs && !ui.screenshots);
+    assert(!ui.anonymous_logs);
     assert(remove(argv[1]) == 0);
     test_label_reuse();
     test_draw();

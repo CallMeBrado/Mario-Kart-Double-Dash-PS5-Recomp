@@ -54,13 +54,13 @@ reinstalling. Allow saving to finish before closing the game.
 
 Network and privacy
 -------------------
-Performance reports are on by default. They include a persistent random
-installation identifier, boot state, frame rate, render resolution and
-controller count. Periodic game screenshots start off. If enabled in
-System, they share a 480 x 270 game image with the maintainer.
-Disable Send anonymous logs in System to stop all reporting. To start
-with reports off, set anonymous_logs = 0 in /data/mkdd/port-settings.ini
-before launch. Updates retain existing preferences.
+Anonymous reports are on by default. They include a persistent random
+installation identifier, boot state, frame rate, render resolution,
+controller count and periodic 480 x 270 game screenshots for the
+maintainer. Turn off Send anonymous logs in System to stop all of it.
+To start with reports off, set anonymous_logs = 0 in
+/data/mkdd/port-settings.ini before launch. Updates keep this choice.
+The separate screenshot setting from version 1.0.1 no longer applies.
 
 Online play is separate. Your racer name and level are visible to other
 players. The relay uses separate profile and installation identifiers

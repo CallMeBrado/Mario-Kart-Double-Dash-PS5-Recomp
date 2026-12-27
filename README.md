@@ -75,11 +75,12 @@ textures, settings and [per-user saves](docs/setup.md#saves-and-updates).
 Close the game before switching users. If migrating a shared save, launch
 first as the user who should inherit it.
 
-Performance reports start on and use a persistent random installation ID.
-**Game screenshots start off.** Enabling them shares periodic 480 × 270
-game images with the maintainer. Review sharing preferences in **System**. To
-disable reports before first launch, set `anonymous_logs = 0` in
-`/data/mkdd/port-settings.ini`. [Reporting details](docs/reports.md)
+**The port sends anonymous reports by default** to help find and fix problems.
+They contain performance data, a persistent random installation ID and
+periodic 480 × 270 game screenshots, visible to the maintainer. To stop all
+of it, turn off **System → Send anonymous logs**. To disable reports before
+first launch, set `anonymous_logs = 0` in `/data/mkdd/port-settings.ini`.
+[Reporting details](docs/reports.md)
 
 Online play uses separate player and installation identifiers. Other
 players can see your racer name and level. The server keeps match records
@@ -213,10 +214,10 @@ If the game fails to start, check the following files under `/data/mkdd/`. The l
 | `profiles/<user>/memcard_a.raw` | The launch user's virtual memory card. A validated card is backed up at the next launch |
 | `memcard_a.raw` | Original shared card from earlier versions, preserved after one-time import |
 
-**Send anonymous logs** defaults to On for performance data. To opt in to
-**Game screenshots**, hold the touchpad and press L1 for **System**.
-Turning logs off also stops screenshots. Saved choices persist across
-updates. See the [reporting guide](docs/reports.md) for details.
+**Send anonymous logs** defaults to On and covers performance data and game
+screenshots. To turn both off, hold the touchpad and press L1 for **System**.
+The saved choice persists across updates. See the
+[reporting guide](docs/reports.md) for details.
 
 ## What works on the PC
 
