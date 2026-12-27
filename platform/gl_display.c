@@ -18,8 +18,9 @@ typedef struct {
 typedef struct {
     GLuint fbo,color,pbo;
     GLsync fence;
-    int width,height;
+    int width,height,pending,rows; /* rows already copied out */
 } GameReadback;
+enum { STRIP_PIXELS=1280*120 };
 
 static struct {
     EGLDisplay display;
@@ -590,8 +591,9 @@ void gl_display_cancel_game(void)
 int gl_display_request_game(int width,int height)
 {
     GameReadback *r=&g.readback;
-    if (!g.ready || !g.game || !g.scene || r->fence ||
-        width!=REPORT_SHOT_W || height!=REPORT_SHOT_H ||
+    if (!g.ready || !g.game || !g.scene || r->pending ||
+        ((width!=REPORT_SHOT_W || height!=REPORT_SHOT_H) &&
+         (width!=REPORT_LIVE_W || height!=REPORT_LIVE_H)) ||
         !glFenceSync || !glClientWaitSync || !glDeleteSync || !glMapBufferRange ||
         !glUnmapBuffer || !glFlush || !glGenRenderbuffers || !glBindRenderbuffer ||
         !glRenderbufferStorage || !glFramebufferRenderbuffer || !glDeleteRenderbuffers ||
@@ -639,6 +641,8 @@ int gl_display_request_game(int width,int height)
     glReadPixels(0,0,width,height,GL_RGBA,GL_UNSIGNED_BYTE,NULL);
     r->fence=glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE,0);
     ok=r->fence && glGetError()==GL_NO_ERROR;
+    r->pending=ok;
+    r->rows=0;
     if (ok) glFlush();
 restore:
     glPixelStorei(GL_PACK_ROW_LENGTH,row);
@@ -655,29 +659,41 @@ restore:
 int gl_display_take_game(unsigned char *rgb,int width,int height)
 {
     GameReadback *r=&g.readback;
-    if (!r->fence) return -1;
+    if (!r->pending) return -1;
     if (!rgb || width!=r->width || height!=r->height) goto failed;
-    GLenum state=glClientWaitSync(r->fence,0,0);
-    if (state==GL_TIMEOUT_EXPIRED) return 0;
-    if (state!=GL_ALREADY_SIGNALED && state!=GL_CONDITION_SATISFIED) goto failed;
-    glDeleteSync(r->fence);
-    r->fence=NULL;
+    if (r->fence) {
+        GLenum state=glClientWaitSync(r->fence,0,0);
+        if (state==GL_TIMEOUT_EXPIRED) return 0;
+        if (state!=GL_ALREADY_SIGNALED && state!=GL_CONDITION_SATISFIED) goto failed;
+        glDeleteSync(r->fence);
+        r->fence=NULL;
+    }
     GLint pack;
     glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING,&pack);
     glBindBuffer(GL_PIXEL_PACK_BUFFER,r->pbo);
-    int count=width*height;
-    const unsigned char *src=glMapBufferRange(GL_PIXEL_PACK_BUFFER,0,count*4,GL_MAP_READ_BIT);
+    /* A screenshot fits in one strip. A live picture takes several frames,
+     * so that no single frame pays for all of it. */
+    int rows=STRIP_PIXELS/width;
+    if (rows>height-r->rows) rows=height-r->rows;
+    const int count=rows*width,start=r->rows*width;
+    const unsigned char *src=glMapBufferRange(GL_PIXEL_PACK_BUFFER,start*4,count*4,GL_MAP_READ_BIT);
     if (src) {
+        unsigned char *out=rgb+3*start;
         /* scene(...,1) renders top-down BGRA. Pack straight RGB24. */
         for (int i=0;i<count;i++) {
-            rgb[3*i]=src[4*i+2];
-            rgb[3*i+1]=src[4*i+1];
-            rgb[3*i+2]=src[4*i];
+            out[3*i]=src[4*i+2];
+            out[3*i+1]=src[4*i+1];
+            out[3*i+2]=src[4*i];
         }
     }
     int ok=src && glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
     glBindBuffer(GL_PIXEL_PACK_BUFFER,pack);
-    if (ok) return 1;
+    if (ok) {
+        r->rows+=rows;
+        if (r->rows<height) return 0;
+        r->pending=0;
+        return 1;
+    }
 failed:
     gl_display_cancel_game();
     return -1;

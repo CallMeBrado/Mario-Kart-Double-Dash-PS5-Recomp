@@ -51,6 +51,14 @@ static void check_post(unsigned port,bool valid)
     assert(cancel && !*reply);
     pthread_join(timer,NULL);
     assert(!https_post("kart.test",port,"/never",type,NULL,0,reply,sizeof reply,&cancel));
+    /* Live View. The server hangs up after two requests, and the third must
+     * arrive once on a new connection. */
+    for (int i=0;i<3;i++) {
+        status=https_post_keep("kart.test",port,"/keep",type,payload,sizeof payload,reply,sizeof reply,NULL);
+        assert(status==200 && !strcmp(reply,"kept"));
+    }
+    https_close();
+    https_close();
 }
 
 static void wait_for(unsigned phase)

@@ -345,13 +345,16 @@ static void test_notices(int server)
     reports_shutdown();
 }
 
+static unsigned char *buffer;
+static int picture_w, picture_h;
+
 static unsigned take_frame(uint64_t now)
 {
     for (int i=0;i<400;i++) {
         reports_tick(true,now,60,900,5,0x80003154,2);
-        unsigned ticket=reports_want_frame();
+        unsigned ticket=reports_want_frame(&buffer,&picture_w,&picture_h);
         if (ticket) {
-            assert(!reports_want_frame());
+            assert(!reports_want_frame(&buffer,&picture_w,&picture_h));
             return ticket;
         }
         usleep(5000);
@@ -405,7 +408,9 @@ static int expect_screenshot(int server,unsigned second,const char *ids)
 
 static void test_screenshots(int server)
 {
-    static unsigned char rgb[REPORT_SHOT_BYTES];
+    unsigned char *none;
+    char byte;
+    int w,h;
     char ids[91]={0},other[91]={0};
     struct pollfd p={.fd=server,.events=POLLIN};
     reports_screenshots(true);
@@ -417,63 +422,172 @@ static void test_screenshots(int server)
     reports_check_update();
     answer_check(server,306,200,current,UPDATE_CURRENT);
     tick(309);
-    assert(!reports_want_frame());
+    assert(!reports_want_frame(&none,&w,&h));
     unsigned first=take_frame(310000000);
-    for (unsigned i=0;i<sizeof rgb;i++) rgb[i]=(unsigned char)i;
-    reports_give_frame(first,rgb);
-    memset(rgb,0,sizeof rgb); // caller can immediately recycle its buffer
+    assert(picture_w==REPORT_SHOT_W && picture_h==REPORT_SHOT_H);
+    for (unsigned i=0;i<REPORT_SHOT_BYTES;i++) buffer[i]=(unsigned char)i;
+    reports_give_frame(first);
     respond(expect_screenshot(server,310,ids),"{\"shot_interval\":0}");
     // Screenshot replies carry no controls. Nothing can request a second
     // image or generate extra network traffic before the scheduled time.
     for (unsigned i=311;i<325;i++) {
         tick(i);
-        assert(!reports_want_frame() && poll(&p,1,5)==0);
+        assert(!reports_want_frame(&none,&w,&h) && poll(&p,1,5)==0);
     }
     unsigned expired=take_frame(325000000);
     tick(327);
-    reports_give_frame(expired,rgb);
+    reports_give_frame(expired);
     assert(poll(&p,1,30)==0);
     unsigned next=take_frame(340000000);
     assert(next!=expired);
-    reports_give_frame(expired,rgb);
-    for (unsigned i=0;i<sizeof rgb;i++) rgb[i]=(unsigned char)i;
-    reports_give_frame(next,rgb);
+    reports_give_frame(expired);
+    assert(picture_w==REPORT_SHOT_W && picture_h==REPORT_SHOT_H);
+    for (unsigned i=0;i<REPORT_SHOT_BYTES;i++) buffer[i]=(unsigned char)i;
+    reports_give_frame(next);
     int active=expect_screenshot(server,340,ids);
     reports_screenshots(false);
     reports_screenshots(true);
     struct pollfd wait={.fd=active,.events=POLLIN};
-    assert(poll(&wait,1,1000)==1 && recv(active,rgb,1,0)==0);
+    assert(poll(&wait,1,1000)==1 && recv(active,&byte,1,0)==0);
     close(active);
 
     unsigned paused=take_frame(355000000);
     reports_tick(true,356000000,60,900,5,0x80003154,1);
-    reports_give_frame(paused,rgb);
-    assert(!reports_want_frame() && poll(&p,1,30)==0);
+    reports_give_frame(paused);
+    assert(!reports_want_frame(&none,&w,&h) && poll(&p,1,30)==0);
     tick(365);
     respond(receive_report(server,other),"{\"shot_interval\":0,\"interval\":30}");
     wait_for_result(365,REPORTS_DELIVERED);
     assert(!memcmp(ids,other,90));
     tick(394);
-    assert(!reports_want_frame() && poll(&p,1,30)==0);
+    assert(!reports_want_frame(&none,&w,&h) && poll(&p,1,30)==0);
     tick(395);
     respond(receive_report(server,other),"{\"shot_interval\":15}");
     wait_for_result(395,REPORTS_DELIVERED);
     unsigned disabled=take_frame(395000000);
     reports_screenshots(false);
-    reports_give_frame(disabled,rgb);
+    reports_give_frame(disabled);
     tick(410);
-    assert(!reports_want_frame() && poll(&p,1,30)==0);
+    assert(!reports_want_frame(&none,&w,&h) && poll(&p,1,30)==0);
     reports_screenshots(true);
     unsigned dropped=take_frame(410000000);
     reports_drop_frame(dropped);
-    reports_give_frame(dropped,rgb);
+    reports_give_frame(dropped);
     tick(425);
     respond(receive_report(server,other),"{\"shot_interval\":15}");
     wait_for_result(425,REPORTS_DELIVERED);
     unsigned last=take_frame(425000000);
     reports_tick(false,425000001,0,0,0,0,0);
-    reports_give_frame(last,rgb);
-    assert(!reports_want_frame() && poll(&p,1,30)==0);
+    reports_give_frame(last);
+    assert(!reports_want_frame(&none,&w,&h) && poll(&p,1,30)==0);
+    reports_shutdown();
+}
+
+/* Take one request of any kind and return its first line and body size. */
+static int receive_any(int server,uint64_t now,char line[256],unsigned *size,unsigned char start[2])
+{
+    struct pollfd p={.fd=server,.events=POLLIN};
+    for (int i=0;i<400 && poll(&p,1,5)!=1;i++) reports_tick(true,now,60,900,5,0x80003154,2);
+    assert(p.revents&POLLIN);
+    int client=accept(server,NULL,NULL);
+    assert(client>=0);
+    p.fd=client;
+    char head[512];
+    size_t n=0;
+    do {
+        assert(n+1<sizeof head && poll(&p,1,2000)==1 && recv(client,head+n,1,0)==1);
+        ++n;
+    } while (n<4 || memcmp(head+n-4,"\r\n\r\n",4));
+    head[n]=0;
+    const char *length=strstr(head,"Content-Length:");
+    assert(length && sscanf(length,"Content-Length: %u",size)==1);
+    snprintf(line,256,"%.*s",(int)strcspn(head,"\r"),head);
+    for (unsigned used=0;used<*size;) {
+        unsigned char part[4096];
+        assert(poll(&p,1,2000)==1);
+        ssize_t got=recv(client,part,sizeof part,0);
+        assert(got>0);
+        if (!used) memcpy(start,part,2);
+        used+=(unsigned)got;
+    }
+    return client;
+}
+
+/* Submit the next picture and check what arrives. The caller answers. */
+static int live_picture(int server,uint64_t now,int width,int height)
+{
+    char line[256],size[48];
+    unsigned bytes=0;
+    unsigned char start[2]={0};
+    unsigned ticket=take_frame(now);
+    assert(picture_w==width && picture_h==height);
+    for (int i=0;i<width*height*3;i++) buffer[i]=(unsigned char)(i/3%width*255/width);
+    reports_give_frame(ticket);
+    int client=receive_any(server,now,line,&bytes,start);
+    snprintf(size,sizeof size,"&width=%d&height=%d&format=jpeg ",width,height);
+    assert(strstr(line,"POST /api/v1/live?project=mkdd-ps5&install=")==line && strstr(line,size));
+    assert(bytes>600 && bytes<(unsigned)(width*height) && start[0]==0xff && start[1]==0xd8);
+    return client;
+}
+
+static void test_live(int server)
+{
+    const char *on="{\"ok\":true,\"shot_interval\":0,\"live\":1,\"live_fps\":5,\"live_h\":720}";
+    const char *light="{\"ok\":true,\"shot_interval\":0,\"live\":1,\"live_fps\":1,\"live_h\":270}";
+    const char *off="{\"ok\":true,\"shot_interval\":0}";
+    char line[256],ids[91]={0};
+    unsigned bytes;
+    unsigned char start[2],*none;
+    int w,h;
+    reports_screenshots(true);
+    tick(0);
+    ingest(server,5,on);
+    /* Not during online play, whatever the server says. */
+    no_traffic(server,10);
+    assert(!reports_want_frame(&none,&w,&h));
+    reports_live_view(true);
+    /* The game asks. Only an answer that someone is watching starts it. */
+    int client=receive_any(server,UINT64_C(11000000),line,&bytes,start);
+    assert(!strcmp(line,"POST /api/v1/poll HTTP/1.1") && bytes==sizeof
+        "{'project':'mkdd-ps5','install':'00000000000000000000000000000000','session':'00000000000000000000000000000000'}"-1);
+    respond(client,off);
+    no_traffic(server,12);
+    client=receive_any(server,UINT64_C(16000000),line,&bytes,start);
+    assert(!strcmp(line,"POST /api/v1/poll HTTP/1.1"));
+    respond(client,on);
+    /* Status comes first, then every three seconds. */
+    for (int i=0;i<400;i++) {
+        struct pollfd p={.fd=server,.events=POLLIN};
+        tick(16);
+        if (poll(&p,1,5)==1) break;
+    }
+    respond(receive_report(server,ids),on);
+    wait_for_result(16,REPORTS_DELIVERED);
+    respond(live_picture(server,16000000,1280,720),on);
+    respond(live_picture(server,16200000,1280,720),light);
+    respond(live_picture(server,17000000,480,270),off);
+    no_traffic(server,18);
+    assert(!reports_want_frame(&none,&w,&h));
+    /* Going online stops a picture on its way and nothing follows. */
+    client=receive_any(server,UINT64_C(23000000),line,&bytes,start);
+    if (strstr(line,"/release")) { /* due at 20 */
+        respond(client,current);
+        client=receive_any(server,UINT64_C(23000000),line,&bytes,start);
+    }
+    assert(!strcmp(line,"POST /api/v1/poll HTTP/1.1"));
+    respond(client,on);
+    client=receive_any(server,UINT64_C(23000000),line,&bytes,start);
+    assert(!strcmp(line,"POST /api/v1/ingest HTTP/1.1"));
+    respond(client,on);
+    client=live_picture(server,23000000,1280,720);
+    reports_live_view(false);
+    char byte;
+    struct pollfd p={.fd=client,.events=POLLIN};
+    assert(poll(&p,1,1000)==1 && recv(client,&byte,1,0)==0);
+    close(client);
+    no_traffic(server,24);
+    no_traffic(server,40);
+    assert(reports_status()==REPORTS_DELIVERED && !reports_want_frame(&none,&w,&h));
     reports_shutdown();
 }
 
@@ -533,6 +647,7 @@ static void test_loopback(void)
     test_screenshots(server);
     test_updates(server);
     test_notices(server);
+    test_live(server);
     close(server);
     FILE *f=fopen(reports_test_identity,"wb");
     assert(f && fwrite("bad",1,3,f)==3 && !fclose(f));
@@ -559,7 +674,9 @@ int main(void)
     assert(reports_status() == REPORTS_OFFLINE && reports_update()->state == UPDATE_OFFLINE);
     reports_screenshots(true);
     reports_tick(true, 170000000, 60, 1080, 1, 0x80003154, 2);
-    assert(!reports_want_frame());
+    unsigned char *none;
+    int w,h;
+    assert(!reports_want_frame(&none,&w,&h));
 #endif
     reports_shutdown();
     assert(reports_status() == REPORTS_OFF);

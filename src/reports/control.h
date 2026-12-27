@@ -14,6 +14,7 @@ typedef struct {
 } ReportField;
 typedef struct { int64_t interval, shot_interval; } ReportControl;
 typedef struct { int64_t id; char text[128]; } ReportNotice;
+typedef struct { int64_t every, fps, height; } ReportLive;
 
 static inline const char *report_space(const char *p)
 {
@@ -112,6 +113,23 @@ static inline bool report_controls(ReportControl *control, const char *text)
     };
     if (!report_fields(text, fields, 2)) return false;
     *control = cfg;
+    return true;
+}
+
+/* Live View. The collector adds these fields to its replies only while the
+ * maintainer is watching this session. False means nobody is. */
+static inline bool report_live(ReportLive *live, const char *text)
+{
+    ReportLive next = {0};
+    const ReportField fields[] = {
+        {.name="live", .number=&next.every},
+        {.name="live_fps", .number=&next.fps},
+        {.name="live_h", .number=&next.height},
+    };
+    if (!report_fields(text, fields, 3) || next.every < 1 || next.every > 10) return false;
+    next.fps = next.fps < 1 ? 1 : next.fps > 5 ? 5 : next.fps;
+    next.height = next.height >= 720 ? 720 : 270;
+    *live = next;
     return true;
 }
 

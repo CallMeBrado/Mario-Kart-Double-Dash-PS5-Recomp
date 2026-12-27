@@ -11,16 +11,39 @@ in `/data/mkdd/port-settings.ini` before launch.
 | --- | --- |
 | Performance reports | Performance and boot status after five seconds, then once a minute by default. |
 | Game screenshots | A 480×270 game image around ten seconds after launch, then every five minutes by default. |
+| Live View (after 1.0.3) | Live pictures of the game, only while the maintainer is watching this session. |
 
 Version 1.0.1 and earlier had a separate **Game screenshots** setting that
 started off. Later versions ignore that saved choice: screenshots follow
 **Send anonymous logs**.
 
-The collector cannot request an immediate capture. Text inside the game,
-including initials, can appear. The capture excludes audio, other apps, the
-console interface, browser setup and port overlays. Turning reports off
-cancels pending work. A request in transit might already have reached the
-collector.
+Text inside the game, including initials, can appear. Screenshots and live
+pictures exclude audio, other apps, the console interface, browser setup and
+port overlays. Turning reports off cancels pending work. A request in
+transit might already have reached the collector.
+
+## Live View
+
+Versions after 1.0.3 can show the maintainer the game live on the dashboard.
+Nothing on the console shows that someone is watching.
+
+* It follows **Send anonymous logs**, so switching that off stops it at once.
+  It is also off for the whole project until the maintainer ticks
+  **Game reporting > Live view** on the dashboard.
+* The game asks `/api/v1/poll` every five seconds whether someone is
+  watching, with the project key and the two random IDs. The answer can also
+  carry a message.
+* While someone is watching, it posts JPEG pictures to `/api/v1/live`:
+  1280×720 at up to five a second, or 480×270 once a second in the light
+  mode. Status reports follow every three seconds.
+* The first answer without a viewer ends it. The server keeps saying yes for
+  20 seconds after the maintainer leaves. If the server stops answering, the
+  game stops after 20 seconds.
+* It pauses during online play, from the online menu to the results, so the
+  upload cannot slow a race. Screenshots keep their own schedule.
+* The collector keeps the newest live picture in memory and never saves it.
+* The GPU copy never waits. Large pictures are copied over several frames
+  and compressed by the network worker, over one HTTPS connection.
 
 ## Notifications and updates
 
@@ -30,10 +53,10 @@ so they work only while **Send anonymous logs** is on.
 * **Notifications** shows messages sent from the dashboard's **Notices** card,
   including its reminder to players on an older version. Each message covers
   the top of the screen for eight seconds, once per launch. It arrives with
-  the next report. Messages never appear during online play and wait until it
-  ends. The setting is on by default, and a message received while it is off
-  appears if it is switched on again during that launch. Screenshots never
-  contain the message.
+  the next report or Live View check. Messages never appear during online
+  play and wait until it ends. The setting is on by default, and a message
+  received while it is off appears if it is switched on again during that
+  launch. Screenshots never contain the message.
 * **Updates** shows whether a newer version is out and its release notes. The
   game checks 20 seconds after reporting starts and then every 30 minutes, or
   after two minutes if a check fails. Opening the page or pressing Cross on it
@@ -60,8 +83,8 @@ To point the title at a different Docker host, put a single line such as
 `192.168.1.20:8080` in `/data/mkdd/telemetry-server.txt` on PS5. Use the host's
 LAN IPv4 address and published port. This legacy HTTP override allows
 text reports only on a trusted LAN. Remove the file to use the HTTPS
-collector and screenshots. The override also stops update checks and
-messages. A malformed override prevents delivery.
+collector and screenshots. The override also stops Live View, update checks
+and messages. A malformed override prevents delivery.
 
 ## Data and limits
 
@@ -94,7 +117,7 @@ messages. A malformed override prevents delivery.
 Run the following from the project root on Linux or WSL. The loopback
 test binds an ephemeral port on 127.0.0.1. It checks actual requests,
 response handling, cadence, cancellation, stable IDs, screenshot uploads,
-notices and update answers.
+Live View, notices and update answers.
 
     mkdir -p .local/reports
     export TMPDIR="$PWD/.local/reports"

@@ -85,9 +85,27 @@ replies = {
 }
 
 
-async def post(reader, writer):
+async def keep(reader, writer, head, connections):
+    """Two requests, then hang up. The next connection ends at https_close()."""
+    connections.append(1)
+    for number in range(2 if len(connections) == 1 else 1):
+        if number:
+            head = await reader.readuntil(b"\r\n\r\n")
+        assert head.startswith(b"POST /keep HTTP/1.1\r\n") and b"\r\nConnection: keep-alive\r\n" in head
+        assert b"\r\nContent-Length: 32769\r\n" in head
+        await reader.readexactly(32769)
+        writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nkept")
+        await writer.drain()
+    if len(connections) == 2:
+        assert not await asyncio.wait_for(reader.read(1), 2)
+    return "/keep"
+
+
+async def post(reader, writer, kept):
     try:
         head = await reader.readuntil(b"\r\n\r\n")
+        if head.startswith(b"POST /keep "):
+            return await keep(reader, writer, head, kept)
         method, path, protocol = head.split(b"\r\n", 1)[0].split()
         assert method == b"POST" and protocol == b"HTTP/1.1"
         assert b"\r\nHost: kart.test:" in head and b"\r\nConnection: close\r\n" in head
@@ -116,14 +134,14 @@ async def post(reader, writer):
 async def exercise(root, upstream, certificate):
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(root / f"{certificate}.pem", root / "server.key")
-    names, requests, posts = [], [], []
+    names, requests, posts, kept = [], [], [], []
     context.sni_callback = lambda _, name, ctx: names.append(name)
 
     def accept(reader, writer):
         requests.append(asyncio.create_task(proxy(reader, writer, upstream)))
 
     def accept_post(reader, writer):
-        posts.append(asyncio.create_task(post(reader, writer)))
+        posts.append(asyncio.create_task(post(reader, writer, kept)))
 
     valid = certificate == "valid"
     racers = range(1, 9) if valid else [0]
@@ -147,7 +165,7 @@ async def exercise(root, upstream, certificate):
                     await client.wait()
     await asyncio.wait_for(asyncio.gather(*requests), 5)
     paths = await asyncio.wait_for(asyncio.gather(*posts), 5)
-    assert paths == ([*replies, "/cancel"] if valid else []), paths
+    assert paths == ([*replies, "/cancel", "/keep", "/keep"] if valid else []), paths
     assert names == ["kart.test"] * ((3 if valid else 2)*len(racers) + (len(paths) if valid else 0)), names
     assert len(requests) == (24 if valid else 0), certificate
 

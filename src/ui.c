@@ -148,7 +148,7 @@ static int save_settings(const Ui *ui)
         "anti_aliasing = %d\nsharpness = %d\nfps_counter = %d\ndebug_info = %d\n"
         "anisotropy = %d\ninterpolation = %d\nbrightness = %d\ncontrast = %d\nsaturation = %d\n"
         "volume = %d\ndead_zone = %d\nsensitivity = %d\n"
-        "# anonymous_logs: 1 sends anonymous performance data and game screenshots, 0 sends nothing.\n"
+        "# anonymous_logs: 1 sends anonymous performance data, screenshots and Live View, 0 sends nothing.\n"
         "anonymous_logs = %d\n"
         "# notifications: 1 shows messages from the maintainer and new versions outside online play.\n"
         "notifications = %d\nhd_textures = %d\n",
@@ -844,8 +844,8 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
             : selected==NOTIFICATIONS ? "Shows new versions and messages from the maintainer outside online play."
             : selected==UPDATES ? "Press Cross to check for a new version and read what changed."
             : selected==CLOSE_MENU ? "Return to the game."
-            : !ui->anonymous_logs ? "Reporting is off. No performance data or screenshots are sent."
-            : "Shares performance data and periodic game screenshots. Off stops both.";
+            : !ui->anonymous_logs ? "Reporting is off. No performance data or pictures are sent."
+            : "Shares performance data, screenshots and live game pictures. Off stops all.";
         center(c,WIDTH/2,TOP+481,21,band,status);
         center(c,WIDTH/2,TOP+509,19,ink,help);
     }

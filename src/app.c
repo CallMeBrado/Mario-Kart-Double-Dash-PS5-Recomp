@@ -33,7 +33,8 @@ static struct {
     uint64_t test_time, capture_poll;
     uint64_t readback_start;
     unsigned ticket;
-    unsigned char *rgb;
+    unsigned char *rgb; // Owned by the reports, valid while a ticket is out.
+    int shot_width, shot_height;
     unsigned test_step;
     struct {
         bool active, second, race, grid, filters;
@@ -56,6 +57,7 @@ static void record(const char *message) {
 
 static void cancel_images(void) {
     reports_screenshots(false);
+    reports_live_view(false);
     if (app.ticket) {
         reports_drop_frame(app.ticket);
         app.ticket=0;
@@ -64,7 +66,6 @@ static void cancel_images(void) {
 #ifdef MKDD_OPENGL
         if (app.ui.gpu) gl_display_cancel_game();
 #endif
-        free(app.rgb);
         app.rgb=NULL;
     }
 }
@@ -72,12 +73,11 @@ static void cancel_images(void) {
 // Called on the display thread before any port UI. One game image at
 // a time, with no disk access or wait for the GPU or network.
 static void game_images(const uint32_t *pixels,int stride,uint64_t now) {
-    const int w=REPORT_SHOT_W,h=REPORT_SHOT_H;
 #ifdef MKDD_OPENGL
     if (app.ticket) {
-        int ready=gl_display_take_game(app.rgb,w,h);
+        int ready=gl_display_take_game(app.rgb,app.shot_width,app.shot_height);
         if (!ready && now-app.readback_start<1000000) return;
-        if (ready>0) reports_give_frame(app.ticket,app.rgb);
+        if (ready>0) reports_give_frame(app.ticket);
         else {
             gl_display_cancel_game();
             reports_drop_frame(app.ticket);
@@ -87,13 +87,9 @@ static void game_images(const uint32_t *pixels,int stride,uint64_t now) {
 #else
     (void)now;
 #endif
-    unsigned ticket=reports_want_frame();
+    unsigned ticket=reports_want_frame(&app.rgb,&app.shot_width,&app.shot_height);
     if (!ticket) return;
-    if (!app.rgb) app.rgb=malloc(REPORT_SHOT_BYTES);
-    if (!app.rgb) {
-        reports_drop_frame(ticket);
-        return;
-    }
+    const int w=app.shot_width,h=app.shot_height;
 #ifdef MKDD_OPENGL
     if (app.ui.gpu) {
         if (!gl_display_request_game(w,h)) { reports_drop_frame(ticket); return; }
@@ -113,7 +109,7 @@ static void game_images(const uint32_t *pixels,int stride,uint64_t now) {
             *out++=(unsigned char)c;
         }
     }
-    reports_give_frame(ticket,app.rgb);
+    reports_give_frame(ticket);
 }
 
 static void begin_game(void) {
@@ -461,16 +457,22 @@ static void boot_progress(const uint32_t *pixels, int stride, uint64_t now, unsi
 }
 #endif
 
+// From the online menu to the results. Player selection only offers it.
+static bool online_play(void) {
+#ifdef MKDD_GUEST
+    unsigned phase=online_view()->phase;
+    return phase!=NET_OFF && phase!=NET_HINT;
+#else
+    return false;
+#endif
+}
+
 // Notices sent from the dashboard, across the top for eight seconds. One that
 // arrives while notifications are off waits until they are switched on, and
 // one that arrives during online play waits until it ends.
 static void show_notice(uint64_t now) {
     Ui *u=&app.ui;
-    bool allow=u->notifications;
-#ifdef MKDD_GUEST
-    unsigned phase=online_view()->phase;
-    allow=allow && (phase==NET_OFF || phase==NET_HINT);
-#endif
+    bool allow=u->notifications && !online_play();
     if (!allow || now>=app.notice_end) u->notice[0]=0;
     if (allow && !u->notice[0] && reports_notice(u->notice,sizeof u->notice)) {
         app.notice_end=now+8000000;
@@ -637,8 +639,11 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
     app.stats.stage = app.stage==FAILED ? "BOOT FAILED" : app.stage==LOADING ? "BOOTING" : "RUNNING";
     const bool images=app.ui.anonymous_logs && app.stage==RUNNING &&
                       app.first_frame && !app.pack_setup;
-    if (images) reports_screenshots(true);
-    else cancel_images();
+    if (images) {
+        reports_screenshots(true);
+        // A steady upload could slow the race for everyone in the room.
+        reports_live_view(!online_play());
+    } else cancel_images();
     reports_tick(app.ui.anonymous_logs,now,(unsigned)(app.stats.gx_fps+.5f),
                  app.stats.active_height,app.stats.pad_mask,app.stats.pc,app.stage);
     app.stats.log_status=status();

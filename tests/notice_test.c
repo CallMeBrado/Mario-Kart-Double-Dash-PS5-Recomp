@@ -28,11 +28,13 @@ int main(void)
     for (unsigned phase=NET_OFF;phase<=NET_FRIENDS;phase++) {
         if (phase==NET_OFF || phase==NET_HINT) continue;
         view.phase=phase;
+        assert(online_play()); /* also keeps Live View from uploading */
         show_notice(2*second);
         assert(!u->notice[0] && waiting);
     }
     /* Player selection only offers online play. */
     view.phase=NET_HINT;
+    assert(!online_play());
     show_notice(60*second);
     assert(!strcmp(u->notice,"Hello") && !waiting);
     show_notice(68*second-1);

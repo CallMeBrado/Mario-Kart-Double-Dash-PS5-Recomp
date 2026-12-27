@@ -83,7 +83,8 @@ first as the user who should inherit it.
 **The port sends anonymous reports by default** to help find and fix problems.
 They contain performance data, the console model and system software
 version, a persistent random installation ID and periodic 480 × 270 game
-screenshots, visible to the maintainer. To stop all of it, turn off
+screenshots, visible to the maintainer. Versions after 1.0.3 also let the
+maintainer watch a game live. To stop all of it, turn off
 **System → Send anonymous logs**. To disable reports before first launch,
 set `anonymous_logs = 0` in `/data/mkdd/port-settings.ini`.
 [Reporting details](docs/reports.md)
@@ -220,8 +221,8 @@ If the game fails to start, check the following files under `/data/mkdd/`. The l
 | `profiles/<user>/memcard_a.raw` | The launch user's virtual memory card. A validated card is backed up at the next launch |
 | `memcard_a.raw` | Original shared card from earlier versions, preserved after one-time import |
 
-**Send anonymous logs** defaults to On and covers performance data and game
-screenshots. To turn both off, hold the touchpad and press L1 for **System**.
+**Send anonymous logs** defaults to On and covers performance data, game
+screenshots and Live View. To turn all of it off, hold the touchpad and press L1 for **System**.
 That also stops update checks and messages from the maintainer.
 The saved choice persists across updates. See the
 [reporting guide](docs/reports.md) for details.

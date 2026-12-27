@@ -25,10 +25,10 @@ unsigned gl_display_tag_mask(void);
 void gl_display_tag(const uint32_t *pixels, unsigned seat, int x, int y, int w, int h, int opacity);
 int gl_display_swap(const uint32_t *pixels);
 void gl_display_shutdown(void);
-/* One game-only screenshot in flight, 480x270. Request after
+/* One game-only picture in flight, 480x270 or 1280x720. Request after
  * gl_display_game on the display thread. Take writes width*height*3
  * top-down RGB bytes, returning 1 on success, 0 while busy or -1 on
- * failure. Cancel on revocation or a change of capture session. */
+ * failure. A large picture is copied over several calls to the same buffer. Cancel on revocation or a change of capture session. */
 int gl_display_request_game(int width,int height);
 int gl_display_take_game(unsigned char *rgb,int width,int height);
 void gl_display_cancel_game(void);

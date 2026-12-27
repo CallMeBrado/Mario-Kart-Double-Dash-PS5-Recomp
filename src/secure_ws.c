@@ -16,6 +16,7 @@
 #include "psa/crypto.h"
 #include <arpa/inet.h>
 #include <errno.h>
+#include <netinet/tcp.h>
 #include <poll.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -336,15 +337,18 @@ static bool http_size(const char *p,unsigned base,size_t *out) {
     return true;
 }
 
-static int http_reply(RaceWS *w,char *reply,size_t cap,uint64_t end) {
+// reusable is set once a complete, framed reply leaves the connection open.
+static int http_reply(RaceWS *w,char *reply,size_t cap,uint64_t end,bool *reusable) {
     char line[2048];
     size_t budget=16384,used=0,length=0;
     int status;
-    bool chunked=false,known=false;
+    bool chunked=false,known=false,open;
+    *reusable=false;
     for (;;) {
         if (!http_line(w,line,sizeof line,&budget,end) ||
             (strncmp(line,"HTTP/1.1 ",9) && strncmp(line,"HTTP/1.0 ",9)) ||
             strspn(line+9,"0123456789")!=3 || (line[12] && line[12]!=' ')) return 0;
+        open=line[7]=='1';
         status=atoi(line+9);
         if (status<100 || status>599 || status==101) return 0;
         for (;;) {
@@ -360,12 +364,15 @@ static int http_reply(RaceWS *w,char *reply,size_t cap,uint64_t end) {
             } else if (!strcasecmp(line,"Transfer-Encoding")) {
                 if (known || chunked || strcasecmp(v,"chunked")) return 0;
                 chunked=true;
-            }
+            } else if (!strcasecmp(line,"Connection") && strcasecmp(v,"keep-alive")) open=false;
         }
         if (status>=200) break;
         if (known || chunked) return 0;
     }
-    if (status==204 || status==304) return status;
+    if (status==204 || status==304) {
+        *reusable=open;
+        return status;
+    }
     if (known) {
         if (length>=cap || !transfer(w,false,reply,length,end)) return 0;
         used=length;
@@ -393,6 +400,7 @@ static int http_reply(RaceWS *w,char *reply,size_t cap,uint64_t end) {
         }
         return 0;
     }
+    *reusable=open;
 complete:
     reply[used]=0;
     return status;
@@ -411,14 +419,44 @@ bool https_population(const char *host,unsigned port,char *reply,size_t capacity
     const char *error;
     RaceWS *w=tls_open(fd,host,cancel,&error);
     uint64_t end=now_ms()+3000;
-    bool ok=w && transfer(w,true,request,(size_t)n,end) && http_reply(w,reply,capacity,end)==200;
+    bool reusable;
+    bool ok=w && transfer(w,true,request,(size_t)n,end) && http_reply(w,reply,capacity,end,&reusable)==200;
     ws_free(w);
     close(fd);
     return ok && !*cancel;
 }
 
-int https_post(const char *host,unsigned port,const char *path,const char *content_type,
-               const void *data,size_t length,char *reply,size_t capacity,const _Atomic bool *cancel) {
+// One idle connection, owned by the single thread that makes keep requests.
+static struct { RaceWS *tls; char host[254]; unsigned port; uint64_t used; } idle;
+
+static void hang_up(RaceWS *w) {
+    if (!w) return;
+    int fd=w->fd;
+    ws_free(w);
+    close(fd);
+}
+
+void https_close(void) {
+    hang_up(idle.tls);
+    idle.tls=NULL;
+}
+
+static RaceWS *dial(const char *host,unsigned port,const _Atomic bool *cancel) {
+    int fd=http_connect(host,port,cancel);
+    if (fd<0) return NULL;
+#ifdef TCP_NODELAY
+    int on=1; // A small body must not wait for the header's ACK.
+    setsockopt(fd,IPPROTO_TCP,TCP_NODELAY,&on,sizeof on);
+#endif
+    const char *error;
+    RaceWS *w=tls_open(fd,host,cancel,&error);
+    if (!w) close(fd);
+    return w;
+}
+
+static int request(const char *host,unsigned port,const char *path,const char *content_type,
+                   const void *data,size_t length,char *reply,size_t capacity,
+                   const _Atomic bool *cancel,bool keep) {
     static const _Atomic bool never=false;
     if (!cancel) cancel=&never;
     if (!reply || !capacity) return 0;
@@ -429,22 +467,51 @@ int https_post(const char *host,unsigned port,const char *path,const char *conte
     for (const char *p=path;*p;p++) if (*p<'!' || *p>'~' || *p=='#') return 0;
     for (const char *p=content_type;*p;p++) if (*p<' ' || *p>'~') return 0;
 
-    char request[2048];
-    int n=snprintf(request,sizeof request,
+    char head[2048];
+    int n=snprintf(head,sizeof head,
         "POST %s HTTP/1.1\r\nHost: %s:%u\r\nContent-Type: %s\r\nContent-Length: %zu\r\n"
-        "Accept-Encoding: identity\r\nConnection: close\r\n\r\n",path,host,port,content_type,length);
-    if (n<0 || (size_t)n>=sizeof request) return 0;
-    int fd=http_connect(host,port,cancel);
-    if (fd<0) return 0;
-    const char *error;
-    RaceWS *w=tls_open(fd,host,cancel,&error);
-    int status=0;
-    uint64_t end=now_ms()+20000;
-    if (w && transfer(w,true,request,(size_t)n,end) && transfer(w,true,(void *)data,length,end))
-        status=http_reply(w,reply,capacity,now_ms()+10000);
-    ws_free(w);
-    close(fd);
-    if (*cancel || !status) { reply[0]=0; return 0; }
-    return status;
+        "Accept-Encoding: identity\r\nConnection: %s\r\n\r\n",path,host,port,content_type,length,
+        keep ? "keep-alive" : "close");
+    if (n<0 || (size_t)n>=sizeof head) return 0;
+    RaceWS *w=NULL;
+    if (keep && idle.tls) {
+        if (idle.port!=port || strcmp(idle.host,host) || now_ms()-idle.used>30000) https_close();
+        w=idle.tls;
+        idle.tls=NULL;
+    }
+    for (;;) {
+        bool reused=w!=NULL,open=false;
+        if (!w) w=dial(host,port,cancel);
+        if (!w) return 0;
+        w->cancel=cancel;
+        int status=0;
+        uint64_t end=now_ms()+20000;
+        if (transfer(w,true,head,(size_t)n,end) && transfer(w,true,(void *)data,length,end))
+            status=http_reply(w,reply,capacity,now_ms()+(reused ? 5000 : 10000),&open);
+        if (*cancel) status=0;
+        if (status && keep && open) {
+            idle.tls=w;
+            idle.port=port;
+            strcpy(idle.host,host);
+            idle.used=now_ms();
+            return status;
+        }
+        hang_up(w);
+        w=NULL;
+        if (status) return status;
+        reply[0]=0;
+        // The server may have closed an idle connection. Dial once more.
+        if (!reused || *cancel) return 0;
+    }
+}
+
+int https_post(const char *host,unsigned port,const char *path,const char *content_type,
+               const void *data,size_t length,char *reply,size_t capacity,const _Atomic bool *cancel) {
+    return request(host,port,path,content_type,data,length,reply,capacity,cancel,false);
+}
+
+int https_post_keep(const char *host,unsigned port,const char *path,const char *content_type,
+                    const void *data,size_t length,char *reply,size_t capacity,const _Atomic bool *cancel) {
+    return request(host,port,path,content_type,data,length,reply,capacity,cancel,true);
 }
 #endif
