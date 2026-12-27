@@ -115,6 +115,7 @@ If your network drops while another person keeps the room open, the game
 tries to reconnect automatically. A temporary CPU finishes an interrupted
 round. You return at the next lobby with earlier points and no credit for
 the missed finish. The relay holds your place for 90 seconds in the lobby.
+The clock stops while a round is running.
 If the host disconnects, another player takes over. Returning does not
 automatically reclaim hosting. **Circle** cancels a reconnect attempt.
 Leaving deliberately releases your spot.

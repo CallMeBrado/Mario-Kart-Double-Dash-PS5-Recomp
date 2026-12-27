@@ -185,6 +185,8 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
             line=await asyncio.wait_for(trial.recv(),3)
             if line==b"TRIAL\n":
                 break
+            if line==b"KEEP\n":  # Once a second, whatever else is happening.
+                continue
             if line==b"MORE\n":
                 await trial.send("MORE\n")
                 continue

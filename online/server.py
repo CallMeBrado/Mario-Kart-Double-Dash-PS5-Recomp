@@ -452,6 +452,7 @@ class Room:
             self.flush_pads()
 
     def start_loading(self):
+        self.launched = time.monotonic()
         self.practice = len(self.players) == 1
         votes = [p.vote for p in self.players]
         totals = [votes.count(slot) for slot in range(1, 5)]
@@ -553,6 +554,7 @@ class Room:
                 # order so the first remaining player inherits hosting.
                 self.round = self.round % self.rounds + 1
                 for key,(until,install,pts,wins) in list(self.away.items()):
+                    until += now-self.launched  # Nobody can return during a round.
                     self.away[key]=(min(until,now+90),install,pts if self.round>1 else 0,
                                     wins if self.round>1 else 0)
                 self.practice = False
@@ -636,7 +638,8 @@ class Room:
         if self.review:
             if self.tick < (600 if self.mode == VS else 240):
                 raise Invalid("EARLY_FINISH")
-            if self.tick-player.last_check > HISTORY:
+            # Checkpoints are 30 ticks apart, on top of the lag inputs may have.
+            if self.tick-player.last_check > HISTORY+30:
                 raise Invalid("MISSING_CHECK")
         if (self.places and self.places!=places) or any(
                 p.finish is not None and p.finish != seat for p in self.players):
@@ -926,7 +929,8 @@ class Relay:
             raise Invalid("CODE")
         if player.key in room.kicked:
             raise Invalid("KICKED")
-        room.expire()
+        if room.phase==VOTE:
+            room.expire()
         saved=room.away.get(player.key)
         if saved and saved[1]!=player.install:
             raise Invalid("CODE")

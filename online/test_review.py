@@ -2,8 +2,10 @@
 """Tests against isolated databases. No public matches or real bans."""
 import json
 import sqlite3
+import time
 import unittest
 
+from people import FRIENDS, REQUEST
 from review import MANIFEST, Store, Review
 import progress
 from server import Relay, Player, Invalid, RACE, RESULTS, VOTE, LOAD, VS
@@ -153,6 +155,41 @@ class ReviewCases(unittest.TestCase):
         room.away[returned.key]=(0,returned.install,8,0)
         with self.assertRaisesRegex(Invalid,"EXPIRED"):
             self.join(2,size=8,invite=back)
+
+    def test_hold_pauses_during_a_round(self):
+        flags=["STATS","RULES","CUPS","L"]
+        room,host=self.join(1,size=8,invite=["HOSTGP",*flags])
+        _,guest=self.join(2,size=8,invite=["JOIN",room.code,*flags])
+        back=["BACK",room.code,*flags]
+        guest.points=8
+        room.leave(guest)
+        self.relay.keys.remove(guest.key)
+        room.command(host,["START",str(room.revision)])
+        room.phase=RACE
+        room.tick=720
+        host.last_check=720
+        # The round started with 30 seconds left and has run for 100.
+        now=time.monotonic()
+        room.launched=now-100
+        room.away[guest.key]=(now-70,guest.install,8,0)
+        with self.assertRaisesRegex(Invalid,"WAIT"):
+            self.join(2,size=8,invite=back)
+        room.command(host,["ORDER","12345678"[:room.size]])
+        room.deadline=-1
+        room.heartbeat()
+        self.assertEqual(room.phase,VOTE)
+        self.assertAlmostEqual(room.away[guest.key][0]-time.monotonic(),30,delta=2)
+        _,returned=self.join(2,size=8,invite=back)
+        self.assertEqual(returned.points,8)
+
+    def test_two_requests_make_friends(self):
+        people=self.relay.people
+        a,b=b"a"*32,b"b"*32
+        codes=[people.register(key,name) for key,name in ((a,"Ann"),(b,"Bob"))]
+        self.assertTrue(people.change(a,REQUEST,codes[1]))
+        self.assertFalse(people.change(a,REQUEST,codes[1]))
+        self.assertTrue(people.change(b,REQUEST,codes[0]))
+        self.assertEqual((people.relation(a,b),people.relation(b,a)),(FRIENDS,FRIENDS))
 
     def test_private_rounds_preserve_room_and_award_once(self):
         for mode in (3, 4, 6, 7):
@@ -339,6 +376,11 @@ class ReviewCases(unittest.TestCase):
             room.tick = t
             for p in [a,b]:
                 room.command(p,f"SYNC {t} 456 10 10 2".split())
+        # The last checkpoint of a console 96 ticks behind can be 126 old.
+        room.tick = 727
+        with self.assertRaisesRegex(Invalid,"MISSING_CHECK"):
+            room.finish(a,1)
+        room.tick = 726
         room.finish(a,1)
         room.finish(b,1)
         self.assertEqual(room.phase, RESULTS)

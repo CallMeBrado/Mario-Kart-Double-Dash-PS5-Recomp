@@ -73,6 +73,8 @@ class Directory:
             return False
         other=row[0]
         relation=self.relation(key,other)
+        if op==REQUEST and relation==INBOX:
+            op=ACCEPT  # Each has now asked the other.
         if op in (REQUEST,ACCEPT):
             if relation!=(RECENT if op==REQUEST else INBOX):
                 return False
