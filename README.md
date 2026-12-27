@@ -76,10 +76,11 @@ Close the game before switching users. If migrating a shared save, launch
 first as the user who should inherit it.
 
 **The port sends anonymous reports by default** to help find and fix problems.
-They contain performance data, a persistent random installation ID and
-periodic 480 × 270 game screenshots, visible to the maintainer. To stop all
-of it, turn off **System → Send anonymous logs**. To disable reports before
-first launch, set `anonymous_logs = 0` in `/data/mkdd/port-settings.ini`.
+They contain performance data, the console model and system software
+version, a persistent random installation ID and periodic 480 × 270 game
+screenshots, visible to the maintainer. To stop all of it, turn off
+**System → Send anonymous logs**. To disable reports before first launch,
+set `anonymous_logs = 0` in `/data/mkdd/port-settings.ini`.
 [Reporting details](docs/reports.md)
 
 Online play uses separate player and installation identifiers. Other

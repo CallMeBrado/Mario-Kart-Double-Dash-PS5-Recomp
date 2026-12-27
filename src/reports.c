@@ -205,11 +205,14 @@ static int send_request(const char *path,const char *type,const void *data,size_
  * previous launch and pushes out its screenshots. The file keeps its v1.0.1
  * size. Its second half was the permanent session ID and is now ignored. */
 static uint8_t tokens[32];
+static ReportConsole console;
 static bool identified;
 
 static bool load_ids(void)
 {
-    if (!identified) identified=report_identity(IDENTITY,tokens) && random_bytes(tokens+16,16);
+    if (identified) return true;
+    identified=report_identity(IDENTITY,tokens) && random_bytes(tokens+16,16);
+    if (identified) report_console(&console);
     return identified;
 }
 
@@ -220,13 +223,13 @@ static void post(void)
         delivery_result("identity",errno);
         return;
     }
-    char path[256],body[512],reply[2048]={0};
+    char path[256],body[768],reply[2048]={0};
     const char *type="application/json";
     const void *data=body;
     size_t length;
     if (job.kind==INGEST) {
         strcpy(path,"/api/v1/ingest");
-        length=report_json(body,sizeof body,job.sample,tokens);
+        length=report_json(body,sizeof body,job.sample,tokens,&console);
     } else {
         char ids[64];
         report_ids(ids,tokens);

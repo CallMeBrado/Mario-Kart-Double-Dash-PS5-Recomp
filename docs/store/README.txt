@@ -55,9 +55,10 @@ reinstalling. Allow saving to finish before closing the game.
 Network and privacy
 -------------------
 Anonymous reports are on by default. They include a persistent random
-installation identifier, boot state, frame rate, render resolution,
-controller count and periodic 480 x 270 game screenshots for the
-maintainer. Turn off Send anonymous logs in System to stop all of it.
+installation identifier, console model and system software version, boot
+state, frame rate, render resolution, controller count and periodic
+480 x 270 game screenshots for the maintainer. Turn off Send anonymous
+logs in System to stop all of it.
 To start with reports off, set anonymous_logs = 0 in
 /data/mkdd/port-settings.ini before launch. Updates keep this choice.
 The separate screenshot setting from version 1.0.1 no longer applies.

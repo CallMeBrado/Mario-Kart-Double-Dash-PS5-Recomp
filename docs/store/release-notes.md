@@ -1,6 +1,6 @@
 # Mario Kart: Double Dash!! for PS5 · v{version}
 
-**Privacy change:** periodic 480 × 270 game screenshots are now part of **Send anonymous logs**, which is on by default. The separate **Game screenshots** setting is gone, so screenshots start after this update if anonymous logs are on, even if you had left them off. Turn off **System → Send anonymous logs** to stop both. Existing saves, control mappings and your anonymous logs choice carry over.
+**Privacy change:** periodic 480 × 270 game screenshots are now part of **Send anonymous logs**, which is on by default. The separate **Game screenshots** setting is gone, so screenshots start after this update if anonymous logs are on, even if you had left them off. Reports now also include the console model and system software version. Turn off **System → Send anonymous logs** to stop all of it. Existing saves, control mappings and your anonymous logs choice carry over.
 
 **Updating from an earlier version?** Close the game, update the existing `PPSA94042` folder and keep `/data/mkdd/` intact. You can keep using your installed ISO and texture pack.
 

@@ -45,7 +45,10 @@ collector and screenshots. A malformed override prevents delivery.
 * Each report contains the port version, platform, seconds since enabling,
   loading, in-game or stopped state, integer boot status, DOL entry address,
   FPS, render height and connected controller count. The log is a single
-  line generated from those values. Firmware and hardware fields are empty.
+  line generated from those values.
+* From 1.0.2, reports include the PS5 system software version and the part
+  number of its processor, which tells a PS5, PS5 Slim and PS5 Pro apart.
+  Every console of the same model and firmware sends the same values.
 * The collector's install and session fields are two random 128-bit values.
   The install ID stays in `/data/mkdd/report-id.bin` through relaunches,
   updates and user switches, so a console remains one player on the
@@ -54,7 +57,7 @@ collector and screenshots. A malformed override prevents delivery.
   status, logs and screenshots. Disabling then re-enabling reports during a
   launch continues its session. Versions 1.0.0 and 1.0.1 reused one session
   for every launch.
-* Reporting excludes save files, PS5 profile details, hardware IDs,
+* Reporting excludes save files, PS5 profile details, serial numbers,
   arbitrary files and online profile keys. A reverse proxy can see
   source IPs. The persistent ID links reports from this installation.
 * The renderer requests a small image from the game texture and checks

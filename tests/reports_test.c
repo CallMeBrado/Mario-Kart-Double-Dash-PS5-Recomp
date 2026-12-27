@@ -10,26 +10,53 @@ static void test_payload(void)
     uint8_t ids[32] = {0};
     memset(ids + 16, 0xfe, 16);
     ReportSample s = {5, 60, 1080, 0xfffa, 0x80003154, -3};
-    char body[512];
-    assert(report_json(body, 8, s, ids) == 0);
-    size_t n = report_json(body, sizeof body, s, ids);
+    const ReportConsole console = {"7.20", "soc 100-000000575"};
+    char body[768];
+    assert(report_json(body, 8, s, ids, &console) == 0);
+    size_t n = report_json(body, sizeof body, s, ids, &console);
     assert(n && n == strlen(body));
     assert(!strcmp(body,
         "{\"project\":\"mkdd-ps5\",\"install\":\"00000000000000000000000000000000\","
         "\"session\":\"fefefefefefefefefefefefefefefefe\",\"version\":\"" REPORT_VERSION "\","
-        "\"platform\":\"PS5\",\"firmware\":\"\",\"hardware\":\"\",\"state\":\"stopped\","
+        "\"platform\":\"PS5\",\"firmware\":\"7.20\",\"hardware\":\"soc 100-000000575\",\"state\":\"stopped\","
         "\"detail\":\"60 fps, 1080p, 2 pads\",\"uptime\":5,"
         "\"log\":\"boot=-3 pc=0x80003154 fps=60 render=1080p pads=2\\n\"}"));
     s.boot_status = 1;
-    assert(report_json(body, sizeof body, s, ids) && strstr(body, "\"state\":\"loading\""));
+    assert(report_json(body, sizeof body, s, ids, &console) && strstr(body, "\"state\":\"loading\""));
     s.boot_status = 2;
     s.render_height = 2160;
-    assert(report_json(body, sizeof body, s, ids) && strstr(body, "\"state\":\"in game\""));
+    assert(report_json(body, sizeof body, s, ids, &console) && strstr(body, "\"state\":\"in game\""));
     assert(strstr(body, "60 fps, 2160p, 2 pads") && strstr(body, "render=2160p"));
     assert(report_http_ok("HTTP/1.1 204 ", 13));
     assert(!report_http_ok("HTTP/1.1 200", 12));
     assert(!report_http_ok("HTTP/1.1 301 ", 13));
     assert(!report_http_ok("HTTP/1.1 2xx ", 13));
+}
+
+static void test_console(void)
+{
+    ReportConsole c;
+    report_describe(&c, " 7.20 ", 0x07200001, "100-000000575   ");
+    assert(!strcmp(c.firmware, "7.20") && !strcmp(c.hardware, "soc 100-000000575"));
+    report_describe(&c, "  ", 0x07200001, "");
+    assert(!strcmp(c.firmware, "7.20") && !c.hardware[0]);
+    report_describe(&c, "", 0, " ");
+    assert(!c.firmware[0] && !c.hardware[0]);
+    report_describe(&c, "a\"\\\n\x80", 0, "b\",\"x\":\"");
+    assert(!strcmp(c.firmware, "a????") && !strcmp(c.hardware, "soc b?,?x?:?"));
+    /* The longest values still fit in the report buffer. */
+    char longest[101] = {0};
+    memset(longest, 'x', 100);
+    report_describe(&c, longest, 0, longest);
+    assert(strlen(c.firmware) == 31 && strlen(c.hardware) == 67);
+    const uint8_t ids[32] = {0};
+    const ReportSample s = {UINT32_MAX, UINT32_MAX, UINT32_MAX, 15, UINT32_MAX, INT32_MIN};
+    char body[768];
+    assert(report_json(body, sizeof body, s, ids, &c));
+#ifndef __PROSPERO__
+    report_console(&c);
+    assert(!c.firmware[0] && !c.hardware[0]);
+#endif
 }
 
 static void test_endpoint(void)
@@ -354,6 +381,7 @@ static void test_loopback(void)
 int main(void)
 {
     test_payload();
+    test_console();
     test_endpoint();
     test_dns();
     test_controls();
