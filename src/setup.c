@@ -323,6 +323,15 @@ static bool handle(int fd, char *buffer)
     return false;
 }
 
+/* Closing with unread upload bytes resets the connection, and the browser can
+ * lose the reply. Finish sending, then discard what is still on its way. */
+static void finish(int fd, char *buffer)
+{
+    if (shutdown(fd, SHUT_WR)) return;
+    uint64_t end = milliseconds() + 2000;
+    while (transfer(fd, buffer, BLOCK, false, end) > 0) {}
+}
+
 static void *serve(void *unused)
 {
     (void)unused;
@@ -348,10 +357,11 @@ static void *serve(void *unused)
         // Use socket timeouts on accepted connections too. PS5 can deny
         // F_GETFL and F_SETFL even when accept() succeeds.
         struct timeval wait = { .tv_usec = 150000 };
-        bool ready = local_peer(peer.sin_addr.s_addr) &&
-                     !setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&wait,sizeof wait) &&
-                     !setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&wait,sizeof wait) &&
-                     handle(fd,buffer);
+        bool usable = local_peer(peer.sin_addr.s_addr) &&
+                      !setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&wait,sizeof wait) &&
+                      !setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&wait,sizeof wait);
+        bool ready = usable && handle(fd,buffer);
+        if (usable && !ready) finish(fd,buffer);
         close(fd);
         if (ready) break;
     }

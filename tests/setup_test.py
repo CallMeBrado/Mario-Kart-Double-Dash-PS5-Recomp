@@ -127,6 +127,11 @@ def test(directory, iso):
         assert request("POST", "/check?key=" + key)[0] == 200
         assert request("PUT", "/iso?key=bad", b"wrong PIN")[0] == 403
         assert request("PUT", "/pack?key=bad", b"wrong PIN")[0] == 403
+        # The answer to a refused upload must survive the bytes still arriving.
+        body = bytes(8 << 20)
+        for _ in range(3):
+            assert request("PUT", "/iso?key=bad", body)[0] == 403
+            assert request("PUT", "/iso?key=" + key, body, 1459978241)[0] == 413
         assert request("GET", "/textures.zip")[0] == 404
         dest = "/pack?key=" + key
         assert request("PUT", dest, b"", 1459978241)[0] == 413
