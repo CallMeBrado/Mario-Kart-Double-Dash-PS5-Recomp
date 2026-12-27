@@ -127,7 +127,7 @@ static inline bool report_live(ReportLive *live, const char *text)
         {.name="live_h", .number=&next.height},
     };
     if (!report_fields(text, fields, 3) || next.every < 1 || next.every > 10) return false;
-    next.fps = next.fps < 1 ? 1 : next.fps > 5 ? 5 : next.fps;
+    next.fps = next.fps < 1 ? 1 : next.fps > 15 ? 15 : next.fps;
     next.height = next.height >= 720 ? 720 : 270;
     *live = next;
     return true;

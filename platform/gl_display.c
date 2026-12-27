@@ -16,11 +16,10 @@ typedef struct {
     uint32_t premult[TAG_H][TAG_W];
 } TagAtlas;
 typedef struct {
-    GLuint fbo,color,pbo;
+    GLuint fbo,color,buffer;
     GLsync fence;
-    int width,height,pending,rows; /* rows already copied out */
+    int width,height,pending;
 } GameReadback;
-enum { STRIP_PIXELS=1280*120 };
 
 static struct {
     EGLDisplay display;
@@ -41,6 +40,12 @@ static struct {
     PictureFactors factors;
     int picture_dirty;
     GameReadback readback;
+    struct {
+        GLuint program;
+        int tried;
+        void (GLAD_API_PTR *dispatch)(GLuint,GLuint,GLuint);
+        void (GLAD_API_PTR *barrier)(GLbitfield);
+    } copy;
     uint32_t *scratch,*ui_copy;
     void (*record)(const char *,int);
 } g;
@@ -578,13 +583,76 @@ int gl_display_swap(const uint32_t *pixels)
     return 0;
 }
 
+/* The bundled loader stops at OpenGL 3.3. These come from 4.3. */
+enum { COMPUTE_SHADER=0x91B9, STORAGE_BUFFER=0x90D2, BUFFER_BARRIER=0x0200, COPY_SLOT=7 };
+static const char copy_source[] =
+    "#version 430 core\n"
+    "layout(local_size_x=8,local_size_y=8) in;"
+    "layout(binding=0) uniform sampler2D img;"
+    "layout(std430,binding=7) writeonly buffer Copy{uint pixels[];};"
+    "void main(){"
+    "ivec2 size=textureSize(img,0),p=ivec2(gl_GlobalInvocationID.xy);"
+    "if(p.x<size.x && p.y<size.y)"
+    "pixels[p.y*size.x+p.x]=packUnorm4x8(texelFetch(img,p,0));}";
+
+/* On the PS5 glReadPixels waits for the GPU even with a pack buffer, which
+ * cost 13 ms of a frame. A compute shader only queues the same copy. */
+static int copy_ready(void)
+{
+    if (g.copy.tried) return g.copy.program!=0;
+    g.copy.tried=1;
+    GLint major=0,minor=0,ok=0;
+    glGetIntegerv(GL_MAJOR_VERSION,&major);
+    glGetIntegerv(GL_MINOR_VERSION,&minor);
+    if (major*10+minor<43) return 0;
+    g.copy.dispatch=(void (GLAD_API_PTR *)(GLuint,GLuint,GLuint))eglGetProcAddress("glDispatchCompute");
+    g.copy.barrier=(void (GLAD_API_PTR *)(GLbitfield))eglGetProcAddress("glMemoryBarrier");
+    if (!g.copy.dispatch || !g.copy.barrier) return 0;
+    const char *code=copy_source;
+    GLuint shader=glCreateShader(COMPUTE_SHADER),program=glCreateProgram();
+    glShaderSource(shader,1,&code,NULL);
+    glCompileShader(shader);
+    glAttachShader(program,shader);
+    glLinkProgram(program);
+    glDeleteShader(shader);
+    glGetProgramiv(program,GL_LINK_STATUS,&ok);
+    if (ok) g.copy.program=program;
+    else glDeleteProgram(program);
+    while (glGetError()!=GL_NO_ERROR) {}
+    return ok;
+}
+
+static void copy_game(const GameReadback *r)
+{
+    GLint program,active,texture,sampler,storage;
+    glGetIntegerv(GL_CURRENT_PROGRAM,&program);
+    glGetIntegerv(STORAGE_BUFFER+1,&storage); /* the general binding */
+    glGetIntegerv(GL_ACTIVE_TEXTURE,&active);
+    glActiveTexture(GL_TEXTURE0);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D,&texture);
+    glGetIntegerv(GL_SAMPLER_BINDING,&sampler);
+    glBindFramebuffer(GL_FRAMEBUFFER,0);
+    glBindSampler(0,0);
+    glBindTexture(GL_TEXTURE_2D,r->color);
+    glUseProgram(g.copy.program);
+    glBindBufferBase(STORAGE_BUFFER,COPY_SLOT,r->buffer);
+    g.copy.dispatch((GLuint)(r->width+7)/8,(GLuint)(r->height+7)/8,1);
+    g.copy.barrier(BUFFER_BARRIER);
+    glBindBufferBase(STORAGE_BUFFER,COPY_SLOT,0);
+    glBindBuffer(STORAGE_BUFFER,(GLuint)storage);
+    glUseProgram((GLuint)program);
+    glBindTexture(GL_TEXTURE_2D,(GLuint)texture);
+    glBindSampler(0,(GLuint)sampler);
+    glActiveTexture((GLenum)active);
+}
+
 void gl_display_cancel_game(void)
 {
     GameReadback *r=&g.readback;
     if (r->fence) glDeleteSync(r->fence);
     if (r->fbo) glDeleteFramebuffers(1,&r->fbo);
-    if (r->color) glDeleteRenderbuffers(1,&r->color);
-    if (r->pbo) glDeleteBuffers(1,&r->pbo);
+    if (r->color) glDeleteTextures(1,&r->color);
+    if (r->buffer) glDeleteBuffers(1,&r->buffer);
     *r=(GameReadback){0};
 }
 
@@ -595,11 +663,10 @@ int gl_display_request_game(int width,int height)
         ((width!=REPORT_SHOT_W || height!=REPORT_SHOT_H) &&
          (width!=REPORT_LIVE_W || height!=REPORT_LIVE_H)) ||
         !glFenceSync || !glClientWaitSync || !glDeleteSync || !glMapBufferRange ||
-        !glUnmapBuffer || !glFlush || !glGenRenderbuffers || !glBindRenderbuffer ||
-        !glRenderbufferStorage || !glFramebufferRenderbuffer || !glDeleteRenderbuffers ||
-        !glIsTexture || !glIsTexture(g.scene)) return 0;
+        !glUnmapBuffer || !glFlush || !glIsTexture || !glIsTexture(g.scene)) return 0;
     if (r->width!=width || r->height!=height) gl_display_cancel_game();
 
+    const int compute=copy_ready();
     GLint draw,read,pack,viewport[4],row,skip_x,skip_y;
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&draw);
     glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&read);
@@ -611,23 +678,29 @@ int gl_display_request_game(int width,int height)
     int ok=0;
     if (!r->fbo) {
         glGenFramebuffers(1,&r->fbo);
-        glGenRenderbuffers(1,&r->color);
-        glGenBuffers(1,&r->pbo);
-        if (!r->fbo || !r->color || !r->pbo) goto restore;
-        GLint bound;
-        glGetIntegerv(GL_RENDERBUFFER_BINDING,&bound);
-        glBindRenderbuffer(GL_RENDERBUFFER,r->color);
-        glRenderbufferStorage(GL_RENDERBUFFER,GL_RGBA8,width,height);
-        glBindRenderbuffer(GL_RENDERBUFFER,bound);
+        glGenTextures(1,&r->color);
+        glGenBuffers(1,&r->buffer);
+        if (!r->fbo || !r->color || !r->buffer) goto restore;
+        GLint bound,unpack;
+        glGetIntegerv(GL_TEXTURE_BINDING_2D,&bound);
+        glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING,&unpack);
+        glBindBuffer(GL_PIXEL_UNPACK_BUFFER,0);
+        glBindTexture(GL_TEXTURE_2D,r->color);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAX_LEVEL,0);
+        glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,width,height,0,GL_RGBA,GL_UNSIGNED_BYTE,NULL);
+        glBindTexture(GL_TEXTURE_2D,(GLuint)bound);
+        glBindBuffer(GL_PIXEL_UNPACK_BUFFER,(GLuint)unpack);
         glBindFramebuffer(GL_FRAMEBUFFER,r->fbo);
-        glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_RENDERBUFFER,r->color);
-        glBindBuffer(GL_PIXEL_PACK_BUFFER,r->pbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,r->color,0);
+        glBindBuffer(GL_PIXEL_PACK_BUFFER,r->buffer);
         glBufferData(GL_PIXEL_PACK_BUFFER,width*height*4,NULL,GL_STREAM_READ);
         r->width=width;
         r->height=height;
     } else {
         glBindFramebuffer(GL_FRAMEBUFFER,r->fbo);
-        glBindBuffer(GL_PIXEL_PACK_BUFFER,r->pbo);
+        glBindBuffer(GL_PIXEL_PACK_BUFFER,r->buffer);
     }
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE ||
         glGetError()!=GL_NO_ERROR) goto restore;
@@ -635,14 +708,16 @@ int gl_display_request_game(int width,int height)
     /* Sample the game texture only. Never copy the composited display,
      * the upload page, port panels or the system framebuffer. */
     scene(width,height,1);
-    glPixelStorei(GL_PACK_ROW_LENGTH,0);
-    glPixelStorei(GL_PACK_SKIP_PIXELS,0);
-    glPixelStorei(GL_PACK_SKIP_ROWS,0);
-    glReadPixels(0,0,width,height,GL_RGBA,GL_UNSIGNED_BYTE,NULL);
+    if (compute) copy_game(r);
+    else {
+        glPixelStorei(GL_PACK_ROW_LENGTH,0);
+        glPixelStorei(GL_PACK_SKIP_PIXELS,0);
+        glPixelStorei(GL_PACK_SKIP_ROWS,0);
+        glReadPixels(0,0,width,height,GL_RGBA,GL_UNSIGNED_BYTE,NULL);
+    }
     r->fence=glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE,0);
     ok=r->fence && glGetError()==GL_NO_ERROR;
     r->pending=ok;
-    r->rows=0;
     if (ok) glFlush();
 restore:
     glPixelStorei(GL_PACK_ROW_LENGTH,row);
@@ -670,27 +745,20 @@ int gl_display_take_game(unsigned char *rgb,int width,int height)
     }
     GLint pack;
     glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING,&pack);
-    glBindBuffer(GL_PIXEL_PACK_BUFFER,r->pbo);
-    /* A screenshot fits in one strip. A live picture takes several frames,
-     * so that no single frame pays for all of it. */
-    int rows=STRIP_PIXELS/width;
-    if (rows>height-r->rows) rows=height-r->rows;
-    const int count=rows*width,start=r->rows*width;
-    const unsigned char *src=glMapBufferRange(GL_PIXEL_PACK_BUFFER,start*4,count*4,GL_MAP_READ_BIT);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER,r->buffer);
+    const int count=width*height;
+    const unsigned char *src=glMapBufferRange(GL_PIXEL_PACK_BUFFER,0,count*4,GL_MAP_READ_BIT);
     if (src) {
-        unsigned char *out=rgb+3*start;
         /* scene(...,1) renders top-down BGRA. Pack straight RGB24. */
         for (int i=0;i<count;i++) {
-            out[3*i]=src[4*i+2];
-            out[3*i+1]=src[4*i+1];
-            out[3*i+2]=src[4*i];
+            rgb[3*i]=src[4*i+2];
+            rgb[3*i+1]=src[4*i+1];
+            rgb[3*i+2]=src[4*i];
         }
     }
     int ok=src && glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
     glBindBuffer(GL_PIXEL_PACK_BUFFER,pack);
     if (ok) {
-        r->rows+=rows;
-        if (r->rows<height) return 0;
         r->pending=0;
         return 1;
     }

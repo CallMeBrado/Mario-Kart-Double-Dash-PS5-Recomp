@@ -34,16 +34,17 @@ Nothing on the console shows that someone is watching.
   watching, with the project key and the two random IDs. The answer can also
   carry a message.
 * While someone is watching, it posts JPEG pictures to `/api/v1/live`:
-  1280×720 at up to five a second, or 480×270 once a second in the light
-  mode. Status reports follow every three seconds.
+  1280×720 at five, ten or fifteen a second as the maintainer picks, or
+  480×270 once a second in the light mode. Status reports follow every three seconds.
 * The first answer without a viewer ends it. The server keeps saying yes for
   20 seconds after the maintainer leaves. If the server stops answering, the
   game stops after 20 seconds.
 * It pauses during online play, from the online menu to the results, so the
   upload cannot slow a race. Screenshots keep their own schedule.
 * The collector keeps the newest live picture in memory and never saves it.
-* The GPU copy never waits. Large pictures are copied over several frames
-  and compressed by the network worker, over one HTTPS connection.
+* The GPU copy never waits. The network worker compresses each picture and
+  sends it over one HTTPS connection while the next one is read. A slow
+  connection lowers the rate, not the speed of the game.
 
 ## Notifications and updates
 

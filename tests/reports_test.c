@@ -530,6 +530,16 @@ static int live_picture(int server,uint64_t now,int width,int height)
     return client;
 }
 
+/* Read the last reply without asking for the next picture. */
+static void rest(int server,uint64_t now)
+{
+    struct pollfd p={.fd=server,.events=POLLIN};
+    for (int i=0;i<10;i++) {
+        reports_tick(true,now,60,900,5,0x80003154,2);
+        assert(!poll(&p,1,5));
+    }
+}
+
 static void test_live(int server)
 {
     const char *on="{\"ok\":true,\"shot_interval\":0,\"live\":1,\"live_fps\":5,\"live_h\":720}";
@@ -565,7 +575,9 @@ static void test_live(int server)
     wait_for_result(16,REPORTS_DELIVERED);
     respond(live_picture(server,16000000,1280,720),on);
     respond(live_picture(server,16200000,1280,720),light);
+    rest(server,16200000);
     respond(live_picture(server,17000000,480,270),off);
+    rest(server,17000000);
     no_traffic(server,18);
     assert(!reports_want_frame(&none,&w,&h));
     /* Going online stops a picture on its way and nothing follows. */
@@ -588,6 +600,64 @@ static void test_live(int server)
     no_traffic(server,24);
     no_traffic(server,40);
     assert(reports_status()==REPORTS_DELIVERED && !reports_want_frame(&none,&w,&h));
+    reports_shutdown();
+}
+
+/* Fifteen a second needs the next picture read while the last is sent. */
+static void test_fast_live(int server)
+{
+    const char *on="{\"ok\":true,\"shot_interval\":0,\"live\":1,\"live_fps\":15,\"live_h\":720}";
+    char line[256];
+    unsigned bytes;
+    unsigned char start[2],*none;
+    int w,h;
+    reports_screenshots(true);
+    reports_live_view(true);
+    tick(0);
+    ingest(server,5,on);
+    respond(live_picture(server,5000000,1280,720),on);
+    rest(server,5000000);
+    int first=live_picture(server,5066667,1280,720);
+    const unsigned char *sending=buffer;
+    /* The server has not answered. The second picture uses the other buffer. */
+    rest(server,5133331);
+    assert(!reports_want_frame(&none,&w,&h));
+    unsigned ticket=take_frame(5133334);
+    assert(buffer!=sending && picture_w==1280);
+    memset(buffer,99,1280*720*3);
+    reports_give_frame(ticket);
+    /* It waits its turn, and there is no third. */
+    rest(server,5300000);
+    assert(!reports_want_frame(&none,&w,&h));
+    respond(first,on);
+    int second=receive_any(server,5300000,line,&bytes,start);
+    assert(strstr(line,"POST /api/v1/live?")==line && start[0]==0xff);
+    /* A waiting picture is dropped when the player goes online. */
+    ticket=take_frame(5400000);
+    assert(buffer==sending);
+    reports_give_frame(ticket);
+    reports_live_view(false);
+    char byte;
+    struct pollfd p={.fd=second,.events=POLLIN};
+    assert(poll(&p,1,1000)==1 && recv(second,&byte,1,0)==0);
+    close(second);
+    rest(server,5500000);
+    reports_live_view(true);
+    rest(server,5500000);
+    /* So is one that nobody is waiting for any more. The report due while a
+     * picture is read goes out first. */
+    int client=receive_any(server,10500000,line,&bytes,start);
+    assert(!strcmp(line,"POST /api/v1/poll HTTP/1.1"));
+    respond(client,on);
+    client=receive_any(server,10500000,line,&bytes,start);
+    assert(!strcmp(line,"POST /api/v1/ingest HTTP/1.1"));
+    respond(client,on);
+    first=live_picture(server,11000000,1280,720);
+    ticket=take_frame(11100000);
+    reports_give_frame(ticket);
+    respond(first,"{\"ok\":true}");
+    rest(server,11200000);
+    assert(!reports_want_frame(&none,&w,&h));
     reports_shutdown();
 }
 
@@ -648,6 +718,7 @@ static void test_loopback(void)
     test_updates(server);
     test_notices(server);
     test_live(server);
+    test_fast_live(server);
     close(server);
     FILE *f=fopen(reports_test_identity,"wb");
     assert(f && fwrite("bad",1,3,f)==3 && !fclose(f));

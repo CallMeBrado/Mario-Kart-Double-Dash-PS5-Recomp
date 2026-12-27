@@ -28,7 +28,7 @@ void gl_display_shutdown(void);
 /* One game-only picture in flight, 480x270 or 1280x720. Request after
  * gl_display_game on the display thread. Take writes width*height*3
  * top-down RGB bytes, returning 1 on success, 0 while busy or -1 on
- * failure. A large picture is copied over several calls to the same buffer. Cancel on revocation or a change of capture session. */
+ * failure. Cancel on revocation or a change of capture session. */
 int gl_display_request_game(int width,int height);
 int gl_display_take_game(unsigned char *rgb,int width,int height);
 void gl_display_cancel_game(void);

@@ -157,8 +157,21 @@ static void check_tag_depth(GLuint tex,uint32_t *pixels,int h)
     glDeleteTextures(1,&z);
 }
 
+static PFNGLREADPIXELSPROC slow_read;
+static int slow_reads;
+static void GLAD_API_PTR count_read(GLint x,GLint y,GLsizei w,GLsizei h,GLenum f,GLenum t,void *p)
+{
+    ++slow_reads;
+    slow_read(x,y,w,h,f,t,p);
+}
+
 static void check_game_readback(GLuint tex,uint32_t *pixels)
 {
+    GLint major,minor;
+    glGetIntegerv(GL_MAJOR_VERSION,&major);
+    glGetIntegerv(GL_MINOR_VERSION,&minor);
+    const int compute=major*10+minor>=43;
+    printf("Game pictures use %s\n",compute ? "a compute shader" : "glReadPixels");
     assert(!gl_display_request_game(1920,1080));
     PFNGLCLIENTWAITSYNCPROC wait=glClientWaitSync;
     glClientWaitSync=NULL;
@@ -176,7 +189,13 @@ static void check_game_readback(GLuint tex,uint32_t *pixels)
         for (int i=0;i<1920*1080;i++) pixels[i]=0xff00ff00;
         gl_display_overlay(pixels,0,0,1920,1080);
         glPixelStorei(GL_PACK_ROW_LENGTH,17);
+        /* glReadPixels stalls the display thread on the PS5. */
+        slow_reads=0;
+        slow_read=glReadPixels;
+        glReadPixels=count_read;
         assert(gl_display_request_game(width,height));
+        glReadPixels=slow_read;
+        assert(slow_reads==!compute);
         assert(!gl_display_request_game(width,height));
         GLint value;
         glGetIntegerv(GL_PACK_ROW_LENGTH,&value);
