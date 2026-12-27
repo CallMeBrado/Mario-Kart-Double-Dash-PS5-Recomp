@@ -1,15 +1,14 @@
 # Mario Kart: Double Dash!! for PS5
 
-[**Download v1.1.0 for PS5**](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.1.0/PPSA94042-1.1.0.zip) · [Release notes](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/tag/v1.1.0) · [SHA-256 checksum](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.1.0/SHA256SUMS)
+[**Download v1.1.1 for PS5**](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.1.1/PPSA94042-1.1.1.zip) · [Release notes](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/tag/v1.1.1) · [SHA-256 checksum](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.1.1/SHA256SUMS)
 
 Race with up to four players on one PS5, share a kart in co-op, or host an
 eight-player Grand Prix online. This unofficial native port adds widescreen
 racing, remappable DualSense controls and optional frame interpolation.
 
-**New in v1.1.0** — The game asks for a resolution on the first start, with
-1440p preselected, so new players no longer start at 448p. **Port settings →
-System** gains an **Updates** page with release notes and a **Notifications**
-switch. Hold player one's touchpad for one second to open **Port settings**.
+**New in v1.1.1** — Stay with your public lobby between rounds. If a
+compatible race or battle is underway and has room, Quick Match reserves
+your spot in the next vote. [How public matchmaking works](docs/online.md#join-a-public-match)
 
 **You need a homebrew-enabled PS5 and your own uncompressed North American
 GameCube ISO (`GM4E01`).** The download contains the port and runtime. Supply
@@ -28,7 +27,7 @@ to open it at full size.
 
 ## Install and play
 
-1. Extract [`PPSA94042-1.1.0.zip`](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.1.0/PPSA94042-1.1.0.zip) into
+1. Extract [`PPSA94042-1.1.1.zip`](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.1.1/PPSA94042-1.1.1.zip) into
    `/data/homebrew/` so the executable is at `/data/homebrew/PPSA94042/eboot.bin`.
    Check that another title isn't already using this ID.
 2. Run ShadowMountPlus and launch the game as the registered PS5 user who
@@ -53,10 +52,25 @@ to open it at full size.
 | Online Battle | 2–4 | Choose Balloon Battle, Shine Thief or Bob-omb Blast. |
 | Time Trials | Solo | Press **L1** on the online mode screen for course records and ghosts. |
 
-Online play uses one player per console. On the mode screen, **Square**
-hosts a private room and **Triangle** joins by eight-digit code. Friends
-stay together between rounds. See [room settings](docs/online.md#room-settings)
-for engine class, item rules and CPU opponents.
+Online play uses one player per console.
+
+- **Quick Match** looks for an open vote first. If you join the queue,
+  the waiting screen shows the current course or arena and your place
+  in line. Press **Circle** to cancel.
+- **Play again** by staying on the results screen for eight seconds.
+  Everyone who stays gets a fresh ballot with the waiting players.
+  Press **Circle** on results to leave and keep your earned XP.
+- **Private rooms** stay separate from Quick Match. On the mode screen,
+  press **Square** to host or **Triangle** to join by eight-digit code.
+  See [room settings](docs/online.md#room-settings) for engine class,
+  item rules and CPU opponents.
+
+Update to v1.1.1 to queue or stay for another public round. Earlier clients
+can still join an open vote and play one round. Server operators should
+[update the relay](docs/online.md#host-with-docker-and-nginx-proxy-manager)
+before distributing the new client. The signed-in
+[Player Logs dashboard](docs/online.md#matchmaking-activity-in-player-logs)
+now shows live rooms, waiting players and a cumulative completed-race count.
 
 ## Graphics and controls
 
@@ -81,11 +95,16 @@ textures, settings and [per-user saves](docs/setup.md#saves-and-updates).
 Close the game before switching users. If migrating a shared save, launch
 first as the user who should inherit it.
 
+Open **Port settings → System → Updates** to read release notes. Use
+**Notifications** on the same tab to control update alerts. Both features
+require **Send anonymous logs**. The game never installs an update automatically.
+
 **The port sends anonymous reports by default** to help find and fix problems.
 They contain performance data, the console model and system software
 version, a persistent random installation ID and periodic 480 × 270 game
-screenshots, visible to the maintainer. Since v1.1.0 the maintainer can
-also watch a game live, except during online play. To stop all of it, turn off
+screenshots, visible to the maintainer. Outside online play, the maintainer
+can also watch the game live without an on-screen indicator. To stop
+reporting and image sharing, turn off
 **System → Send anonymous logs**. To disable reports before first launch,
 set `anonymous_logs = 0` in `/data/mkdd/port-settings.ini`.
 [Reporting details](docs/reports.md)
@@ -96,7 +115,7 @@ for progression, rankings and moderation. [Online play and data](docs/online.md)
 
 ## Build from source
 
-Players can use the [release ZIP](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.1.0/PPSA94042-1.1.0.zip) directly.
+Players can use the [release ZIP](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.1.1/PPSA94042-1.1.1.zip) directly.
 To build the port, follow [Rebuild and verify](#rebuild-and-verify) with your
 own disc. Disc images, generated game code, compiled binaries, raw captures,
 logs and saves stay outside version control.

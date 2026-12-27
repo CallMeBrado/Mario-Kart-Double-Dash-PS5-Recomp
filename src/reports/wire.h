@@ -10,7 +10,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#define REPORT_VERSION "1.1.0"
+#define REPORT_VERSION "1.1.1"
 #define REPORT_PROJECT "mkdd-ps5"
 #define REPORT_DEFAULT_SERVER "logs.callmebrado.xyz"
 /* The update check names the game and its version, and carries no IDs. */

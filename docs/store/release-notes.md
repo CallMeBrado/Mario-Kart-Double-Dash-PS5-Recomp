@@ -2,13 +2,13 @@
 
 ## What's new
 
-**A sharper picture from the first start.** The game now asks which resolution you want before it starts: 4K, 1440p (recommended), 1080p or the original 448p. Your choice applies right away. If you update and still use 448p, you are asked once. Any other resolution you already chose stays as it is.
+**Stay with your public lobby.** After a VS race or battle, stay on the results screen for eight seconds to vote again with the same group. The next ballot offers four choices and leaves out the course or arena you just played. Press **Circle** on results to leave and keep your earned XP.
 
-**See updates inside the game.** Open **Port settings → System → Updates** to check for a new version and read what changed. The game never downloads or installs anything by itself.
+**Join the next round.** Quick Match looks for an open vote first. If a compatible public match is already underway and has space, you can see the current course or arena and your place in line. You join the next vote automatically. Press **Circle** to cancel. Private rooms stay invite-only.
 
-**Messages on screen.** New versions and messages from the maintainer can appear at the top of the screen for a few seconds, never during online play. Turn them off with **System → Notifications**. Updates and messages both need **Send anonymous logs** to be on.
+**Check live rooms in Player Logs.** The signed-in dashboard now shows each room's mode, course, player count, CPU seats and queue. The completed-race total includes finished VS races and Grand Prix rounds that started with at least two human players.
 
-**Clearer upload errors.** When setup refuses a disc or texture pack, the browser now shows the reason instead of a lost connection.
+**Compatibility.** Update to v{version} for public queues and rematches. Older clients can still join open votes and play one round. If you run your own relay, update it before installing the new client.
 
 **Updating from an earlier version?** Close the game, update the existing `PPSA94042` folder and keep `/data/mkdd/` intact. You can keep using your installed ISO and texture pack.
 
@@ -31,7 +31,7 @@
 
 New installations start at 60 fps. If you choose 4K on the first start, full 4K output begins with the next launch. Restart after changing resolution, display mode or HD textures. Press Triangle at **How many players?** for online play. Each console contributes one online player. Performance varies with the course, effects and network.
 
-**Reporting is on by default.** **Send anonymous logs** includes performance data, periodic 480 × 270 game screenshots, the console model and system software version. New in v1.1.0, it also includes Live View: the maintainer can watch your game live, except during online play. Pictures are sent only while someone is watching and are never saved, and nothing on screen shows it. If you upgrade from v1.0.0 or v1.0.1 with logs on, screenshots are included even if you previously turned them off separately. Turn off **System → Send anonymous logs** to stop reporting. Online play uses separate player and installation identifiers.
+**Reporting is on by default.** The maintainer receives performance data, console model, system software version, a random installation ID and periodic 480 × 270 game screenshots. Outside online play, the maintainer can also watch the game live without an on-screen indicator. Turn off **System → Send anonymous logs** to stop reporting and image sharing. Online matchmaking uses separate identifiers and records connections and match results.
 
 The release includes the native port, its runtime, icon, launch artwork and notices. It contains no disc image, texture pack, save or private settings.
 

@@ -45,6 +45,13 @@ Online racing supports eight consoles and battles support four, with
 one player per console. Hold the touchpad for one second in an online
 match to leave it. Leaving forfeits that match's XP.
 
+Quick Match looks for an open vote. If a public match is underway and
+has room, you can wait for the next vote. Press Circle to cancel.
+After a race or battle, stay on results for eight seconds to vote again
+with the group. Press Circle on results to leave and keep your earned XP.
+Queuing and public rematches require v1.1.1 or newer. Private rooms
+stay separate from Quick Match.
+
 Saves and updates
 -----------------
 Keep /data/mkdd/ when updating. It holds the uploaded ISO, shared
@@ -59,9 +66,8 @@ Anonymous reports are on by default. They include a persistent random
 installation identifier, console model and system software version, boot
 state, frame rate, render resolution, controller count and periodic
 480 x 270 game screenshots for the maintainer. The maintainer can also
-watch a game live, except during online play. Pictures are sent only
-while someone is watching and are never saved. Turn off Send anonymous
-logs in System to stop all of it.
+watch a game live outside online play without an on-screen indicator.
+Turn off Send anonymous logs in System to stop reporting and image sharing.
 To start with reports off, set anonymous_logs = 0 in
 /data/mkdd/port-settings.ini before launch. Updates keep this choice.
 The separate screenshot setting from version 1.0.1 no longer applies.
