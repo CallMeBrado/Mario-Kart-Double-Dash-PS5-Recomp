@@ -50,7 +50,8 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
         self.db = sqlite3.connect(":memory:")
         self.addCleanup(self.db.close)
         self.relay = Relay(self.db)
-        if self._testMethodName.startswith("test_private_") or self._testMethodName=="test_battle_roster":
+        if self._testMethodName.startswith("test_private_") or self._testMethodName in (
+                "test_battle_roster","test_trial_review_and_download","test_wait_for_next"):
             # Check each individual broadcast in order. Drive heartbeat
             # explicitly so a periodic duplicate cannot mask a bad update.
             self.enterContext(patch("gateway.heartbeat", new=lambda relay: asyncio.sleep(3600)))
@@ -153,6 +154,37 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
                     writer.close()
                     await writer.wait_closed()
                     self.assertEqual((answer["players"],answer["lobbies"],len(answer["entries"])),(1,1,4))
+
+    async def test_wait_for_next(self):
+        self.relay.store=Store(self.db)
+        a=await self.private(1," STATS A NEXT")
+        b=await self.private(2," STATS A NEXT")
+        for _ in range(100):
+            if self.relay.population()==2:
+                break
+            await asyncio.sleep(.01)
+        room,=self.relay.rooms
+        room.deadline=-1
+        room.heartbeat()
+        self.assertEqual(len(room.players),2)
+        third=await self.private(3," STATS A NEXT")
+        await self.read(third,f"QUEUE {room.course} 2 1\n".encode())
+        fourth=await self.private(4," STATS A NEXT")
+        await self.read(fourth,f"QUEUE {room.course} 2 2\n".encode())
+        await self.count_online(4)
+        self.assertEqual(self.relay.room_details()[0]["waiting"],2)
+        await third.close()
+        while (await self.read(fourth,b"QUEUE "))[-1]!=b"1":
+            pass
+        await a.close()
+        await b.close()
+        for _ in range(5):
+            line=await asyncio.wait_for(fourth.recv(),2)
+            if line.startswith(b"STATE "):
+                break
+        self.assertTrue(line.startswith(b"STATE 2 0 0 8 1 "),line)
+        self.assertFalse(room.waiting)
+        self.assertEqual(self.relay.population(),1)
 
     async def test_my_stats(self):
         self.relay.store = Store(self.db)

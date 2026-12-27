@@ -17,6 +17,11 @@ MAX_REVIEWS = 500
 MAX_SAMPLES = 1800  # 15 minutes at two samples per second per seat
 
 
+def completed_race(summary):
+    return (summary["mode"]==3 and summary["status"]=="finished" and
+            sum(bool(p.get("player")) for p in summary["seats"])>=2)
+
+
 def identity(kind, key):
     # Separate namespaces and no raw console, account or report keys.
     return hashlib.sha256(kind.encode()+b"\0"+key).hexdigest()[:32]
@@ -66,13 +71,24 @@ class Store:
             CREATE TABLE IF NOT EXISTS reviews(
                 id TEXT PRIMARY KEY, started INTEGER NOT NULL, summary TEXT NOT NULL, detail BLOB NOT NULL);
             CREATE INDEX IF NOT EXISTS review_time ON reviews(started DESC);
+            CREATE TABLE IF NOT EXISTS race_totals(
+                id INTEGER PRIMARY KEY CHECK(id=1), completed INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS discipline(
                 id TEXT PRIMARY KEY, kind TEXT NOT NULL, subject TEXT NOT NULL, name TEXT NOT NULL,
                 source TEXT NOT NULL, reason TEXT NOT NULL, created INTEGER NOT NULL, lifted INTEGER);
             CREATE UNIQUE INDEX IF NOT EXISTS active_ban ON discipline(kind,subject) WHERE lifted IS NULL;
         """)
         self.active = set(db.execute("SELECT kind,subject FROM discipline WHERE lifted IS NULL"))
+        if not db.execute("SELECT 1 FROM race_totals").fetchone():
+            # Seed only once, excluding benchmark runs before v1.0.0 shipped.
+            rows=db.execute("SELECT summary FROM reviews WHERE started>=unixepoch('2026-12-25 21:05:21')")
+            with db:
+                db.execute("INSERT INTO race_totals VALUES(1,?)",
+                           (sum(completed_race(json.loads(row[0])) for row in rows),))
         self.prune()
+
+    def completed(self):
+        return self.db.execute("SELECT completed FROM race_totals WHERE id=1").fetchone()[0]
 
     def prune(self):
         with self.db:
@@ -86,6 +102,8 @@ class Store:
                 self.db.execute("INSERT INTO reviews VALUES(?,?,?,?)", (
                     summary["id"], summary["started"], json.dumps(summary,separators=(",",":")),
                     zlib.compress(json.dumps(detail,separators=(",",":")).encode(),1)))
+                if completed_race(summary):
+                    self.db.execute("UPDATE race_totals SET completed=completed+1 WHERE id=1")
             self.prune()
         except sqlite3.Error:
             # A full review store must not terminate the relay's timer callback.
@@ -164,7 +182,7 @@ class Store:
         self.active.add((kind,subject))
         removed = 0
         for room in tuple(rooms):
-            for p in tuple(room.players):
+            for p in (*room.players,*getattr(room,"waiting",())):
                 if not p.cpu and self.blocked(p):
                     p.send("ERROR "+self.blocked(p))
                     p.writer.close()
@@ -185,6 +203,8 @@ async def control_socket(relay, path):
             if isinstance(request,dict) and request.get("action")=="activity":
                 answer = await relay.activity.snapshot(request)
                 answer.update(relay.live_counts())
+                answer["rooms"] = relay.room_details()
+                answer["completed"] = relay.store.completed()
             else:
                 answer = relay.store.admin(request, relay.rooms)
         except ValueError as exc:

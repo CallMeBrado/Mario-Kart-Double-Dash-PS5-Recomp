@@ -29,8 +29,9 @@ volume. The dashboard has no access to the relay database or raw keys.
 
 History lives in `/data/profiles.sqlite3.connections` in the relay volume.
 A background worker writes batches every second and flushes on shutdown.
-The dashboard reads the live room counts and paged log through the
-`activity` action. See [counting and retention](../../docs/online.md#matchmaking-activity-in-player-logs).
+The dashboard reads the live rooms, completed race total and paged log
+through the `activity` action. The cumulative count lives in `race_totals`
+in the profiles database. See [counting and retention](../../docs/online.md#matchmaking-activity-in-player-logs).
 
 The dashboard uses the existing administrator session. State-changing
 requests require JSON, a same-origin custom header, an explicit target

@@ -121,6 +121,7 @@ typedef struct {
     Lobby lobby;
     RoomMenu menu;
     unsigned retry,resuming;
+    unsigned waiting_track, waiting_players, queue_position;
     unsigned cursor, winner, cpu_mask;
     unsigned choices[4]; /* One-based course IDs, in ballot order. */
     unsigned finish_seconds, match_tick;

@@ -51,7 +51,8 @@ class Directory:
         return INBOX if other in rows else RECENT
 
     def permits(self,key,room):
-        return all(p.cpu or self.relation(key,p.key) not in (-1,BLOCKED) for p in room.players)
+        return all(p.cpu or self.relation(key,p.key) not in (-1,BLOCKED)
+                   for p in (*room.players,*room.waiting))
 
     def meet(self,player,room):
         if not player.hex_names:

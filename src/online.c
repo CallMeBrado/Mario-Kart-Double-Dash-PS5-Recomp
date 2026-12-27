@@ -808,7 +808,7 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
         return 1;
     }
     if (screen.phase==NET_CONNECT || (screen.phase>=NET_SEARCH && screen.phase<=NET_RACE) ||
-        (screen.phase==NET_RESULTS && screen.room))
+        (screen.phase==NET_RESULTS && !screen.trial.course))
         poll_profile();
     if ((screen.phase==NET_ERROR && screen.retry) || (screen.phase==NET_CONNECT && screen.resuming)) {
         if (press&ORBIS_PAD_BUTTON_CIRCLE) { online_stop(); release=true; }

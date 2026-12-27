@@ -332,6 +332,13 @@ int main(int argc,char **argv)
         for (int x=1295;x<1343;++x) triangle+=row[x]==0xff48f5bb;
     }
     assert(pad>300 && triangle>100);
+    OnlineView queued={.phase=NET_CONNECT,.mode=MODE_VS,.waiting_track=16,
+                       .waiting_players=2,.queue_position=1};
+    draw(&queued,out,"queued");
+    queued.mode=MODE_SHINE;
+    queued.waiting_track=6;
+    assert(changed(&queued,200,400,430,260));
+    draw(&queued,out,"queued-battle");
     view.phase=NET_DRIVER;
     view.cursor=0;
     draw(&view,out,"driver");

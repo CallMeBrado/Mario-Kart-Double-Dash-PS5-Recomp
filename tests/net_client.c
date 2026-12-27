@@ -295,6 +295,43 @@ int main(int argc, char **argv)
     snprintf(profile.key, sizeof profile.key, "%032x", id);
     profile.mode = atoi(argv[4]);
     unsigned size = battle_mode(profile.mode) ? 4 : 8;
+    if (done==10) {
+        assert(net_open(&profile,size));
+        unsigned previous=0;
+        if (id==3) {
+            for (unsigned i=0;i<5000 && !view.queue_position;i++) {
+                usleep(1000);
+                net_poll(&view);
+            }
+            assert(view.phase==NET_CONNECT && view.queue_position==1);
+            assert(view.waiting_players==2 && view.waiting_track && !net_ports());
+            previous=view.waiting_track;
+        } else {
+            wait_for(NET_VOTE,2);
+            net_vote(4);
+            wait_for(NET_LOAD,2);
+            previous=view.track;
+            assert(net_grid());
+            uint16_t inputs[8];
+            for (int i=0;i<8;i++) assert(net_input(0,inputs));
+            net_finish(0);
+            wait_for(NET_RESULTS,2);
+        }
+        wait_for(NET_VOTE,3);
+        assert(!net_ports() && !net_ticks() && !view.queue_position && view.seconds>0);
+        assert(!view.cpu_mask && !view.players[view.seat].vote && view.size==size);
+        for (unsigned i=0;i<4;i++) assert(view.choices[i]!=previous);
+        net_vote(4);
+        wait_for(NET_LOAD,3);
+        assert(net_grid());
+        uint16_t inputs[8];
+        for (int i=0;i<8;i++) assert(net_input(0,inputs));
+        net_finish(0);
+        wait_for(NET_RESULTS,3);
+        assert(view.players[view.seat].xp==(id==3 ? 25u : view.seat ? 50u : 100u));
+        net_close();
+        return 0;
+    }
     if (done==9) { follow(&profile); return 0; }
     if (done==8) { walk_out(&profile); return 0; }
     if (done==7) { championship(&profile); return 0; }

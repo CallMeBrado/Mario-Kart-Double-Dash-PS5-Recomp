@@ -65,6 +65,99 @@ class ReviewCases(unittest.TestCase):
         room = self.relay.join(p,fields.split(),proof,invite)
         return room,p
 
+    def quick(self, i, mode=3, size=4):
+        return self.join(i,i,mode=mode,size=size,invite=["STATS","A","NEXT"])
+
+    def test_waiters_are_not_drivers(self):
+        room,a=self.quick(1)
+        _,b=self.quick(2)
+        room.start_loading()
+        room.phase=RACE
+        course=room.course
+        same,late=self.quick(3)
+        self.assertIs(room,same)
+        self.assertEqual(room.players,[a,b])
+        self.assertEqual(room.waiting,[late])
+        self.assertEqual(self.relay.population(),3)
+        self.assertEqual(len(room.review.seats),2)
+        room.command(late,["PING"])
+        with self.assertRaises(Invalid):
+            room.command(late,["READY"])
+        room.tick=a.last_check=b.last_check=1200
+        row,=self.relay.room_details()
+        self.assertEqual((row["players"],row["waiting"],row["track"],row["seconds"]),(2,1,course,20))
+        self.assertNotIn("code",row)
+        for p in (a,b):
+            room.command(p,["FINISH","0"])
+        self.assertEqual((room.phase,self.store.completed()),(RESULTS,1))
+        self.assertEqual((a.xp,b.xp,late.xp),(50,25,0))
+        self.assertFalse(self.db.execute("SELECT 1 FROM profiles WHERE key=?",(late.key,)).fetchone())
+        room.deadline=-1
+        room.heartbeat()
+        self.assertEqual(room.players,[a,b,late])
+        self.assertEqual((room.phase,room.size,room.tick,room.seed),(VOTE,4,0,0))
+        self.assertNotIn(course,room.choices)
+        self.assertTrue(all(not p.vote and not p.ready and p.finish is None for p in room.players))
+        self.assertTrue(58<room.deadline-time.monotonic()<=60)
+        self.assertEqual(self.relay.room_details()[0]["number"],row["number"])
+        self.assertEqual(self.relay.room_details()[0]["waiting"],0)
+
+    def test_full_grid_and_early_exit(self):
+        room,a=self.quick(1)
+        _,b=self.quick(2)
+        room.start_loading()
+        _,first=self.quick(3)
+        _,second=self.quick(4)
+        self.assertEqual(room.waiting,[first,second])
+        other,_=self.quick(5)
+        self.assertIsNot(other,room)
+        first.writer.close()
+        room.leave(first)
+        self.assertEqual(room.waiting,[second])
+        self.assertTrue(second.writer.rows[-1].endswith(b" 1\n"))
+        for p in (a,b):
+            p.writer.close()
+            room.leave(p)
+        self.assertEqual((room.phase,room.players,room.deadline),(VOTE,[second],0))
+        self.assertEqual(self.store.completed(),0)
+
+    def test_private_modes_and_legacy_isolation(self):
+        private,_=self.join(1,invite=["HOST"])
+        self.join(2,invite=["JOIN",private.code])
+        private.start_loading()
+        public,a=self.quick(3)
+        self.assertIsNot(public,private)
+        _,old=self.join(4)
+        public.start_loading()
+        battle,_=self.quick(5,4)
+        self.assertIsNot(battle,public)
+        self.assertEqual(public.waiting,[])
+        old.writer.close()
+        public.phase=RESULTS
+        public.deadline=-1
+        public.heartbeat()
+        self.assertEqual((public.players,public.phase,public.deadline),([a],VOTE,0))
+        self.assertFalse(private.waiting)
+
+    def test_race_total_survives_review_expiry(self):
+        _,a=self.quick(1)
+        _,b=self.quick(2)
+        bot=Player(None)
+        bot.name="CPU"
+        bot.team=(7,8,0)
+        for mode,players,outcome in [(3,[a,b],"finished"),(3,[a,b],"ended"),
+                                     (3,[a,bot],"finished"),(7,[a,b],"finished")]:
+            review=Review(self.store,mode,1,players)
+            review.finish(4000,outcome)
+            review.finish(4001,outcome)
+        self.assertEqual(self.store.completed(),1)
+        self.db.execute("DROP TABLE race_totals")
+        self.assertEqual(Store(self.db).completed(),1)
+        self.db.execute("UPDATE reviews SET started=0")
+        self.store.prune()
+        self.assertEqual(self.store.summaries(),[])
+        self.assertEqual(Store(self.db).completed(),1)
+
     def test_titles_use_podium_tiebreak_and_publish_once(self):
         flags = ["STATS","RULES","CUPS"]
         room,a = self.join(1,size=8,invite=["HOSTGP",*flags])
@@ -79,6 +172,7 @@ class ReviewCases(unittest.TestCase):
                 room.command(p,["ORDER",order])
             room.deadline=-1
             room.heartbeat()
+        self.assertEqual(self.store.completed(),2)
         for p in (a,b):
             rows=self.db.execute("SELECT xp,wins,titles,vs FROM rankings WHERE key=?",(p.key,)).fetchall()
             self.assertEqual(rows,[(75,1,int(p is b),1)]*2)

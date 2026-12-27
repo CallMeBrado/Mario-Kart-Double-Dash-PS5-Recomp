@@ -115,6 +115,31 @@ async def test(root):
                 ticker.cancel()
                 await asyncio.gather(ticker, return_exceptions=True)
 
+    async def public_rounds(mode):
+        with closing(sqlite3.connect(":memory:")) as db:
+            relay=Relay(db)
+            async def sequence():
+                while not relay.rooms:
+                    await asyncio.sleep(.01)
+                room,=relay.rooms
+                for count in (2,3):
+                    while len(room.players)!=count or not all(p.vote for p in room.players):
+                        await asyncio.sleep(.01)
+                    room.deadline=-1
+                    room.heartbeat()
+                    if count==2:
+                        while room.phase!=5:
+                            await asyncio.sleep(.01)
+                        late=asyncio.create_task(run_clients(root,relay.client,[3],10,mode))
+                        while not room.waiting:
+                            await asyncio.sleep(.01)
+                        await asyncio.sleep(.2)
+                        room.deadline=-1
+                        room.heartbeat()
+                await late
+            await asyncio.wait_for(asyncio.gather(run_clients(root,relay.client,[1,2],10,mode),
+                                                  sequence()),12)
+    await asyncio.gather(*(public_rounds(mode) for mode in (3,4,6,7)))
     await asyncio.gather(rematch(3,cup=True), *(rematch(mode) for mode in (3,4,6,7)))
     with closing(sqlite3.connect(":memory:")) as db:
         await asyncio.wait_for(handoff(root, Relay(db)), 15)

@@ -34,6 +34,7 @@ HOLD_TICKS = 6
 MAX_RESERVE = 3
 CODE_DIGITS = 8
 PRIVATE_RESULTS_SECONDS = 6
+PUBLIC_RESULTS_SECONDS = 8
 MAX_ROUNDS = 16
 ALL_CUP, CUSTOM_CUP = 5, 6
 GP_POINTS = (10, 8, 6, 4, 3, 2, 1, 0)
@@ -131,6 +132,7 @@ class Player:
         self.profile = self.install = None
         self.wants_stats = False
         self.extras = False
+        self.stay = False
         self.style = (0,0,0,0,1)
         self.rules = False
         self.cups = False
@@ -233,7 +235,7 @@ class Player:
 
 
 class Room:
-    def __init__(self, size, db, protocol, mode=VS, store=None, code=None):
+    def __init__(self, size, db, protocol, mode=VS, store=None, code=None, directory=None):
         self.capacity = size
         self.db = db
         self.protocol = protocol
@@ -241,6 +243,8 @@ class Room:
         self.store = store
         self.code = code
         self.players = []
+        self.waiting = []
+        self.directory = directory
         self.custom = False
         self.managed = False
         self.next_member = 0
@@ -262,7 +266,7 @@ class Room:
         self.size = self.capacity
         self.review = None
         self.phase = VOTE
-        # Keep the previous course off the next private ballot.
+        # Keep the previous course off the next ballot.
         pool = range(1, 17 if self.mode == VS else 7)
         if previous:
             pool = [track for track in pool if track != previous]
@@ -341,7 +345,43 @@ class Room:
             self.deadline = min(self.vote_deadline, now + 5)
         self.state(stats=True)
 
+    def humans(self):
+        return [p for p in self.players if not p.cpu and not p.writer.is_closing()]
+
+    def queue_status(self):
+        if self.waiting:
+            active = len(self.humans())
+            for position,p in enumerate(self.waiting,1):
+                p.send(f"QUEUE {self.course} {active} {position}")
+
+    def public_ballot(self, keep):
+        # A queued connection never owns a seat, receives controller frames
+        # or earns XP for a round already in progress.
+        survivors = [p for p in self.humans() if p.stay] if keep else []
+        for p in self.players:
+            if p not in survivors and p.writer is not None:
+                p.writer.close()
+        self.players = survivors
+        for p in self.waiting:
+            if not p.writer.is_closing():
+                if self.directory:
+                    self.directory.meet(p,self)
+                self.players.append(p)
+        self.waiting.clear()
+        if not self.players:
+            self.phase = 0
+            return
+        for p in self.players:
+            p.reset_round()
+        self.new_ballot(self.course)
+        if len(self.players)>=2:
+            now = time.monotonic()
+            self.vote_deadline = now + 60
+            self.deadline = now + 5 if len(self.players)==self.capacity else self.vote_deadline
+        self.state(stats=True)
+
     def state(self, stats=False):
+        self.queue_status()
         left = max(0, math.ceil(self.deadline - time.monotonic()))
         choices = " ".join(map(str, self.choices))
         suffix = "" if self.mode == VS else f" {self.mode}"
@@ -391,6 +431,8 @@ class Room:
                 p.send("ERROR " + code)
             if p.writer is not None:
                 p.writer.close()
+        if self.waiting:
+            self.public_ballot(False)
 
     def reserve(self, player):
         if not self.managed or player.quit or player.key in self.kicked:
@@ -405,6 +447,10 @@ class Room:
         self.away = {key:value for key,value in self.away.items() if now<value[0]}
 
     def leave(self, player):
+        if player in self.waiting:
+            self.waiting.remove(player)
+            self.queue_status()
+            return
         if player not in self.players:  # Kicked or pruned at a round boundary.
             return
         if self.phase == VOTE:
@@ -551,6 +597,9 @@ class Room:
         if self.deadline and now >= self.deadline:
             if self.phase == VOTE:
                 self.start_loading()
+            elif self.phase == RESULTS and not self.code:
+                self.public_ballot(True)
+                return
             elif self.phase == RESULTS and self.code:
                 # Reuse the authenticated connections. Compact seats in
                 # order so the first remaining player inherits hosting.
@@ -699,11 +748,15 @@ class Room:
             self.review.finish(self.tick, "finished", seat)
         self.phase = RESULTS
         duration = (14 if self.round==self.rounds else 9) if self.cup else PRIVATE_RESULTS_SECONDS
-        self.deadline = time.monotonic() + (duration if self.code else 60)
+        self.deadline = time.monotonic() + (duration if self.code else PUBLIC_RESULTS_SECONDS)
         self.state(stats=True)
         return True
 
     def command(self, p, words):
+        if self.waiting and p in self.waiting:
+            if words!=["PING"]:
+                raise Invalid("COMMAND")
+            return
         if self.managed:
             if p not in self.players or p.quit:
                 return
@@ -844,6 +897,7 @@ class Relay:
         trials.init(db)
         progress.init(db)
         self.people=people.Directory(db)
+        self.room_number = 0
         with db:
             db.execute("""CREATE TABLE IF NOT EXISTS rankings (
                 period INTEGER NOT NULL, key BLOB NOT NULL, name TEXT NOT NULL,
@@ -892,7 +946,8 @@ class Relay:
         # Count admitted humans once. Handshakes, probes and abandoned
         # seats aren't players, even while their sockets are closing.
         return sum(1 for room in self.rooms if room.phase
-                   for p in room.players if not p.cpu and not p.writer.is_closing())
+                   for p in (*room.players,*getattr(room,"waiting",()))
+                   if not p.cpu and not p.writer.is_closing())
 
     def live_counts(self):
         counts = dict(players=self.population(), races=0, battles=0, trials=0, lobbies=0)
@@ -904,6 +959,23 @@ class Relay:
             elif room.phase==VOTE:
                 counts["lobbies"] += 1
         return counts
+
+    def room_details(self):
+        # Room numbers are local to this server process, never invite codes.
+        phases={VOTE:"Voting",LOAD:"Loading",RACE:"In progress",RESULTS:"Results"}
+        rows=[]
+        for room in self.rooms:
+            if room.phase not in phases:
+                continue
+            humans=sum(not p.cpu and not p.writer.is_closing() for p in room.players)
+            waiting=sum(not p.writer.is_closing() for p in getattr(room,"waiting",()))
+            if not humans and not waiting:
+                continue
+            rows.append(dict(number=room.number, mode=room.mode, phase=phases[room.phase],
+                             private=bool(room.code), cup=bool(getattr(room,"cup",0)),
+                             track=room.course, players=humans, waiting=waiting,
+                             cpus=sum(p.cpu for p in room.players), seconds=int(room.tick*TICK_SECONDS)))
+        return sorted(rows,key=lambda row:row["number"])
 
     def private_room(self, player, request, size, protocol, mode):
         if protocol != 7:
@@ -972,6 +1044,9 @@ class Relay:
         # Direct LAN clients have no separate DATA line.
         if words[:2] == ["HELLO", "7"] and len(words) > 9:
             words, invite = words[:9], words[9:]
+        if invite==["STATS","A","NEXT"] and words[:2] in (["HELLO","7"],["HELLO","8"]):
+            player.stay = True
+            invite = invite[:-1]
         if invite and invite[-1]=="A":
             player.extras=True
             invite=invite[:-1]
@@ -1055,14 +1130,29 @@ class Relay:
                 invite=["JOIN",code]
             room = self.private_room(player, invite, size, protocol, mode)
         else:
-            room = next((r for r in self.rooms if not r.code and r.protocol == protocol and r.mode == mode
-                         and r.size == size and r.phase == VOTE
-                         and len(r.players) < size and (not r.deadline or time.monotonic() < r.deadline)
-                         and self.people.permits(key,r)), None)
+            now = time.monotonic()
+            compatible = [r for r in self.rooms if not r.code and r.protocol==protocol
+                          and r.mode==mode and r.capacity==size and self.people.permits(key,r)]
+            room = max((r for r in compatible if r.phase==VOTE and len(r.players)<size
+                        and (not r.deadline or now<r.deadline)), key=lambda r:len(r.players),default=None)
+            if room is None and player.stay:
+                # Prefer a ballot already open, then the round closest to
+                # returning to a ballot. Never displace a connected racer.
+                room = max((r for r in compatible if r.phase in (LOAD,RACE,RESULTS)
+                            and len(r.humans())+len(r.waiting)<size),
+                           key=lambda r:(r.phase,r.tick),default=None)
+                if room:
+                    room.waiting.append(player)
+                    self.keys.add(key)
+                    room.queue_status()
+                    return room
             if room is None:
-                room = Room(size, self.db, protocol, mode, self.store)
+                room = Room(size,self.db,protocol,mode,self.store,directory=self.people)
         if room.mode!=1:
             self.people.meet(player,room)
+        if room not in self.rooms:
+            self.room_number+=1
+            room.number=self.room_number
         self.keys.add(key)
         self.rooms.add(room)
         room.add(player)
@@ -1151,11 +1241,11 @@ class Relay:
                     invite = None
                     if words[:2] == ["HELLO","8"]:
                         proof = await asyncio.wait_for(reader.readline(), 3)
-                        if not re.fullmatch(rb"DATA [0-9a-f]{64}(?: TT [0-9]{1,2} [0-9]{1,10}|(?: HOST(?:GP)?| (?:JOIN|BACK|JUMP) [0-9]{8})?(?: STATS(?: RULES(?: CUPS(?: L)?)?)?(?: A)?)?)\n", proof):
+                        if not re.fullmatch(rb"DATA [0-9a-f]{64}(?: STATS A NEXT| TT [0-9]{1,2} [0-9]{1,10}|(?: HOST(?:GP)?| (?:JOIN|BACK|JUMP) [0-9]{8})?(?: STATS(?: RULES(?: CUPS(?: L)?)?)?(?: A)?)?)\n", proof):
                             raise Invalid("HELLO")
                         manifest, *invite = proof[5:-1].decode("ascii").split(" ")
                     room = self.join(player, words, manifest, invite)
-                    attempt.finish("Joined", MODES[room.mode])
+                    attempt.finish("Queued" if player in getattr(room,"waiting",()) else "Joined", MODES[room.mode])
                 else:
                     room.command(player, words)
                 await asyncio.wait_for(writer.drain(), timeout=2)
@@ -1164,7 +1254,7 @@ class Relay:
             player.send(f"ERROR {exc}")
         except Invalid as exc:
             attempt.reject(str(exc))
-            if room and room.review and room.phase in (LOAD, RACE):
+            if room and room.review and room.phase in (LOAD, RACE) and player in room.players:
                 room.review.event(room.tick, "Rejected input", room.players.index(player),
                                   str(exc), True)
             player.send(f"ERROR {exc}")

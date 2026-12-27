@@ -405,7 +405,7 @@ static void footer(Surface s,const OnlineView *v)
         text(s,765,995,29,white,select ? find : "Confirm");
     }
     button(s,1115,985,CIRCLE);
-    text(s,1155,995,29,white,phase==NET_RESULTS ? (v->room ? "Leave room" : "Return to game") :
+    text(s,1155,995,29,white,phase==NET_RESULTS ? (v->room ? "Leave room" : "Leave lobby") :
         select || picking || phase==NET_ERROR ? "Back" : "Cancel");
 }
 
@@ -1603,6 +1603,28 @@ static void status(Surface s,const OnlineView *v,unsigned size)
     }
 }
 
+static void next_round(Surface s,const OnlineView *v)
+{
+    const int battle=battle_mode(v->mode);
+    char line[80];
+    const char *track=course_name(v->waiting_track,v->mode);
+    text(s,74,262,43,white,battle ? "Waiting for the next battle" : "Waiting for the next race");
+    panel(s,76,318,693,512,0xff175eb9);
+    panel(s,81,323,683,502,navy);
+    course(s,422,469,v->waiting_track,0,v->mode);
+    centered(s,422,635,fit(track,47,545),white,track);
+    centered(s,422,713,31,ice,battle ? "Current arena" : "Current course");
+    text(s,850,405,32,ice,"Your place in line");
+    snprintf(line,sizeof line,"#%u",v->queue_position);
+    text(s,846,510,86,gold,line);
+    box(s,850,555,492,3,sky);
+    snprintf(line,sizeof line,"%u %s in this match",v->waiting_players,
+             v->waiting_players==1 ? "player" : "players");
+    text(s,850,623,32,white,line);
+    text(s,850,696,27,ice,"Your spot is reserved.");
+    text(s,850,739,27,ice,"You'll join the next vote automatically.");
+}
+
 static void message(Surface s,const OnlineView *v)
 {
     panel(s,148,331,1144,417,0xff1464ba);
@@ -1708,12 +1730,14 @@ UiRect online_draw(const OnlineView *v,uint32_t *pixels,int stride)
         unsigned size=v->phase==NET_VOTE || v->phase==NET_CONNECT ? capacity : v->size;
         if (size<2 || size>capacity) size=capacity;
         if (v->phase==NET_SELECT) quick_match(s,v);
+        else if (v->phase==NET_CONNECT && v->queue_position) next_round(s,v);
         else {
             roster(s,v,size);
             if (v->phase==NET_VOTE) choices(s,v);
             else status(s,v,size);
         }
         const char *tip="Finish for 25 XP. Win for 25 more.";
+        if (v->phase==NET_CONNECT && v->queue_position) tip="Press Circle to leave the queue.";
         if (v->phase==NET_SELECT) tip="Finishes show your racer name on rankings. Game data, race activity and online IDs are checked for review.";
         if (v->phase==NET_LOAD) tip="Hold the touchpad during the match to leave.";
         if (v->phase==NET_VOTE) tip=v->count<2 ? "Waiting for racers. You can vote now." :
@@ -1758,6 +1782,11 @@ UiRect online_draw(const OnlineView *v,uint32_t *pixels,int stride)
                                "Press Cross to view this player's online record.";
         if (v->phase==NET_RESULTS) tip="Every 100 XP earns a level, up to level 100.";
         char next[96];
+        if (v->phase==NET_RESULTS && !v->room) {
+            snprintf(next,sizeof next,"Next %s vote in %u s. Stay to play again or press Circle to leave.",
+                     battle_mode(v->mode) ? "arena" : "course",v->seconds);
+            tip=next;
+        }
         if (v->phase==NET_RESULTS && v->room) {
             snprintf(next,sizeof next,"Back to room %.4s %.4s in %u s to vote for the next %s.",
                      v->code,v->code+4,v->seconds,battle_mode(v->mode) ? "arena" : "course");

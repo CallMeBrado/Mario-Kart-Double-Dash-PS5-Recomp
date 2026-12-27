@@ -36,7 +36,7 @@ static struct {
     struct sockaddr_in address;
     char hostname[128];
     char sends[1024];
-    unsigned length,received,consumed,sent;
+    unsigned length,received,consumed,sent,public_size;
     Career pending[8];
     unsigned records;
     RoomSeries series;
@@ -89,7 +89,7 @@ unsigned net_ticks(void) {
 static bool live(void) {
     unsigned p=linkup.view.phase;
     return (p>=NET_SEARCH && p<=NET_RACE) || p==NET_CONNECT ||
-           (p==NET_RESULTS && linkup.view.room);
+           (p==NET_RESULTS && (linkup.view.room || linkup.public_size));
 }
 
 static void fail(const char *reason) {
@@ -429,6 +429,18 @@ static bool message(char *line) {
         return true;
     }
     if (old->trial.course) return trial_message(old,n,v);
+    if (!strcmp(v[0],"QUEUE")) {
+        unsigned track,players,position;
+        if (n!=4 || !linkup.public_size || old->phase!=NET_CONNECT || linkup.records ||
+            !number(v[1],battle_mode(old->mode) ? 6 : 16,&track) || !track ||
+            !number(v[2],linkup.public_size,&players) ||
+            !number(v[3],linkup.public_size,&position) || !position ||
+            players+position>linkup.public_size) return false;
+        old->waiting_track=track;
+        old->waiting_players=players;
+        old->queue_position=position;
+        return true;
+    }
     if (!strcmp(v[0],"PROBE")) {
         unsigned stamp;
         if (!linkup.room_confirmed || n!=2 || !number(v[1],UINT32_MAX,&stamp)) return false;
@@ -536,7 +548,7 @@ static bool message(char *line) {
         unsigned mode;
         if (!number(v[n-1],MODE_SHINE,&mode) || mode!=s.mode) return false;
     }
-    const bool returning=old->room && old->phase==NET_RESULTS && s.phase==NET_VOTE;
+    const bool returning=(old->room || linkup.public_size) && old->phase==NET_RESULTS && s.phase==NET_VOTE;
     const bool edited=s.room && old->phase==NET_VOTE && s.phase==NET_VOTE &&
                       s.series.revision>old->series.revision;
     const bool changing=edited && old->mode!=s.mode;
@@ -587,7 +599,8 @@ static bool message(char *line) {
             (s.phase==NET_RESULTS && old->phase!=NET_RESULTS)) return false;
         memcpy(s.careers,old->careers,sizeof s.careers);
     }
-    if (returning && (s.size!=(battle ? 4u : 8u) || s.seconds)) return false;
+    if (returning && (s.size!=(s.room ? (battle ? 4u : 8u) : linkup.public_size) ||
+                      s.seconds>(s.room || s.count<2 ? 0u : 60u))) return false;
     unsigned ballot=0;
     for (unsigned i=0;i<4;i++) {
         if (!number(v[8+i],maps,&s.choices[i]) || !s.choices[i]) return false;
@@ -802,7 +815,7 @@ static void *worker(void *unused) {
         // files or paths leave the console.
         size_t space=sizeof linkup.sends-linkup.length;
         int n=snprintf(linkup.sends+linkup.length,space,"DATA %s%s%s\n",digest,linkup.invite,
-                       linkup.view.trial.course ? "" : *linkup.invite ? " STATS RULES CUPS L A" : " STATS A");
+                       linkup.view.trial.course ? "" : *linkup.invite ? " STATS RULES CUPS L A" : " STATS A NEXT");
         if (n<0 || (size_t)n>=space) { net_fail("Could not verify the game data."); return NULL; }
         linkup.length+=(unsigned)n;
     }
@@ -1010,7 +1023,8 @@ static int open_connection(const NetProfile *p,unsigned size,bool stats_only,con
         linkup.length=snprintf(linkup.sends,sizeof linkup.sends,
                                "HELLO 7 %s %s %u %u %u %u %u%s%s\n",p->key,encoded,size,
                                p->team.front,p->team.rear,p->team.kart,mode,linkup.invite,
-                               p->course ? "" : p->room ? " STATS RULES CUPS L A" : " STATS A");
+                               p->course ? "" : p->room ? " STATS RULES CUPS L A" : " STATS A NEXT");
+        if (!p->course && !p->room) linkup.public_size=size;
         linkup.view.mode=mode;
         linkup.selected=p->team;
         linkup.view.players[0].team=p->team;

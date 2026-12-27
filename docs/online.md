@@ -206,6 +206,12 @@ standings. Set wins are separate from career totals.
    alias. **Square** swaps the starting driver and partner.
    **Circle** returns to kart selection.
    Press **Cross** on **Find a race** or **Find a battle** to enter matchmaking.
+   Quick Match looks for an open vote first. If a compatible public match
+   is already loading, running or showing results and has space, the game
+   reserves a place for the next vote. The waiting screen shows the current
+   course or arena and your place in line. Press **Circle** to cancel.
+   Waiting players have no kart, inputs or rewards in the current round.
+   A full room starts a separate search. Private rooms stay invite-only.
    The menu checks the player count, updates presence and requests the
    information needed for the pages you open. The port remembers the last team
    in `profiles/<user>/online-team.txt` and rechecks it against the active
@@ -222,7 +228,11 @@ standings. Set wins are separate from career totals.
    among all four choices when nobody votes. The console reads the previews
    from the local game disc.
 6. Press **R1** to switch drivers. Hold the touchpad for one second to leave a match.
-   Circle backs out of the lobby or dismisses results.
+   Press **Circle** to leave the lobby or exit from results.
+7. Stay on public results for eight seconds to vote again with the same
+   group. Waiting racers join automatically. The next ballot excludes
+   the course or arena you just played. If everyone leaves before the
+   finish, the waiting group can start voting right away.
 
 In VS, the first finisher starts a 45-second race clock. When the third racer
 finishes, at most 30 seconds remain. The timer counts simulation ticks so
@@ -379,6 +389,9 @@ remains the authority for XP.
 
 Update the relay before distributing a new client. The public Docker
 deployment requires protocol 8 for online integrity checks and moderation.
+The updated client requests public rematches with the `NEXT` option.
+Older clients can play alongside it in open lobbies and exit at results
+as before. Only updated clients can queue and stay for another round.
 Friends need the updated build. The direct development relay still accepts
 older clients. Existing players keep their XP and teams across the update.
 The relay validates the mode, team IDs and kart classes. The console checks
@@ -472,7 +485,8 @@ Moving to a new host requires moving that database with both services stopped.
 Sign in to [Player Logs](https://logs.callmebrado.xyz/) and select
 **mkdd-ps5**. The **Matchmaking** panel refreshes every five seconds while
 the tab is visible. **Players online** uses the same count as the game.
-It includes people in rooms from voting through results. It excludes CPU
+It includes people in rooms from voting through results and players waiting
+for the next public vote. It excludes CPU
 seats, disconnected players and people checking the menu. **Reporting now**
 is a separate count from game reports and can include offline play.
 
@@ -480,6 +494,16 @@ Each race in progress counts once, including an active Grand Prix round.
 Battles, time trials and voting lobbies have their own counts. Loading and
 results do not count as races. If the relay is unreachable, the panel
 shows dashes and retries.
+
+**Completed races** counts each finished VS or Grand Prix round with
+at least two human starters once. The total starts with retained reviews
+since public launch, then persists independently of review expiry. It
+excludes solo practice, time trials, battles and interrupted races.
+
+Each live room shows its mode, phase, course or arena when selected,
+elapsed game time, connected players, CPU seats and waiting players.
+Room numbers last for the life of the relay process and cannot be used to
+join a room. Private invite codes and player names stay off this panel.
 
 Open **Connection log** for local timestamps, request types, outcomes and
 rejection reasons. A join attempt is a request to enter a room or trial.
