@@ -513,6 +513,37 @@ static void check_projection(bool widescreen) {
     tex.height=320;
     auto unused=hud(-623,-25,560,64);
     assert(unused.clip.l==pad && unused.x(-63)<unused.clip.l);
+    for (int scale:{1,4}) {
+        // A course logo waits past the right edge until its turn.
+        st.bp[0x88]=207|(103<<10);
+        tex.width=208*scale;
+        tex.height=104*scale;
+        auto logo=hud(560,150,205,102);
+        assert(logo.offset==pad && logo.clip.l==pad && logo.clip.r==w-pad);
+        // The pause menu dims the whole picture, in one view or several.
+        st.bp[0x88]=7|(7<<10);
+        tex.width=tex.height=8*scale;
+        for (unsigned blend:{0x4a9u,0x4b9u}) {
+            st.bp[0x41]=blend;
+            auto shade=hud(-18,-13,640,476);
+            assert(shade.span==w && !shade.offset && !shade.clip.l && shade.clip.r==w);
+            assert(hud(20,16,8,8).span==original_w);
+        }
+        st.bp[0x41]=0x4a9;
+    }
+    st.bp[0x88]=559|(63<<10);
+    tex.width=2800;
+    tex.height=320;
+    // The trophy scene's tint stops at its letterbox, but not at the sides.
+    auto plain=[&](float x,float y,float dx,float dy) {
+        hud(x,y,dx,dy);
+        auto tint=view(st,true);
+        place_overlay(tint,scene,cmd,st,false,nullptr,false);
+        return tint;
+    };
+    auto tint=plain(0,34,W,380);
+    assert(tint.span==w && !tint.offset);
+    assert(plain(0,34,W-8,380).span==original_w);
     auto headline=hud(25,40,560,64);
     assert(headline.offset==pad && headline.span==original_w);
     auto wipe=view(st,true);
@@ -521,6 +552,27 @@ static void check_projection(bool widescreen) {
     memset(scene.verts[0].col[0],0,3);
     place_overlay(wipe,scene,cmd,st,false,nullptr,false);
     assert(wipe.span==w && wipe.offset==0);
+
+    // HUD adjustments move the item slot, but not a name tag on its kart.
+    cmd.count=6;
+    st.bp[0x41]=0x4bd;
+    tuning::hud=0x323246;
+    tuning::driving=true;
+    auto tuned=[&](int l,int t,int width,int height) {
+        st.bp[0x20]=(l<<12)|t;
+        st.bp[0x21]=((l+width-1)<<12)|(t+height-1);
+        hud(l+20,t+20,20,20);
+        auto now=view(st,true);
+        const float x=now.x(l);
+        tune_hud(now,scene,cmd,st);
+        return now.vertical_scale!=1 && now.x(l)!=x;
+    };
+    assert(tuned(0,0,W,H) && tuned(208,24,39,37));
+    for (auto [l,t,width,height] : {std::array{0,0,W,H/2}, std::array{0,H/2,W,H/2},
+                                    std::array{W/2,0,W/2,H/2}, std::array{0,H/2,W/2,H/2}})
+        assert(!tuned(l,t,width,height));
+    tuning::hud=0x323264;
+    tuning::driving=false;
 }
 
 int main(int argc,char **argv) {

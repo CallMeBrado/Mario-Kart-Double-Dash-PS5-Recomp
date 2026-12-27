@@ -200,6 +200,21 @@ static void test_anisotropy() {
         return observed;
     };
     const GLuint normal=draw(1);
+    // Four more levels must not share the short chain's sampler.
+    auto deep=std::make_shared<gx::TexData>();
+    deep->id=42;
+    deep->width=deep->height=64;
+    for (auto n:{4096,1024,256,64,16,4,1}) deep->levels.emplace_back(n,0xffffffff);
+    f.new_textures={deep};
+    s.tex_id[0]=42;
+    s.bp[0x84]=0x6000;
+    s.bp[0x88]=63|(63<<10);
+    GLfloat lod=0;
+    glGetSamplerParameterfv(draw(1),GL_TEXTURE_MAX_LOD,&lod);
+    assert(lod==6);
+    s.tex_id[0]=41;
+    s.bp[0x84]=0x2000;
+    s.bp[0x88]=3|(3<<10);
     f.new_textures.clear();
     gl_render::set_anisotropy(32);
     const GLuint filtered=draw(limit);
@@ -459,6 +474,10 @@ int main(int argc,char **argv) {
     }
     gl_render::shutdown();
     assert(gl_render::anisotropy_limit()==1);
+    // Centered 2D art stays on whole pixels at the original resolution.
+    assert(gl_render::configure(448,true,argv[2]));
+    assert(gl_render::w>608 && !((gl_render::w-608)&1));
+    gl_render::shutdown();
     gl_display_shutdown();
     puts("GX OpenGL tests passed");
 }

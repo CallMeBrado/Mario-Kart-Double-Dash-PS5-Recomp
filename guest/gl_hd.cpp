@@ -252,7 +252,11 @@ size_t pump(gx::Batch *batch,bool racing) {
         }
         const bool blocks=hd::compressed(t);
         if (!s.name && !allocate(s,t,blocks)) {
+            // Without room while everything is in use, try again the next
+            // time the game loads this texture. A GL error is permanent.
+            const bool full=!s.name;
             fail(s);
+            if (full) s.state=State::Empty;
             cache.active.erase(it);
             continue;
         }

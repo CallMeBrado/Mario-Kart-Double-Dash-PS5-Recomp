@@ -200,7 +200,8 @@ static void end_gx() {
 bool configure(int height, bool widescreen, const char *cache_path) {
     h=height;
     original_w=h==H ? W : h*4/3;
-    w=widescreen ? (h==H ? (W*4+1)/3 : h*16/9) : original_w;
+    // An even margin keeps centered 2D art on whole pixels at native size.
+    w=widescreen ? (h==H ? W*4/3 : h*16/9) : original_w;
     errors=0;
     log_start(true,"GX OpenGL requested %dx%d",w,h);
     if (!GLAD_GL_VERSION_3_3 || !glDrawElementsBaseVertex) {

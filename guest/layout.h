@@ -78,12 +78,13 @@ static bool screen_effect(const Batch& batch,const Cmd& cmd,const PixelState& st
     if (textured && std::none_of(st.tex_is_efb,st.tex_is_efb+8,[](uint8_t v){return v;}))
         return false;
     // Only full-screen clears, tints and EFB composites. Allow neither a
-    // logo nor the large START banner to change shape.
+    // logo nor the large START banner to change shape. The trophy scene's
+    // plain tint stops at its letterbox, so it only has to reach the sides.
     auto p=st.proj;
     for (unsigned j=0;j<6;++j) {
         auto a=batch.verts[batch.indices[cmd.first+j]].pos;
         if (fabsf(fabsf(p[0]*a[0]+p[1])-1.f)>.001f ||
-            fabsf(fabsf(p[2]*a[1]+p[3])-1.f)>.001f) return false;
+            (textured && fabsf(fabsf(p[2]*a[1]+p[3])-1.f)>.001f)) return false;
     }
     return true;
 }
@@ -183,21 +184,27 @@ static void place_overlay(View& camera,const Batch& batch,const Cmd& cmd,
     // use the banner blend mode but belong at the outer corners.
     bool badge=(bp[0x41]&0xfff)==0x4b9 && image &&
         (native_size(88,48) || native_size(64,32));
-    if ((bp[0x41]&0xfef)!=0x4ad && !badge) {
-        // The battle intro parks a digit sheet beyond the left edge and
-        // slides the arena title off the right. Keep the full-viewport
-        // title layer clipped to its original canvas throughout the wipe.
-        const bool title=(bp[0x41]&0xfff)==0x4b9 && bp[0]==0x11;
-        if (title || ((bp[0x41]&0xfff)==0x4a9 && image && image->width<W/2))
-            camera=view(st,false);
-        return;
-    }
     auto p=st.proj;
     float left=p[0]*batch.verts[batch.indices[cmd.first]].pos[0]+p[1],right=left;
     for (unsigned i=1;i<6;++i) {
         float x=p[0]*batch.verts[batch.indices[cmd.first+i]].pos[0]+p[1];
         left=min(left,x);
         right=max(right,x);
+    }
+    if ((bp[0x41]&0xfef)!=0x4ad && !badge) {
+        // The pause menu's shade extends past both edges of the picture.
+        if (native_size(8,8) && left<=-1 && right>=1) {
+            camera.span=w;
+            camera.offset=0;
+            return;
+        }
+        // The battle intro parks a digit sheet beyond the left edge and
+        // slides the arena title off the right. Keep the full-viewport
+        // title layer clipped to its original canvas throughout the wipe.
+        const bool title=(bp[0x41]&0xfff)==0x4b9 && bp[0]==0x11;
+        if (title || ((bp[0x41]&0xfff)==0x4a9 && image && int(size&1023)+1<W/2))
+            camera=view(st,false);
+        return;
     }
     float centre=(left+right)*.5f;
     if (panel) {
@@ -225,7 +232,7 @@ static void place_overlay(View& camera,const Batch& batch,const Cmd& cmd,
         return;
     }
     if (fabsf(centre)>(badge ? .75f : .25f))
-        camera.offset+=copysignf(original_w/6.f,centre);
+        camera.offset+=copysignf((w-original_w)*.5f,centre);
 }
 
 static void tune_hud(View &camera,const Batch &batch,const Cmd &cmd,const PixelState &st) {
@@ -233,6 +240,11 @@ static void tune_hud(View &camera,const Batch &batch,const Cmd &cmd,const PixelS
     if (settings==0x323264 || !tuning::driving.load(std::memory_order_relaxed) ||
         !st.proj[6] || cmd.count!=6 || camera.border || (st.bp[0x40]&31)!=6 ||
         (st.bp[0x41]&0xfef)!=0x4ad || screen_effect(batch,cmd,st,true)) return;
+    // Name tags follow a kart. Only they carry their player's own scissor,
+    // apart from the item slots, which are never wider than 96 pixels.
+    const int width=int((st.bp[0x21]>>12)&2047)+1-int((st.bp[0x20]>>12)&2047);
+    const int height=int(st.bp[0x21]&2047)+1-int(st.bp[0x20]&2047);
+    if (width>96 && (width<W || height<H)) return;
     const float scale=(settings&255)/100.f;
     const float dx=w*((1-scale)*.5f+(int((settings>>8)&255)-50)/1000.f);
     const float dy=h*((1-scale)*.5f+(int((settings>>16)&255)-50)/1000.f);

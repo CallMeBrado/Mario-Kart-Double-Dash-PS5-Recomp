@@ -171,8 +171,8 @@ void bind_hd(uint32_t id,uint64_t hash,unsigned name,unsigned w,unsigned h,unsig
           '''static GLuint get_sampler(uint32_t mode0, uint32_t mode1, uint32_t levels, bool world) {
     const bool linear_mips=levels>1 && (mode0&0x90)==0x90 && (mode0&0x60);
     const unsigned af=world && linear_mips ? gl_render::anisotropy : 1;
-    uint64_t key = (mode0 & 0x3FFFFF) ^ (mode1 << 22) ^ (levels << 30);
-    if (af>1) key = (uint64_t(af)<<38) | (uint64_t(mode1 & 0xffff)<<22) | (mode0 & 0x3fffff);''')
+    uint64_t key = (mode0 & 0x3FFFFF) | (uint64_t(mode1 & 0xffff)<<22) |
+                   (uint64_t(af)<<38) | (uint64_t(levels>1)<<44);''')
     patch('    g_samplers[key] = s;',
           '''    if (af>1) glSamplerParameterf(s,gl_render::texture_anisotropy,GLfloat(af));
     g_samplers[key] = s;''')
