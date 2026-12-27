@@ -68,9 +68,7 @@ Online play uses one player per console.
 Update to v1.1.1 to queue or stay for another public round. Earlier clients
 can still join an open vote and play one round. Server operators should
 [update the relay](docs/online.md#host-with-docker-and-nginx-proxy-manager)
-before distributing the new client. The signed-in
-[Player Logs dashboard](docs/online.md#matchmaking-activity-in-player-logs)
-now shows live rooms, waiting players and a cumulative completed-race count.
+before distributing the new client.
 
 ## Graphics and controls
 

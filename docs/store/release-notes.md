@@ -6,8 +6,6 @@
 
 **Join the next round.** Quick Match looks for an open vote first. If a compatible public match is already underway and has space, you can see the current course or arena and your place in line. You join the next vote automatically. Press **Circle** to cancel. Private rooms stay invite-only.
 
-**Check live rooms in Player Logs.** The signed-in dashboard now shows each room's mode, course, player count, CPU seats and queue. The completed-race total includes finished VS races and Grand Prix rounds that started with at least two human players.
-
 **Compatibility.** Update to v{version} for public queues and rematches. Older clients can still join open votes and play one round. If you run your own relay, update it before installing the new client.
 
 **Updating from an earlier version?** Close the game, update the existing `PPSA94042` folder and keep `/data/mkdd/` intact. You can keep using your installed ISO and texture pack.
