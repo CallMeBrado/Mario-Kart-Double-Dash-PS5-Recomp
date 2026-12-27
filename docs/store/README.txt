@@ -25,8 +25,9 @@ Options starts the game and pauses offline races. Use the D-pad or left
 stick in menus, Cross to select and Circle to go back. By default, Cross
 accelerates, Circle brakes, L2 or R2 drifts and R1 switches drivers.
 
-Hold player one's touchpad for one second outside an online race to open
-Port settings. Use L1 and R1 to switch tabs. Start at the default 448p
+Look for the touchpad icon beside Online Play on the How many players?
+screen. Hold player one's touchpad for one second outside an online match
+to open Port settings. Use L1 and R1 to switch tabs. Start at the default 448p
 and 60 fps or choose a higher resolution in Graphics. For 4K at up to
 120 fps, select 2160p and the 120 fps cap, leave frame interpolation on
 in Picture, then restart. A 120 Hz display is required. Interpolation

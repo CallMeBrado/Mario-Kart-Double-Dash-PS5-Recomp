@@ -10,7 +10,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#define REPORT_VERSION "1.0.2"
+#define REPORT_VERSION "1.0.3"
 #define REPORT_PROJECT "mkdd-ps5"
 #define REPORT_DEFAULT_SERVER "logs.callmebrado.xyz"
 

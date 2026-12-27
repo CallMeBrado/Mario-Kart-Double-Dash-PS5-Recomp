@@ -1,10 +1,15 @@
 # Mario Kart: Double Dash!! for PS5
 
-[**Download v1.0.2 for PS5**](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.0.2/PPSA94042-1.0.2.zip) · [Release notes](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/tag/v1.0.2) · [SHA-256 checksum](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.0.2/SHA256SUMS)
+[**Download v1.0.3 for PS5**](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.0.3/PPSA94042-1.0.3.zip) · [Release notes](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/tag/v1.0.3) · [SHA-256 checksum](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.0.3/SHA256SUMS)
 
 Race with up to four players on one PS5, share a kart in co-op, or host an
 eight-player Grand Prix online. This unofficial native port adds widescreen
 racing, remappable DualSense controls and optional frame interpolation.
+
+**New in v1.0.3** — The **How many players?** screen now shows the DualSense
+touchpad icon beside **Online Play**. Hold player one's touchpad for one
+second to open **Port settings**. The prompt disappears when you leave
+player selection.
 
 **You need a homebrew-enabled PS5 and your own uncompressed North American
 GameCube ISO (`GM4E01`).** The download contains the port and runtime. Supply
@@ -23,7 +28,7 @@ to open it at full size.
 
 ## Install and play
 
-1. Extract [`PPSA94042-1.0.2.zip`](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.0.2/PPSA94042-1.0.2.zip) into
+1. Extract [`PPSA94042-1.0.3.zip`](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.0.3/PPSA94042-1.0.3.zip) into
    `/data/homebrew/` so the executable is at `/data/homebrew/PPSA94042/eboot.bin`.
    Check that another title isn't already using this ID.
 2. Run ShadowMountPlus and launch the game as the registered PS5 user who
@@ -89,7 +94,7 @@ for progression, rankings and moderation. [Online play and data](docs/online.md)
 
 ## Build from source
 
-Players can use the [release ZIP](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.0.2/PPSA94042-1.0.2.zip) directly.
+Players can use the [release ZIP](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.0.3/PPSA94042-1.0.3.zip) directly.
 To build the port, follow [Rebuild and verify](#rebuild-and-verify) with your
 own disc. Disc images, generated game code, compiled binaries, raw captures,
 logs and saves stay outside version control.
