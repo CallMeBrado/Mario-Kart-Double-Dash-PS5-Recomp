@@ -175,6 +175,7 @@ void app_init(const char *game_dir, const char *data_dir, unsigned hz) {
     app.stats.active_height = app.ui.render_height;
     app.stats.active_widescreen = app.ui.widescreen;
     app.stats.display_hz = hz;
+    setup_discard_partial(app.data);
     // Leave the setup service completely dormant on a normal launch.
     if (!setup_valid_disc(app.image)) {
         snprintf(app.image, sizeof app.image, "%s/game.iso", data_dir);

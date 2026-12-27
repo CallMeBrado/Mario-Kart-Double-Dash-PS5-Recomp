@@ -13,9 +13,12 @@ void log_msg(LogCat,const char*,...) {}
 
 static bool fail_sync;
 static unsigned syncs;
+static fs::path unfinished;
 extern "C" int __real_fsync(int);
 extern "C" int __wrap_fsync(int fd) {
     ++syncs;
+    // A kill before this sync must not leave the final name behind.
+    assert(unfinished.empty() || !fs::exists(unfinished));
     return fail_sync ? -1 : __real_fsync(fd);
 }
 
@@ -102,7 +105,11 @@ int main() {
     // Interrupted import after claiming the old card must not leak it
     // to a different user, even if they launch before the retry.
     assert(fs::create_directory(a.string()+".tmp"));
+    unfinished=root/"profiles/legacy-owner";
+    const unsigned claimed=syncs;
     boot(root,17,false);
+    assert(syncs==claimed+1 && fs::file_size(unfinished)==8);
+    unfinished.clear();
     assert(!fs::exists(a) && read_all(legacy)==saved);
     auto other=boot(root,34);
     assert(read_all(b)!=saved && program(other,19)==0x41);

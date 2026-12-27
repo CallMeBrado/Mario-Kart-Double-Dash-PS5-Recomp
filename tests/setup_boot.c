@@ -6,6 +6,9 @@
 #include <assert.h>
 #include <stdio.h>
 
+unsigned test_syncs;
+int __real_fsync(int fd);
+int __wrap_fsync(int fd) { ++test_syncs; return __real_fsync(fd); }
 static unsigned starts;
 static unsigned presented=1;
 unsigned net_driver_mask(void) { return 0x1fffe; }

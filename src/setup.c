@@ -261,6 +261,9 @@ static bool upload(int fd, const Request *r, char *buffer, const Destination *ds
         update(NULL, written, r->size);
         n = 0;
     }
+    /* The launch check reads little of the disc. Store all of it before the
+     * rename, so a power cut cannot leave gaps in an accepted file. */
+    if (!error && written == r->size && (fflush(file) || fsync(fileno(file)))) error = true;
     if (fclose(file) || error)
         return reject(fd, dst, "507 Insufficient Storage", "Write failed. Check free space and retry.");
     if (written != r->size || server.stop)
@@ -363,6 +366,13 @@ static bool destination(Destination *dst, const char *dir, const char *name)
     if (len <= 0 || len >= (int)sizeof dst->part) return false;
     snprintf(dst->path, sizeof dst->path, "%s/%s", dir, name);
     return true;
+}
+
+void setup_discard_partial(const char *data_dir)
+{
+    Destination file;
+    if (destination(&file, data_dir, "game.iso")) remove(file.part);
+    if (destination(&file, data_dir, "textures.zip")) remove(file.part);
 }
 
 static int start(const char *data_dir, bool pack_only)

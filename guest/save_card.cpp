@@ -41,8 +41,8 @@ Read read_file(const std::string &path, void *bytes, size_t size) {
     return close(fd)==0 && ok ? Read::Complete : Read::Failed;
 }
 
-bool write_file(const std::string &path, const void *bytes, size_t size, bool exclusive=false) {
-    int fd=open(path.c_str(),O_WRONLY|O_CREAT|(exclusive ? O_EXCL : O_TRUNC),0600);
+bool write_file(const std::string &path, const void *bytes, size_t size) {
+    int fd=open(path.c_str(),O_WRONLY|O_CREAT|O_TRUNC,0600);
     if (fd<0) return false;
     size_t done=0;
     while (done<size) {
@@ -127,7 +127,8 @@ Read load(const std::string &path, std::vector<uint8_t> &data) {
 
     // Original installations used one shared raw image. Record its sole
     // owner before copying it, so a restart halfway through can retry
-    // without handing the card to the next person who logs in.
+    // without handing the card to the next person who logs in. Publish a
+    // finished marker, since an empty one would refuse every new profile.
     const std::string claim=root+"/profiles/legacy-owner";
     char prior[8];
     Read marker=read_file(claim,prior,sizeof prior);
@@ -135,7 +136,8 @@ Read load(const std::string &path, std::vector<uint8_t> &data) {
     if (marker==Read::Complete && std::memcmp(prior,owner,sizeof prior)) return Read::Missing;
     r=read_card(root+"/memcard_a.raw");
     if (r!=Read::Complete) return marker==Read::Missing ? r : Read::Failed;
-    if (marker==Read::Missing && !write_file(claim,owner,sizeof prior,true)) return Read::Failed;
+    if (marker==Read::Missing &&
+        !replace(claim,std::vector<uint8_t>(owner,owner+sizeof prior))) return Read::Failed;
     return replace(path,data) ? Read::Complete : Read::Failed;
 }
 }

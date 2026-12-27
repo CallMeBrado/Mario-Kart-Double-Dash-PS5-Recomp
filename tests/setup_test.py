@@ -48,7 +48,7 @@ def test(directory, iso):
     env = dict(os.environ, TMPDIR=str(directory))
     so = directory / "server.so"
     subprocess.run(["clang", "-O2", "-Wall", "-Wextra", "-Werror", "-std=gnu11",
-                    "-Isrc", "-fPIC", "-shared", "-pthread", "-DMKDD_GUEST",
+                    "-Isrc", "-fPIC", "-shared", "-pthread", "-DMKDD_GUEST", "-Wl,--wrap=fsync",
                     "tests/setup_boot.c", *sorted(Path("src").glob("*.c")),
                     "-o", so], check=True, env=env)
     server = c.CDLL(str(so))
@@ -160,10 +160,16 @@ def test(directory, iso):
             assert time.monotonic() - before < 2
             assert not part.exists() and image.read_bytes() == b"old incomplete file"
         print("Disc validation, PIN, size cap, interruption and cancellation passed", flush=True)
+        # Closing the game during an upload can leave a partial file.
+        part.write_bytes(b"cut off")
+        temp.write_bytes(b"cut off")
         server.app_init(bytes(directory/"empty"),bytes(directory),60)
         state = poll()
         address, key = (state.host.decode(), state.port), state.key.decode()
         assert server.boot_tick() == 0
+        assert not part.exists() and not temp.exists()
+        assert image.read_bytes() == b"old incomplete file" and textures.read_bytes() == red
+        synced = c.c_uint.in_dll(server, "test_syncs").value
         with iso.open("rb") as body:
             code, msg = request("PUT", "/iso?key=" + key, body, iso.stat().st_size)
             assert code == 200, (code, msg)
@@ -173,10 +179,13 @@ def test(directory, iso):
             time.sleep(.01)
         result = poll()
         assert result.complete and result.received == result.total == iso.stat().st_size
+        assert c.c_uint.in_dll(server, "test_syncs").value == synced + 1
         assert server.boot_tick() == 1 and server.boot_tick() == 1
         server.app_shutdown()
         assert digest(image) == digest(iso) and not part.exists()
+        temp.write_bytes(b"cut off")
         server.app_init(bytes(directory/"empty"),bytes(directory),60)
+        assert not temp.exists() and textures.read_bytes() == red
         server.test_launch_handoff()
         assert server.boot_tick() == 2
         marker, capture = directory / "capture.once", directory / "capture.bgra"

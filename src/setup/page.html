@@ -265,6 +265,7 @@ $('setup').onsubmit = event => {
 // pack first because accepting the disc closes the listener and boots the game.
 function transfer(field) {
   const request = new XMLHttpRequest();
+  let started = 0;
   active = request;
   error('');
   refresh();
@@ -289,6 +290,8 @@ function transfer(field) {
   };
   if (field) request.upload.onload = () => {
     if (active !== request) return;
+    // Counted from the start of the request, like the timeout itself.
+    request.timeout = Math.ceil(performance.now() - started) + 5 * 60 * 1000;
     $('cancel').hidden = true;
     $('percent').textContent = '100%';
     $('bar').value = 100;
@@ -325,7 +328,10 @@ function transfer(field) {
   try {
     request.open(field ? 'PUT' : 'POST', (field ? field.path : '/check') + '?key=' + code.value);
     if (field) request.setRequestHeader('Content-Type', 'application/octet-stream');
-    request.timeout = field ? 30 * 60 * 1000 : 15000;
+    // Slow Wi-Fi needs no limit. The PS5 drops an upload that stalls for 30
+    // seconds, and answers a new code check only after that.
+    request.timeout = field ? 0 : 35000;
+    started = performance.now();
     request.send(field ? field.file : null);
   } catch {
     failed('Could not start the transfer. Check the TV address and try again.');
