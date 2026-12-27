@@ -320,7 +320,18 @@ int main(int argc,char **argv)
     assert(!draw(&view,NULL,NULL).w);
     view.phase=NET_HINT;
     UiRect hint=draw(&view,out,"hint");
-    assert(hint.y>152 && hint.y+hint.h<250);
+    // Clear the checkered heading, P1 badge and top of the first controller.
+    assert(hint.y>=160 && hint.y+hint.h<=224);
+    assert(hint.x>=800 && hint.x+hint.w<=1680);
+    // Both shortcuts share one opaque rectangle. Check the touchpad outline
+    // and the Triangle so neither can disappear behind an undersized upload.
+    unsigned pad=0,triangle=0;
+    for (int y=hint.y;y<hint.y+hint.h;++y) {
+        const uint32_t *row=pixels+(y+1)*STRIDE;
+        for (int x=940;x<1000;++x) pad+=row[x]==0xffffffff;
+        for (int x=1295;x<1343;++x) triangle+=row[x]==0xff48f5bb;
+    }
+    assert(pad>300 && triangle>100);
     view.phase=NET_DRIVER;
     view.cursor=0;
     draw(&view,out,"driver");

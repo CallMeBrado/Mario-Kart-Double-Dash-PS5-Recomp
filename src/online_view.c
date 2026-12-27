@@ -209,6 +209,40 @@ static void button(Surface s,int x,int y,int key)
     }
 }
 
+/* The DualSense touchpad tapers toward the sticks. */
+static void touchpad(Surface s,int x,int y)
+{
+    for (int j=0;j<31;++j) {
+        int half=29-j/5;
+        if (j<3) half-=3-j;
+        if (j>27) half-=j-27;
+        box(s,x-half,y+j-15,2*half+1,1,white);
+        if (j>=3 && j<28)
+            box(s,x-half+3,y+j-15,2*half-5,1,navy);
+    }
+    for (int j=-1;j<=1;++j)
+        for (int i=-3;i<=3;++i)
+            box(s,x+6*i-1,y+6*j-1,2,2,ice);
+}
+
+static UiRect menu_shortcuts(Surface s)
+{
+    /* Keep both shortcuts in one upload, below the heading, to the right
+     * of the P1 badge and above the first controller. */
+    enum { X=600, Y=164, WIDTH=788, HEIGHT=56, MID=Y+26 };
+    box(s,X,Y,WIDTH,HEIGHT,ink);
+    box(s,X,Y+HEIGHT-3,WIDTH,3,sky);
+    text(s,620,MID+10,30,white,"Hold");
+    touchpad(s,730,MID);
+    text(s,772,MID+10,30,white,"for port settings");
+    box(s,1034,MID-16,2,33,0xff6186c8);
+    button(s,1079,MID,TRIANGLE);
+    text(s,1121,MID+10,30,white,"Online Play");
+    chevron(s,1320,MID-15,30,8,gold);
+    chevron(s,1339,MID-15,30,8,gold);
+    return (UiRect){LEFT+X,Y,WIDTH,HEIGHT};
+}
+
 static void footer(Surface s,const OnlineView *v)
 {
     unsigned phase=v->phase;
@@ -1647,16 +1681,7 @@ UiRect online_draw(const OnlineView *v,uint32_t *pixels,int stride)
         centered(s,857,83,fit(label,34,114),ink,label);
         return (UiRect){LEFT+522,42,396,62};
     }
-    if (v->phase==NET_HINT) {
-        /* Free space between the menu heading and the P1 ribbon. */
-        box(s,1040,172,348,64,ink);
-        box(s,1040,233,348,3,sky);
-        button(s,1079,203,TRIANGLE);
-        text(s,1121,214,31,white,"Online Play");
-        chevron(s,1320,188,30,8,gold);
-        chevron(s,1339,188,30,8,gold);
-        return (UiRect){LEFT+1040,172,348,64};
-    }
+    if (v->phase==NET_HINT) return menu_shortcuts(s);
     if (v->phase==NET_OFF || v->phase==NET_RACE || v->phase>NET_FRIENDS) return (UiRect){0};
     header(s,v);
     if ((v->phase==NET_ERROR && v->retry) || (v->phase==NET_CONNECT && v->resuming)) {
