@@ -64,7 +64,9 @@ bool plat_commit(void *p, size_t size) {
     return true;
 }
 
+extern "C" void reports_fatal(const char *message);
 void plat_record_fatal(const char *msg) {
+    reports_fatal(msg);
     if (auto f = fopen("/data/mkdd/fatal.txt", "w")) {
         fprintf(f, "%s\n", msg);
         fclose(f);

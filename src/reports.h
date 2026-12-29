@@ -47,6 +47,15 @@ void reports_live_view(bool enabled);
 unsigned reports_want_frame(unsigned char **rgb, int *width, int *height);
 void reports_give_frame(unsigned ticket);
 void reports_drop_frame(unsigned ticket);
+/* Before each tick: the game's own frame counter, the frame rate it should
+ * have now (0 not to judge it) and where the player is, such as a course. The
+ * text is a fixed name and never anything the player typed. */
+void reports_game(unsigned frames, unsigned target, const char *stage);
+/* Display thread only. A fixed message about something that went wrong. */
+void reports_problem(const char *message);
+/* Any thread. Save a crash report for the next start, as the game is about to
+ * end. Nothing is written while anonymous logs are off. */
+void reports_fatal(const char *message);
 int reports_status(void);
 /* The newest release. Checked every 30 minutes while anonymous logs are on. */
 const ReportUpdate *reports_update(void);

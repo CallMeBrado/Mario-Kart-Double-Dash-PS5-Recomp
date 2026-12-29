@@ -1,6 +1,7 @@
 #pragma once
 #include "app.h"
 #include "tuning.h"
+#include <stddef.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -12,6 +13,10 @@ unsigned guest_texture_pack(const char *data_dir, int enabled);
 unsigned guest_retraces(void);
 unsigned guest_submitted(void);
 unsigned guest_presented(void);
+/* For the anonymous reports, on the display thread. Writes the course while a
+ * race is loaded, else nothing. Returns the frame rate the game should have
+ * now, or 0 outside of a race and while it is paused. */
+unsigned guest_context(char *stage, size_t size);
 unsigned guest_interpolated(void);
 /* Last drawn batch on the display thread, for local timing traces. */
 typedef struct {

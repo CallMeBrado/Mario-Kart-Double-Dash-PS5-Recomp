@@ -92,7 +92,16 @@ and messages. A malformed override prevents delivery.
 * Each report contains the port version, platform, seconds since enabling,
   loading, in-game or stopped state, integer boot status, DOL entry address,
   FPS, render height and connected controller count. The log is a single
-  line generated from those values.
+  line generated from those values, after any `[Alert]` lines.
+* Reports also say which course is loaded, how often the game was slow or
+  froze, and errors from the port. Slow means under 75% of the target for five
+  seconds of a race: 60 FPS, or 30 with three or four local players. Frozen
+  means no new game frame for ten seconds. A new problem is reported right
+  away, at most once every 15 seconds.
+* When the runtime stops the game with a fatal error, it saves the last report
+  in `/data/mkdd/crash-report.pending` and the next start sends it. Closing the
+  game normally or turning the reports off deletes the file. A crash of the
+  process itself, a hard freeze or a power cut leaves no report.
 * From 1.0.2, reports include the PS5 system software version and the part
   number of its processor, which tells a PS5, PS5 Slim and PS5 Pro apart.
   Every console of the same model and firmware sends the same values.

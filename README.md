@@ -98,7 +98,8 @@ Open **Port settings → System → Updates** to read release notes. Use
 require **Send anonymous logs**. The game never installs an update automatically.
 
 **The port sends anonymous reports by default** to help find and fix problems.
-They contain performance data, the console model and system software
+They contain performance data, the course being played, problems such as low
+frame rates, freezes and crashes, the console model and system software
 version, a persistent random installation ID and periodic 480 × 270 game
 screenshots, visible to the maintainer. Outside online play, the maintainer
 can also watch the game live without an on-screen indicator. To stop

@@ -575,6 +575,7 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
     if (app.stage==LOADING && (app.save_user<0 || app.save_user==0xff)) {
         app.stage=FAILED;
         app.failure="Save profile unavailable. Relaunch from a registered PS5 user.";
+        reports_problem("Save profile unavailable");
         record("No registered launch profile");
     }
     if (app.stage==LOADING && !app.booted) {
@@ -587,7 +588,10 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
         app.sound = guest_boot(app.image, app.data, app.stats.active_height,
                                app.stats.active_widescreen, app.save_user);
         app.booted = app.sound>=0;
-        if (!app.booted) app.stage=FAILED;
+        if (!app.booted) {
+            app.stage=FAILED;
+            reports_problem(app.sound==GUEST_SAVE_FAILED ? "Memory card unavailable" : "Game startup failed");
+        }
         if (app.sound==GUEST_SAVE_FAILED) {
             app.failure="Cannot open this save. Check storage and the memory card backup.";
             record("Memory card unavailable");
@@ -664,6 +668,13 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
         // A steady upload could slow the race for everyone in the room.
         reports_live_view(!online_play());
     } else cancel_images();
+#ifdef MKDD_GUEST
+    if (app.stage==RUNNING) {
+        char stage[48];
+        const unsigned target=guest_context(stage,sizeof stage);
+        reports_game(gx,target,stage);
+    }
+#endif
     reports_tick(app.ui.anonymous_logs,now,(unsigned)(app.stats.gx_fps+.5f),
                  app.stats.active_height,app.stats.pad_mask,app.stats.pc,app.stage);
     app.stats.log_status=status();

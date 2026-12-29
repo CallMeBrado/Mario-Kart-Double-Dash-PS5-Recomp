@@ -9,23 +9,25 @@ static void test_payload(void)
 {
     uint8_t ids[32] = {0};
     memset(ids + 16, 0xfe, 16);
-    ReportSample s = {5, 60, 1080, 0xfffa, 0x80003154, -3};
+    ReportSample s = {5, 60, 1080, 0xfffa, 0x80003154, -3, false, (ReportDiagnostics){0}};
     const ReportConsole console = {"7.20", "soc 100-000000575"};
-    char body[768];
-    assert(report_json(body, 8, s, ids, &console) == 0);
-    size_t n = report_json(body, sizeof body, s, ids, &console);
+    char body[REPORT_BODY];
+    assert(report_json(body, 8, &s, ids, &console) == 0);
+    size_t n = report_json(body, sizeof body, &s, ids, &console);
     assert(n && n == strlen(body));
     assert(!strcmp(body,
         "{\"project\":\"mkdd-ps5\",\"install\":\"00000000000000000000000000000000\","
         "\"session\":\"fefefefefefefefefefefefefefefefe\",\"version\":\"" REPORT_VERSION "\","
         "\"platform\":\"PS5\",\"firmware\":\"7.20\",\"hardware\":\"soc 100-000000575\",\"state\":\"stopped\","
         "\"detail\":\"60 fps, 1080p, 2 pads\",\"uptime\":5,"
+        "\"diag\":{\"stage\":\"\",\"fps\":0.0,\"target\":0,\"low_fps\":0,\"stalls\":0,\"errors\":0,"
+        "\"slow\":false,\"stalled\":false,\"stalled_seconds\":0,\"last_issue\":\"\"},"
         "\"log\":\"boot=-3 pc=0x80003154 fps=60 render=1080p pads=2\\n\"}"));
     s.boot_status = 1;
-    assert(report_json(body, sizeof body, s, ids, &console) && strstr(body, "\"state\":\"loading\""));
+    assert(report_json(body, sizeof body, &s, ids, &console) && strstr(body, "\"state\":\"loading\""));
     s.boot_status = 2;
     s.render_height = 2160;
-    assert(report_json(body, sizeof body, s, ids, &console) && strstr(body, "\"state\":\"in game\""));
+    assert(report_json(body, sizeof body, &s, ids, &console) && strstr(body, "\"state\":\"in game\""));
     assert(strstr(body, "60 fps, 2160p, 2 pads") && strstr(body, "render=2160p"));
     assert(report_http_ok("HTTP/1.1 204 ", 13));
     assert(!report_http_ok("HTTP/1.1 200", 12));
@@ -50,9 +52,13 @@ static void test_console(void)
     report_describe(&c, longest, 0, longest);
     assert(strlen(c.firmware) == 31 && strlen(c.hardware) == 67);
     const uint8_t ids[32] = {0};
-    const ReportSample s = {UINT32_MAX, UINT32_MAX, UINT32_MAX, 15, UINT32_MAX, INT32_MIN};
-    char body[768];
-    assert(report_json(body, sizeof body, s, ids, &c));
+    ReportSample s = {UINT32_MAX, UINT32_MAX, UINT32_MAX, 15, UINT32_MAX, INT32_MIN, false, (ReportDiagnostics){0}};
+    s.diag.fps10 = s.diag.target = s.diag.low = s.diag.freezes = s.diag.errors = s.diag.still = UINT32_MAX;
+    memset(s.diag.stage, 's', sizeof s.diag.stage - 1);
+    memset(s.diag.issue, 'i', sizeof s.diag.issue - 1);
+    memset(s.diag.alerts, 'a', sizeof s.diag.alerts - 1);
+    char body[REPORT_BODY];
+    assert(report_json(body, sizeof body, &s, ids, &c));
 #ifndef __PROSPERO__
     report_console(&c);
     assert(!c.firmware[0] && !c.hardware[0]);
@@ -118,10 +124,15 @@ static void test_controls(void)
 #include <unistd.h>
 
 uint16_t reports_test_port;
-char reports_test_identity[512];
+char reports_test_identity[512], reports_test_crash[512];
+static char newest[REPORT_BODY]; /* the body of the last report received */
 
+/* The game draws, unless a test counts its frames. */
+static unsigned drawn;
+static bool counted;
 static void tick(unsigned second)
 {
+    if (!counted) reports_game(++drawn, 0, "");
     reports_tick(true, second * UINT64_C(1000000), 60, 900, 5, 0x80003154, 2);
 }
 
@@ -141,7 +152,7 @@ static int receive_report(int server, char ids[90])
     int client = accept(server, NULL, NULL);
     assert(client >= 0);
     wait.fd = client;
-    char req[1024] = {0};
+    char req[REPORT_BODY + 512] = {0};
     size_t size = 0;
     for (;;) {
         assert(poll(&wait, 1, 2000) == 1);
@@ -159,6 +170,7 @@ static int receive_report(int server, char ids[90])
     const char *id = strstr(body, "\"install\":");
     assert(id && strlen(id) >= 90);
     memcpy(ids, id, 90);
+    strcpy(newest, body + 4);
     return client;
 }
 
@@ -698,11 +710,83 @@ static void test_fast_live(int server)
     reports_shutdown();
 }
 
+/* The same rules as the framework's own tests: a problem is reported within
+ * seconds, and a crash at the next start. */
+static void test_problems(int server)
+{
+    char ids[90], crashed[90];
+    const char *quiet="{\"shot_interval\":0}";
+    unsigned shown=0;
+    counted=true;
+    reports_game(0,0,"");
+    tick(1000);
+    tick(1005);
+    respond(receive_report(server,ids),quiet);
+    wait_for_result(1005,REPORTS_DELIVERED);
+    assert(strstr(newest,"\"log\":\"boot=2 "));
+    /* Refuse the checks for updates and viewers, and wait for the report. */
+    bool sent=false;
+    for (unsigned s=1006;s<=1030 && !sent;s++) {
+        reports_game(shown+=s<1018 ? 60 : 30,60,"Baby Park");
+        tick(s);
+        struct pollfd p={.fd=server,.events=POLLIN};
+        while (!sent && poll(&p,1,20)==1) {
+            char request[REPORT_BODY+512]={0};
+            int client=accept(server,NULL,NULL);
+            assert(client>=0);
+            for (size_t n=0;!n || request[n-1]!='}';) {
+                ssize_t got=recv(client,request+n,sizeof request-n-1,0);
+                assert(got>0);
+                n+=(size_t)got;
+            }
+            sent=!strncmp(request,"POST /api/v1/ingest ",20);
+            if (sent) strcpy(newest,strstr(request,"\r\n\r\n")+4);
+            respond_code(client,sent ? 200 : 404,quiet);
+            usleep(20000);
+            tick(s);
+        }
+        assert(!sent || s>=1020);
+    }
+    assert(sent && reports_status()==REPORTS_DELIVERED);
+    assert(strstr(newest,"\"stage\":\"Baby Park\",\"fps\":30.0,\"target\":60,\"low_fps\":1,"));
+    assert(strstr(newest,"[Alert] Baby Park | Low FPS for 5 seconds: 30.0 of 60\\nboot=2"));
+    assert(access(reports_test_crash,F_OK));
+    reports_fatal("unimplemented instruction 00000000 at 80001234");
+    assert(!access(reports_test_crash,F_OK));
+    char kept[REPORT_BODY]="";
+    FILE *f=fopen(reports_test_crash,"rb");
+    assert(f && fread(kept,1,sizeof kept-1,f) && !fclose(f));
+    /* A normal end drops it, and a crash cannot come this far. */
+    reports_shutdown();
+    assert(access(reports_test_crash,F_OK));
+    f=fopen(reports_test_crash,"wb");
+    assert(f && fputs(kept,f)>=0 && !fclose(f));
+    tick(2000);
+    tick(2005);
+    respond(receive_report(server,crashed),quiet);
+    assert(!strcmp(newest,kept) && !memcmp(ids,crashed,sizeof ids));
+    assert(strstr(newest,"\"state\":\"crashed\"") && strstr(newest,"\"errors\":1,"));
+    assert(strstr(newest,"\"last_issue\":\"unimplemented instruction 00000000 at 80001234\"}"));
+    respond(receive_report(server,ids),quiet);
+    wait_for_result(2005,REPORTS_DELIVERED);
+    assert(strstr(newest,"\"state\":\"in game\"") && access(reports_test_crash,F_OK));
+    expect_relaunch(crashed,ids);
+    /* Nothing is kept once the logs are off. */
+    reports_fatal("Off");
+    assert(!access(reports_test_crash,F_OK));
+    reports_tick(false,UINT64_C(2006000000),0,0,0,0,0);
+    assert(access(reports_test_crash,F_OK));
+    reports_fatal("Off");
+    assert(access(reports_test_crash,F_OK));
+    reports_shutdown();
+}
+
 static void test_loopback(void)
 {
     char dir[]="build/report-tests-XXXXXX";
     assert(mkdtemp(dir));
     snprintf(reports_test_identity,sizeof reports_test_identity,"%s/report-id.bin",dir);
+    snprintf(reports_test_crash,sizeof reports_test_crash,"%s/crash-report.pending",dir);
     int server = socket(AF_INET, SOCK_STREAM, 0);
     struct sockaddr_in addr = { .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
     socklen_t len = sizeof addr;
@@ -757,6 +841,7 @@ static void test_loopback(void)
     test_shot_interval(server);
     test_live(server);
     test_fast_live(server);
+    test_problems(server);
     close(server);
     FILE *f=fopen(reports_test_identity,"wb");
     assert(f && fwrite("bad",1,3,f)==3 && !fclose(f));

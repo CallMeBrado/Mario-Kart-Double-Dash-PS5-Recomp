@@ -5,6 +5,9 @@
 #include "runtime.h"
 #include "battle_rules.h"
 #include "nameplates.h"
+#include "guest.h"
+#include <atomic>
+#include <cstdio>
 #include <initializer_list>
 
 void online_trim_sleep(unsigned us);
@@ -39,6 +42,22 @@ void check_race(unsigned mgr,unsigned state) {
 }
 bool arena(const NetPlan &p) {
     return p.mode==4 || p.mode==7 || p.mode==6;
+}
+
+// The race as the anonymous reports see it. Written on the game thread by the
+// race director's update, so the display thread never follows a pointer.
+struct Seen { std::atomic<unsigned> course{},players{},manager{},retrace{}; } seen;
+void show_race(uint32_t director) {
+    const uint32_t current=mem_r32(0x803cbd4c);
+    unsigned course=0;
+    for (unsigned i=0;i<16;i++) if (mem_r32(0x803322e8+12*i)==current) course=i+1;
+    for (unsigned i=0;i<6;i++) if (mem_r32(0x80332aa8+12*i)==current) course=17+i;
+    seen.course=course;
+    seen.manager=mem_r32(0x803cb7e8);
+    // The title screen's demo has a race as well. Do not judge it.
+    if (mem_r32(director+12)!=17 || mem_r32(info+0x28)) return;
+    seen.players=mem_r16(info+0x20);
+    seen.retrace=guest_retraces();
 }
 bool matches_plan() {
     if (run.plan.mode==1)
@@ -412,7 +431,24 @@ static void time_trial(CPU *c,unsigned mgr) {
     run={};
 }
 
+unsigned guest_context(char *stage,size_t size) {
+    static const char *const names[]={"",
+        "Luigi Circuit","Peach Beach","Baby Park","Dry Dry Desert",
+        "Mushroom Bridge","Mario Circuit","Daisy Cruiser","Waluigi Stadium",
+        "Sherbet Land","Mushroom City","Yoshi Circuit","DK Mountain",
+        "Wario Colosseum","Dino Dino Jungle","Bowser's Castle","Rainbow Road",
+        "Cookie Land","Nintendo GameCube","Block City","Pipe Plaza","Luigi's Mansion","Tilt-A-Kart"};
+    // The game clears its race manager when it leaves the race.
+    const uint32_t manager=mem_r32(0x803cb7e8);
+    const bool loaded=manager && manager==seen.manager;
+    snprintf(stage,size,"%s",loaded ? names[seen.course] : "");
+    if (!loaded || guest_retraces()-seen.retrace>30) return 0;
+    // Three and four players share the screen at half the rate.
+    return seen.players>2 ? 30 : 60;
+}
+
 void __wrap_fn_8019F74C(CPU *c) {
+    show_race(c->r[3]);
     tuning::driving.store(mem_r32(c->r[3]+12)==17 && !mem_r32(info+0x28) &&
                           mem_r32(info+8)>=1 && mem_r32(info+8)<=7,std::memory_order_relaxed);
     if (run.seeded && net_ports()) {
