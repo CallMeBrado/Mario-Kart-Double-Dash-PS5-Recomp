@@ -68,8 +68,9 @@ strength. The PS5 accepted the start and stop commands for each pulse.
 A scripted run on Luigi Circuit also sent vibration commands during play.
 The four-player test used one physical controller and three simulated
 controllers. It did not test four physical motors or an Xbox adapter.
-Player 2 used Modern controls to open the compact pause menu and resume
-with R2. The pause legend identified P2 and showed the assigned button.
+The original test used R2 to resume with Modern controls. That exposed a
+menu mapping bug. The corrected build uses Cross to select in every layout,
+including on the compact pause menu.
 
 After removing the temporary input script, the 2160p player-selection
 test recorded 600 rendered frames over 10.01 seconds. The longest interval

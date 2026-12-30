@@ -156,7 +156,7 @@ static void diagram(unsigned lines) {
         t.swap_sticks=1;
         tuning::bindings[0]=control_word(&t);
         player_icons::apply(b);
-        assert(b.verts[5].pos[0]>old && tuning::current_bindings()==control_word(&t));
+        assert(b.verts[5].pos[0]>old && !tuning::current_bindings());
         for (unsigned i=4;i<b.verts.size();i++) {
             auto *pos=b.verts[i].pos;
             assert(std::isfinite(pos[0]) && std::isfinite(pos[1]));

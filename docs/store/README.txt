@@ -37,6 +37,8 @@ In Controls, choose Player to set up each local controller. Classic keeps
 the default layout. Modern uses R2 to accelerate, L2 to brake, L1 or Cross
 to drift and R1 to switch drivers. Open Button mapping to edit actions on
 the diagram. Your Custom layout stays saved when you switch presets.
+Driving layouts only apply during play. On the pause screen and in
+other menus, press Cross to select and Circle to go back.
 
 Vibration starts at 70%. Set it to 0% to turn it off or select Test rumble
 to feel a short pulse. Button style changes the shared prompts between

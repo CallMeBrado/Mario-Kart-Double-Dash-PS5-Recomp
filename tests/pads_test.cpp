@@ -91,13 +91,30 @@ static void test_layouts()
     }
     tuning::driving=false;
     for (int i=0;i<4;i++) assert(!tuning::current_bindings(i));
-    // Four-player VS doesn't draw the controller diagram. Retain the
-    // pausing player's bindings until the shared menu has closed.
-    tuning::split_pause=true;
-    assert(!tuning::pause_guide && tuning::in_pause_menu());
+    // RaceDirector may still report racing during pause, or stop before
+    // the diagram fades. In both cases menus use the normal face buttons.
+    pad_rebind(&t.pad[2],0,15);
+    tuning::bindings[2]=control_word(&t.pad[2]);
+    for (int phase=0;phase<8;phase++) {
+        tuning::driving=phase&1;
+        tuning::native_pause=phase&2;
+        tuning::pause_guide=phase&4;
+        for (int i=0;i<4;i++) {
+            const auto map=tuning::current_bindings(i);
+            assert(map==(phase==1 ? control_word(&t.pad[i]) : 0));
+            if (phase==1) continue;
+            AppPad p{0x4000,128,128,128,128,0,0,1};
+            assert(game_pad(p,15,100,map).buttons==PAD_A);
+            p.buttons=0x2000;
+            assert(game_pad(p,15,100,map).buttons==PAD_B);
+            p.buttons=0x200;
+            p.r2=255;
+            assert(!(game_pad(p,15,100,map).buttons&PAD_A));
+        }
+    }
+    tuning::native_pause=tuning::pause_guide=false;
     assert(tuning::current_bindings(1)==control_word(&t.pad[1]));
-    tuning::split_pause=false;
-    assert(!tuning::current_bindings(1));
+    tuning::driving=false;
     PadState slots[4];
     for (auto &p:slots) p.connected=true;
     slots[1].buttons=PAD_START|PAD_R;

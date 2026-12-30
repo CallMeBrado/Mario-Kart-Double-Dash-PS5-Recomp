@@ -382,8 +382,10 @@ void guest_set_pads(const AppPad pads[4]) {
     // The player-count screen reserves Triangle for Online Play. Keep
     // navigation available even when a driving action uses that button.
     PadState states[4];
+    const bool paused=::tuning::in_pause_menu();
+    const bool racing=::tuning::driving.load(std::memory_order_relaxed);
     for (unsigned i = 0; i < 4; ++i) {
-        const uint64_t mapping=::tuning::current_bindings(i);
+        const uint64_t mapping=::tuning::current_bindings(i,racing,paused);
         auto &p=states[i];
         p=game_pad(pads[i],tuning&255,tuning>>8,mapping);
         if (ports) {
@@ -392,10 +394,11 @@ void guest_set_pads(const AppPad pads[4]) {
             p.buttons&=~PAD_START;
         }
     }
-    if (!ports && ::tuning::current_bindings()) {
+    // Keep forwarding the pausing player's standard menu controls to P1.
+    if (!ports && (racing || paused)) {
         const auto owner=shared_pause(states,::tuning::local_players.load(std::memory_order_relaxed),
             ::tuning::guide_player.load(std::memory_order_relaxed),
-            ::tuning::in_pause_menu());
+            paused);
         ::tuning::guide_player.store(owner,std::memory_order_relaxed);
     }
     for (unsigned i=0;i<4;i++) pad_set_state(i,states[i]);

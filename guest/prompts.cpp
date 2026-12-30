@@ -266,8 +266,8 @@ void apply(gx::Batch &batch,int height) {
     const int style=tuning::glyphs.load(std::memory_order_relaxed);
     const bool guide=guides.apply(batch,word);
     tuning::pause_guide.store(guide,std::memory_order_relaxed);
-    const auto active=guide ? word : tuning::driving.load(std::memory_order_relaxed)
-        ? tuning::bindings[0].load(std::memory_order_relaxed) : 0;
+    // The diagram illustrates driving. Menu prompts follow normal controls.
+    const auto active=guide ? word : tuning::current_bindings();
     struct Cached { const Sprite *sprite; Key face; int style; std::shared_ptr<gx::TexData> lan; };
     static std::unordered_map<uint32_t,Cached> live;
     static uint64_t previous;

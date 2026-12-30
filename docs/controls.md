@@ -68,9 +68,10 @@ still requires touchpad input. A controller adapter must provide the
 appropriate inputs and vibration support. Changing the style does not
 pair a controller.
 
-Port and online menus keep their navigation controls. Shared race prompts
-use P1's mapping. The pause guide follows the player who paused. In four-player
-VS, a compact legend shows that player’s assigned menu buttons.
+Classic, Modern and Custom affect driving only. In menus, including pause,
+press Cross to select and Circle to go back. Use the D-pad to navigate.
+The controller diagram still shows the driving layout of the player who
+paused. The compact legend shows that player's menu controls.
 
 **Audio** adjusts music, engine loops and other sounds before master
 volume. **View** changes the driving camera's field of view and distance
