@@ -393,6 +393,12 @@ static void menu_progress(const uint32_t *pixels,int stride,uint64_t now,
     }
 }
 
+static UiRect online_panel(const OnlineView *view,uint32_t *pixels,int stride) {
+    Tuning controls=app.ui.tune;
+    controls.wide_menus &= app.stats.active_widescreen;
+    return online_draw_controls(view,pixels,stride,&controls);
+}
+
 // Capture only the game's own output. Publish a completed file so a local
 // tools client never sees a partial image, even when the write is slow.
 static void save_frame(const uint32_t *pixels,int stride,const char *name) {
@@ -420,7 +426,7 @@ static void save_frame(const uint32_t *pixels,int stride,const char *name) {
                     for (unsigned i=0;i<8;i++) if (!(mask&(1u<<i))) visible[i].depth=0;
                     nameplates_draw(view,visible,capture,1920,app.stats.active_widescreen,0);
                 }
-                online_draw_controls(view,capture,1920,&app.ui.tune);
+                online_panel(view,capture,1920);
             }
             pixels=capture;
             stride=1920;
@@ -704,7 +710,7 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
     UiPanels panels=ui_draw(&app.ui,dst,stride,&app.stats);
 #ifdef MKDD_GUEST
     if (online->phase!=NET_OFF && !app.ui.open) {
-        UiRect net=online_draw_controls(online,dst,stride,&app.ui.tune);
+        UiRect net=online_panel(online,dst,stride);
         if (net.w && panels.count<5) panels.rects[panels.count++]=net;
     }
 #endif

@@ -83,7 +83,7 @@ static inline void pad_rebind(PadConfig *p,int action,unsigned key) {
 }
 typedef struct {
     PadConfig pad[PAD_COUNT];
-    int glyphs;
+    int glyphs,wide_menus;
     int music,engine,effects;
     int fov,distance,hud_scale,hud_x,hud_y;
 } Tuning;

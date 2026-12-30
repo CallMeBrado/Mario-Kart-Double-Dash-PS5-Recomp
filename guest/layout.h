@@ -19,7 +19,8 @@ struct View {
 };
 
 // The race renderer probes depth after drawing the sky for each camera.
-// Title art, movies and the 3D models in menu windows stay in a 4:3 frame.
+// Menu layers are positioned separately before submission. Keep their
+// original projection and do not apply the race HUD rules to them.
 static bool wide_scene(const Batch &batch) {
     if (w==original_w) return false;
     for (auto &c:batch.cmds) {

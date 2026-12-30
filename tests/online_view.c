@@ -16,7 +16,29 @@ static UiRect draw(const OnlineView *view,const char *dir,const char *name)
 {
     memset(pixels,0x44,sizeof pixels);
     uint32_t *dst=pixels+STRIDE;
+    Tuning wide={.wide_menus=1};
+    pad_defaults(&wide.pad[0]);
+    UiRect full=online_draw_controls(view,dst,STRIDE,&wide);
+    if (full.h==HEIGHT) {
+        assert(full.w==1920 && full.x==0 && full.y==0);
+        for (int y=-1;y<=HEIGHT;y++) for (int x=0;x<STRIDE;x++) {
+            uint32_t c=dst[y*STRIDE+x];
+            if (y>=0 && y<HEIGHT && x<1920) assert((c>>24)==255);
+            else assert(c==0x44444444);
+        }
+        if (dir && name) {
+            char path[512];
+            int n=snprintf(path,sizeof path,"%s/wide-%s.bgra",dir,name);
+            assert(n>0 && n<(int)sizeof path);
+            FILE *f=fopen(path,"wb");
+            assert(f);
+            for (int y=0;y<HEIGHT;y++) assert(fwrite(dst+y*STRIDE,4,1920,f)==1920);
+            assert(!fclose(f));
+        }
+    }
+    memset(pixels,0x44,sizeof pixels);
     UiRect r=online_draw(view,dst,STRIDE);
+    if (full.h!=HEIGHT) assert(full.w==r.w && full.x==r.x && full.y==r.y && full.h==r.h);
     assert(r.x>=0 && r.y>=0 && r.x+r.w<=1920 && r.y+r.h<=HEIGHT);
     for (int y=-1;y<=HEIGHT;++y) for (int x=0;x<STRIDE;++x) {
         uint32_t c=dst[y*STRIDE+x];

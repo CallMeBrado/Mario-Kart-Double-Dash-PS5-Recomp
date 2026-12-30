@@ -76,7 +76,14 @@ volume. **View** changes the driving camera's field of view and distance
 relative to the original framing. Adjust the racing HUD scale and offsets
 to fit your display. Square restores each highlighted slider to default.
 
-**Widescreen** defaults to On (16:9), including on upgrades that have no saved widescreen preference. Each race camera shows more scenery on the left and right at the original vertical field of view. The kart and HUD retain their proportions. Menus and movies remain centered in 4:3. Choose Off (4:3) and restart to restore the original framing for races.
+**Graphics → Widescreen** defaults to On (16:9). Each race camera shows more scenery on the left and right at the original vertical field of view. The kart and HUD retain their proportions. Choose Off (4:3) and restart for the original framing throughout the game.
+
+**View → Widescreen menus** defaults to On in the development build. It takes
+effect immediately when widescreen is active. The menus draw additional
+background tiles and make room between choices. Text, driver portraits,
+karts and course pictures keep their shape. The title screen uses checkered
+side panels to preserve the entire illustration. Prerecorded movies keep
+their original framing. Switch this setting off for 4:3 menus and 16:9 races.
 
 For a 4K race, open **Graphics**, select **Render resolution**, choose **2160p (4K)** with **Widescreen** on and restart. Check **Current render size** in the menu after launch. If races slow down, try 1440p.
 

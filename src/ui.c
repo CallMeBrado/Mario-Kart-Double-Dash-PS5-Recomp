@@ -26,7 +26,7 @@ enum {
 enum { CAP, RESOLUTION, WIDESCREEN, ANTI_ALIASING, SHARPNESS, TEXTURES, COUNTER, DEBUG_INFO, LOGS,
        NOTIFICATIONS, UPDATES, UPLOAD,
        ANISOTROPY, INTERPOLATION, BRIGHTNESS, CONTRAST, SATURATION, VOLUME, DEAD_ZONE, RESPONSE,
-       PRESET, MUSIC, ENGINE, EFFECTS, FOV, DISTANCE, HUD_SCALE, HUD_X, HUD_Y,
+       PRESET, MUSIC, ENGINE, EFFECTS, FOV, DISTANCE, HUD_SCALE, HUD_X, HUD_Y, WIDE_MENUS,
        PLAYER, LAYOUT, ASSIGN, GLYPHS, VIBRATION, TEST_PAD, SWAP, RIGHT_DEAD, TRIGGER, RESTORE, CLOSE_MENU };
 enum { GRAPHICS, PICTURE, GAMEPLAY, AUDIO, VIEW, CONTROLS, SYSTEM };
 static const int graphics_rows[] = {CAP, RESOLUTION, WIDESCREEN, ANTI_ALIASING, SHARPNESS, TEXTURES, CLOSE_MENU};
@@ -34,7 +34,7 @@ static const int picture_rows[] = {ANISOTROPY, INTERPOLATION, BRIGHTNESS, CONTRA
 static const int gameplay_rows[] = {VOLUME, DEAD_ZONE, RESPONSE, CLOSE_MENU};
 static const int system_rows[] = {COUNTER, DEBUG_INFO, LOGS, NOTIFICATIONS, UPLOAD, UPDATES, CLOSE_MENU};
 static const int audio_rows[] = {VOLUME,MUSIC,ENGINE,EFFECTS,CLOSE_MENU};
-static const int view_rows[] = {FOV,DISTANCE,HUD_SCALE,HUD_X,HUD_Y,CLOSE_MENU};
+static const int view_rows[] = {FOV,DISTANCE,HUD_SCALE,HUD_X,HUD_Y,WIDE_MENUS,CLOSE_MENU};
 static const int control_rows[] = {PLAYER,LAYOUT,ASSIGN,GLYPHS,VIBRATION,TEST_PAD,SWAP,RIGHT_DEAD,TRIGGER,RESTORE,CLOSE_MENU};
 static const int *const rows[] = {graphics_rows,picture_rows,gameplay_rows,audio_rows,view_rows,control_rows,system_rows};
 static const char *const tabs[] = {"Graphics","Picture","Play","Audio","View","Controls","System"};
@@ -100,7 +100,7 @@ void ui_init(Ui *ui, const char *ini_path)
                .widescreen = 1, .anonymous_logs = 1, .notifications = 1, .hd_textures = 1,
                .picture = {100,100,100}, .anisotropy = 1, .max_anisotropy = 1, .interpolation = 1,
                .volume = 100, .dead_zone = 15, .sensitivity = 100,
-               .tune={.music=100,.engine=100,.effects=100,
+               .tune={.music=100,.engine=100,.effects=100,.wide_menus=1,
                       .fov=100,.distance=100,.hud_scale=100,.hud_x=50,.hud_y=50},
                .choose_resolution = 1, .choice = 1};
     Tuning *t=&ui->tune;
@@ -162,6 +162,7 @@ void ui_init(Ui *ui, const char *ini_path)
         if (!strcmp(key,"interpolation")) ui->interpolation=n;
         if (!strcmp(key, "hd_textures")) ui->hd_textures = n;
         if (!strcmp(key, "widescreen")) ui->widescreen = n;
+        if (!strcmp(key,"widescreen_menus")) t->wide_menus=n;
         if (!strcmp(key, "fps_counter")) ui->show_fps = n;
         if (!strcmp(key, "debug_info")) ui->show_debug = n;
         if (!strcmp(key, "anonymous_logs")) ui->anonymous_logs = n;
@@ -207,7 +208,7 @@ static int save_settings(const Ui *ui)
                      t->music,t->engine,t->effects,t->pad[0].right_dead,t->pad[0].trigger,t->pad[0].swap_sticks,
                      t->fov,t->distance,t->hud_scale,t->hud_x,t->hud_y)<0) written=-1;
     for (int i=0;i<BIND_COUNT;i++) if (fprintf(file,"%s = %u\n",bindings[i],t->pad[0].keys[i])<0) written=-1;
-    if (fprintf(file,"button_style = %d\n",t->glyphs)<0) written=-1;
+    if (fprintf(file,"button_style = %d\nwidescreen_menus = %d\n",t->glyphs,t->wide_menus)<0) written=-1;
     for (int i=0;i<PAD_COUNT;i++) {
         const PadConfig *p=&t->pad[i];
         char map[BIND_COUNT+1]={0};
@@ -301,6 +302,7 @@ static void change(Ui *ui, int row, int step)
     case HUD_SCALE: t->hud_scale=adjust(t->hud_scale,5*step,70,110,100); break;
     case HUD_X: t->hud_x=adjust(t->hud_x,2*step,0,100,50); break;
     case HUD_Y: t->hud_y=adjust(t->hud_y,2*step,0,100,50); break;
+    case WIDE_MENUS: t->wide_menus=step ? !t->wide_menus : 1; break;
     case PLAYER: ui->player=(ui->player+PAD_COUNT+step)%PAD_COUNT; return;
     case LAYOUT: pad_layout(pad,step ? (pad->layout+3+step)%3 : LAYOUT_CLASSIC); break;
     case GLYPHS: t->glyphs=step ? (t->glyphs+3+step)%3 : STYLE_PS; break;
@@ -729,6 +731,7 @@ static const char *value_text(const Ui *ui, int row, char *s, size_t len)
         if (ui->render_height==2160 && ui->widescreen) return "2160p (4K)";
         snprintf(s, len, "%dp", ui->render_height); return s;
     case WIDESCREEN: return ui->widescreen ? "On (16:9)" : "Off (4:3)";
+    case WIDE_MENUS: return t->wide_menus ? "On (16:9)" : "Off (4:3)";
     case ANTI_ALIASING: return levels[ui->anti_aliasing];
     case SHARPNESS: return levels[ui->sharpness];
     case TEXTURES: return !ui->pack_installed ? "Install..." : ui->hd_textures ? "On" : "Off";
@@ -860,7 +863,7 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
         "Anisotropic filtering", "Frame interpolation", "Brightness", "Contrast", "Saturation",
         "Master volume", "Left stick dead zone", "Steering sensitivity",
         "Graphics preset", "Music", "Engines", "Sound effects",
-        "Field of view", "Camera distance", "Race HUD scale", "HUD horizontal offset", "HUD vertical offset",
+        "Field of view", "Camera distance", "Race HUD scale", "HUD horizontal offset", "HUD vertical offset", "Widescreen menus",
         "Player", "Layout", "Button mapping", "Button style", "Vibration", "Test rumble", "Swap sticks",
         "Right stick dead zone", "Trigger threshold", "Default layout"
     };
@@ -945,6 +948,8 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
         center(c,WIDTH/2,TOP+487,20,ink,help);
     } else if (ui->tab==AUDIO || ui->tab==VIEW) {
         const char *help=ui->tab==AUDIO ? "Music, engines and effects are mixed before the master volume." :
+            selected==WIDE_MENUS ? (stats->active_widescreen ? "Extends menu backgrounds and spacing. Movies keep their original framing." :
+                                   "Enable Widescreen in Graphics and restart to use 16:9 menus.") :
             selected==FOV || selected==DISTANCE ? "100% uses the original driving camera." :
             "Adjust the in-race display. Large offsets may move graphics off screen.";
         center(c,WIDTH/2,TOP+486,19,ink,pad_hint(mapped,sizeof mapped,ui->tune.glyphs,help));

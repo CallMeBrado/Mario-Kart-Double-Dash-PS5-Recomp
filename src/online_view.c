@@ -8,7 +8,12 @@
 /* Match the width and top band of the player menu. Everything inside the
  * returned rectangle is opaque so the GL path can reuse its UI texture. */
 enum { LEFT=240, W=1440, CAPACITY=sizeof(((OnlineView *)0)->players)/sizeof(Racer) };
-typedef struct { uint32_t *p; int stride,style,switch_key; char *hint; } Surface;
+typedef struct { uint32_t *p; int stride,style,switch_key; char *hint; int margin; } Surface;
+static Surface shifted(Surface s,int dx)
+{
+    if (s.margin) s.p+=dx;
+    return s;
+}
 /* Only one port-authored hint is formatted at a time. */
 #define PAD_HINT(surface,literal) pad_hint((surface).hint,192,(surface).style,literal)
 static const uint32_t ink=0xff06173f, white=0xffffffff, gold=0xffffda32,
@@ -128,6 +133,7 @@ static void racer_banner(Surface s,const OnlineView *v)
 
 static void population(Surface s,const OnlineView *v)
 {
+    s=shifted(s,112);
     const int vote=v->phase==NET_VOTE;
     int x=vote ? 1030 : 1132, y=vote ? 214 : 204;
     int width=vote ? 192 : 223;
@@ -143,16 +149,18 @@ static void population(Surface s,const OnlineView *v)
 
 static void header(Surface s,const OnlineView *v)
 {
-    box(s,0,0,W,1080,ink);
+    int pad=s.margin;
+    box(s,-pad,0,W+2*pad,1080,ink);
     for (int y=40;y<152;++y) {
-        box(s,0,y,W,1,0xff0a45ad);
-        for (int j=0;j<64;++j) {
+        box(s,-pad,y,W+2*pad,1,0xff0a45ad);
+        for (int j=pad ? -11 : 0;j<(pad ? 77 : 64);++j) {
             int x=j*22+(y/14%2)*11;
-            box(s,x,y,11,1,0xff1f70d4);
+            if (x>=-pad && x+11<=W+pad) box(s,x,y,11,1,0xff1f70d4);
         }
     }
-    box(s,0,152,W,5,sky);
-    box(s,0,157,W,4,0xff1770ec);
+    box(s,-pad,152,W+2*pad,5,sky);
+    box(s,-pad,157,W+2*pad,4,0xff1770ec);
+    s=shifted(s,-150);
     for (int i=0;i<9;++i) {
         int x=58+i*18;
         for (int j=0;j<6;++j) {
@@ -170,6 +178,7 @@ static void header(Surface s,const OnlineView *v)
         uint32_t *row=s.p+y*s.stride+236;
         memmove(row+(138-y)/5,row,540*sizeof *row);
     }
+    s=shifted(s,294);
     if (v->phase==NET_SELECT || (v->phase>=NET_DRIVER && v->phase<=NET_CODE))
         racer_banner(s,v);
     else {
@@ -253,8 +262,8 @@ static void footer(Surface s,const OnlineView *v)
     unsigned phase=v->phase;
     int select=phase==NET_SELECT,vote=phase==NET_VOTE;
     int picking=phase>=NET_DRIVER && phase<=NET_MODE;
-    box(s,0,928,W,3,sky);
-    box(s,0,931,W,108,navy);
+    box(s,-s.margin,928,W+2*s.margin,3,sky);
+    box(s,-s.margin,931,W+2*s.margin,108,navy);
     if (phase==NET_COURSES) {
         button(s,78,985,DPAD); text(s,118,995,27,white,"Choose course");
         button(s,556,985,CROSS); text(s,596,995,27,white,"View records");
@@ -528,18 +537,21 @@ static void team_summary(Surface s,RaceTeam t,int step)
 
 static void picker(Surface s,const OnlineView *v)
 {
+    Surface original=s;
+    s=shifted(s,-144);
     const int kart=v->phase==NET_KART,step=kart ? 2 : v->phase==NET_PARTNER;
     const char *heading=kart ? "Choose your kart" : step ? "Choose your partner" : "Choose your driver";
     text(s,76,253,44,white,heading);
     char number[12];
     snprintf(number,sizeof number,"%d / 3",step+1);
-    panel(s,702,206,112,60,gold);
-    centered(s,758,247,29,ink,number);
+    panel(original,702,206,112,60,gold);
+    centered(original,758,247,29,ink,number);
     RaceTeam t=v->players[0].team;
     unsigned ids[KART_COUNT];
     unsigned count=kart ? team_karts(t,ids) : DRIVER_COUNT;
     int columns=kart ? 3 : 4, height=kart ? 181 : 108;
     int width=kart ? 254 : 190;
+    if (s.margin) width+=144/columns;
     int unavailable=0,duplicate=0;
     for (unsigned i=0;i<count;i++) {
         int x=70+(i%columns)*width,y=298+(i/columns)*height;
@@ -571,7 +583,8 @@ static void picker(Surface s,const OnlineView *v)
             else t.front=id;
         }
     }
-    team_summary(s,t,step);
+    s=original;
+    team_summary(shifted(s,94),t,step);
     char note[100];
     if (unavailable) snprintf(note,sizeof note,"Locked on this save. Unlock it in Grand Prix.");
     else if (duplicate) snprintf(note,sizeof note,"Already driving. Pick a different partner.");
@@ -607,7 +620,8 @@ static void mode_picker(Surface s,const OnlineView *v)
         {"Hold the Shine until","your timer hits zero."},
         {"Hit rivals with bombs","to fill your stars."}
     };
-    text(s,70,248,46,white,"Choose a mode");
+    const int extra=s.margin ? 144 : 0;
+    text(shifted(s,-extra),70,248,46,white,"Choose a mode");
     for (int i=0;i<2;i++) {
         int x=i ? 784 : 463;
         panel(s,x,204,i ? 320 : 292,64,navy);
@@ -621,15 +635,19 @@ static void mode_picker(Surface s,const OnlineView *v)
         int x=70+662*(i%2),y=282+284*(i/2),w=0,h=0;
         int focus=i==v->cursor;
         uint32_t fore=focus ? ink : white;
-        box(s,x,y+7,638,260,0xff020d2e);
-        box(s,x,y,638,260,focus ? white : 0xff217ddb);
-        box(s,x+5,y+5,628,250,focus ? gold : 0xff104696);
+        Surface card=shifted(s,i%2 ? 0 : -extra);
+        box(card,x,y+7,638+extra,260,0xff020d2e);
+        box(card,x,y,638+extra,260,focus ? white : 0xff217ddb);
+        box(card,x+5,y+5,628+extra,250,focus ? gold : 0xff104696);
+        Surface original=s;
+        s=shifted(card,extra/3);
         const uint32_t *shot=i ? battle_scene(i-1,&w,&h) : NULL;
         if (shot && w==272 && h==160) {
             box(s,x+20,y+46,280,168,ink);
             for (int j=0;j<160;j++)
                 memcpy(s.p+(y+50+j)*s.stride+x+24,shot+272*j,272*sizeof *shot);
         } else course(s,x+160,y+130,i ? i : 6,0,mode);
+        s=shifted(card,2*extra/3);
         const char *title=mode_name(mode);
         text(s,x+320,y+69,fit(title,38,298),fore,title);
         for (int j=0;j<2;j++) {
@@ -639,20 +657,24 @@ static void mode_picker(Surface s,const OnlineView *v)
         panel(s,x+320,y+178,287,55,ink);
         mode_symbol(s,x+353,y+206,mode);
         centered(s,x+484,y+215,24,white,i ? "2 to 4 players" : "2 to 8 racers");
+        s=original;
     }
     static const char *const shortcuts[]={"My Stats","Grand Prix","Friends"};
     for (int i=0;i<3;i++) {
         int x=70+i*441,active=v->cursor==4u+i;
         uint32_t fore=active ? ink : white;
-        box(s,x,846,418,68,active ? white : 0xff217ddb);
-        box(s,x+4,850,410,60,active ? gold : navy);
+        Surface original=s;
+        s=shifted(s,(2*i-3)*extra/3);
+        box(s,x,846,418+2*extra/3,68,active ? white : 0xff217ddb);
+        box(s,x+4,850,410+2*extra/3,60,active ? gold : navy);
         if (i==2) {
             dot(s,x+52,870,9,fore); dot(s,x+34,875,7,fore);
             box(s,x+39,882,27,13,fore); box(s,x+24,886,13,9,fore);
         } else if (i) mode_symbol(s,x+46,881,MODE_VS);
         else for (int j=0;j<3;j++) box(s,x+29+j*13,883-j*9,9,12+j*9,active ? ink : sky);
-        text(s,x+105,891,32,fore,shortcuts[i]);
-        chevron(s,x+371,865,30,8,active ? ink : sky);
+        text(s,x+105+extra/3,891,32,fore,shortcuts[i]);
+        chevron(s,x+371+2*extra/3,865,30,8,active ? ink : sky);
+        s=original;
     }
 }
 
@@ -1686,7 +1708,8 @@ UiRect online_draw(const OnlineView *v,uint32_t *pixels,int stride)
 UiRect online_draw_controls(const OnlineView *v,uint32_t *pixels,int stride,const Tuning *tuning)
 {
     char hint[192];
-    Surface s={pixels+LEFT,stride,tuning ? tuning->glyphs : STYLE_PS,tuning ? tuning->pad[0].keys[4] : 11,hint};
+    Surface s={pixels+LEFT,stride,tuning ? tuning->glyphs : STYLE_PS,tuning ? tuning->pad[0].keys[4] : 11,
+               hint,tuning && tuning->wide_menus ? LEFT : 0};
     if (v->phase==NET_RACE && v->trial.course && v->trial.target) {
         const TrialView *t=&v->trial;
         char line[40];
@@ -1743,9 +1766,9 @@ UiRect online_draw_controls(const OnlineView *v,uint32_t *pixels,int stride,cons
         if (v->phase==NET_SELECT) quick_match(s,v);
         else if (v->phase==NET_CONNECT && v->queue_position) next_round(s,v);
         else {
-            roster(s,v,size);
-            if (v->phase==NET_VOTE) choices(s,v);
-            else status(s,v,size);
+            roster(shifted(s,90),v,size);
+            if (v->phase==NET_VOTE) choices(shifted(s,-90),v);
+            else status(shifted(s,-90),v,size);
         }
         const char *tip="Finish for 25 XP. Win for 25 more.";
         if (v->phase==NET_CONNECT && v->queue_position) tip=PAD_HINT(s,"Press Circle to leave the queue.");
@@ -1819,5 +1842,5 @@ UiRect online_draw_controls(const OnlineView *v,uint32_t *pixels,int stride,cons
     }
     if (v->phase==NET_SELECT || (v->phase==NET_VOTE && v->editing<2) ||
         (v->phase>=NET_DRIVER && v->phase<=NET_CODE)) population(s,v);
-    return (UiRect){LEFT,0,W,1080};
+    return (UiRect){LEFT-s.margin,0,W+2*s.margin,1080};
 }

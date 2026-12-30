@@ -5,6 +5,7 @@
 #include "pads.h"
 #include "tuning_runtime.h"
 #include "player_icons.h"
+#include "menu_layout.h"
 #include "prompts.h"
 #include "runtime.h"
 #include "raster.h"
@@ -34,6 +35,7 @@ static uint64_t (*trace_clock)();
 void guest_measure_frames(uint64_t (*clock_us)()) { trace_clock=clock_us; }
 GuestWork guest_work() { return last_work; }
 static bool wide_camera;
+static std::atomic<bool> wide_menus{true};
 static bool gpu;
 static int render_height;
 
@@ -140,6 +142,7 @@ static struct {
     std::mutex mutex;
     std::condition_variable ready,consumed;
     std::shared_ptr<gx::Batch> pending;
+    bool pending_menu=false,draw_menu=false,shown_menu=false;
     TagFrame pending_tags,draw_tags;
 #ifdef MKDD_OPENGL
     std::atomic<bool> smooth{false};
@@ -159,13 +162,16 @@ static struct {
     bool started;
 } feed;
 
-static void prepare_art(gx::Batch &batch) {
+static bool prepare_art(gx::Batch &batch) {
+    static menus::Layout menus;
+    const bool expanded=menus.apply(batch,wide_camera && wide_menus.load(std::memory_order_relaxed));
     player_icons::apply(batch,render_height);
 #ifdef MKDD_OPENGL
     static const bool filters=std::getenv("GCN_DRAWLOG") || std::getenv("GCN_DRAW_SKIP") ||
                               std::getenv("GCN_PIXEL");
     if (gpu && !filters) gl_render::prepare_particles(batch);
 #endif
+    return expanded;
 }
 
 static void *receive(void *) {
@@ -179,7 +185,7 @@ static void *receive(void *) {
         std::shared_ptr<gx::Batch> b=gx::take_batch(5);
         if (!b) continue;
         const auto labels=read_tags();
-        prepare_art(*b);
+        bool menu=prepare_art(*b);
         if (!gpu) raster::prepare(*b,scratch);
 #ifdef MKDD_OPENGL
         const auto arrival=std::chrono::steady_clock::now();
@@ -211,6 +217,7 @@ static void *receive(void *) {
         }
 #endif
         feed.pending=std::move(b);
+        feed.pending_menu=menu;
         feed.pending_tags=labels;
         feed.pending_plan.swap(scratch);
         feed.ready.notify_one();
@@ -223,7 +230,7 @@ static std::shared_ptr<gx::Batch> latest(bool &midpoint) {
         auto b=gx::take_batch(0);
         if (b) {
             feed.draw_tags=read_tags();
-            prepare_art(*b);
+            feed.draw_menu=prepare_art(*b);
         }
         return b;
     }
@@ -256,6 +263,7 @@ static std::shared_ptr<gx::Batch> latest(bool &midpoint) {
         }
         feed.changes.clear();
         feed.draw_tags=feed.pending_tags;
+        feed.draw_menu=feed.pending_menu;
         feed.render_plan.swap(feed.pending_plan);
 #ifdef MKDD_OPENGL
         // After a late swap, prioritize the real view before the next
@@ -349,6 +357,7 @@ int guest_options(int volume,int dead_zone,int sensitivity,int interpolate,int a
 }
 
 void guest_tuning(const Tuning *t) {
+    wide_menus.store(t->wide_menus!=0,std::memory_order_relaxed);
     for (int i=0;i<4;i++)
         tuning::bindings[i].store(control_word(&t->pad[i]),std::memory_order_relaxed);
     tuning::glyphs.store(t->glyphs,std::memory_order_relaxed);
@@ -445,6 +454,7 @@ FrameLayout guest_update(const AppPad pads[4], uint32_t *pixels, int stride, int
         submitted=raster::submit(*batch,true,feed.render_plan.get(),points);
     }
     if (submitted) {
+        feed.shown_menu=feed.draw_menu;
         display_tags=labels;
         if (midpoint) ++interpolated;
         else ++frames;
@@ -470,7 +480,7 @@ FrameLayout guest_update(const AppPad pads[4], uint32_t *pixels, int stride, int
         last_work.render_us=unsigned(drawn-ready);
         last_work.present_us=unsigned(now()-drawn);
     }
-    if (!last_work.wide) return FRAME_STANDARD;
+    if (!last_work.wide) return feed.shown_menu ? FRAME_WIDE : FRAME_STANDARD;
     return last_work.results ? FRAME_WIDE_RESULTS : FRAME_WIDE;
 }
 void guest_shutdown() {

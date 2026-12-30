@@ -21,6 +21,8 @@ $cc tests/arena_preview.c src/course_preview.c -o "$out/arena_preview"
 "$out/arena_preview" "$out/arena-$$.iso"
 $cc tests/online_view.c src/ui.c src/online_view.c src/course_preview.c src/team_art.c -o "$out/online_view"
 "$out/online_view"
+$cxx -Iguest tests/menu_layout_test.cpp -o "$out/menu_layout"
+"$out/menu_layout"
 $cc tests/nameplates.c src/ui.c src/nameplates.c -o "$out/nameplates"
 "$out/nameplates"
 python3 -B online/test_server.py

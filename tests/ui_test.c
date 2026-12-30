@@ -273,6 +273,13 @@ static void test_menu(Ui *ui, const char *path)
     ui_init(&saved,path);
     assert(saved.tune.fov==105 && saved.tune.distance==105 && saved.tune.hud_scale==95);
     assert(saved.tune.hud_x==52 && saved.tune.hud_y==48);
+    assert(saved.tune.wide_menus);
+    tap(ui,DOWN); tap(ui,CROSS);
+    ui_init(&saved,path);
+    assert(!saved.tune.wide_menus && saved.widescreen);
+    tap(ui,SQUARE);
+    ui_init(&saved,path);
+    assert(saved.tune.wide_menus);
     tap(ui,R1); tap(ui,DOWN); tap(ui,DOWN); tap(ui,CROSS); tap(ui,CROSS);
     assert(ui->listen);
     tap(ui,CIRCLE);
