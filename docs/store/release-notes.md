@@ -33,8 +33,6 @@ The split-screen pause legend now follows the player who paused. We tested at 4K
 
 New installations start at 60 fps. If you choose 4K on the first start, full 4K output begins with the next launch. Restart after changing resolution, display mode or HD textures. Press Triangle at **How many players?** for online play. Each console contributes one online player. Performance varies with the course, effects and network.
 
-**Reporting is on by default.** Reports now include the current course and diagnostics for slowdowns, freezes and port errors. The maintainer also receives performance data, console model, system software version, a random installation ID and periodic 480 × 270 game screenshots. Outside online play, the maintainer can also watch the game live without an on-screen indicator. Turn off **System → Send anonymous logs** to stop reporting and image sharing. Online matchmaking uses separate identifiers and records connections and match results.
-
 The release includes the native port, its runtime, icon, launch artwork and notices. It contains no disc image, texture pack, save or private settings.
 
 [Setup](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/blob/v{version}/docs/setup.md) · [Controls](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/blob/v{version}/docs/controls.md) · [Online play](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/blob/v{version}/docs/online.md) · [Reporting](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/blob/v{version}/docs/reports.md) · [SHA-256](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v{version}/SHA256SUMS)

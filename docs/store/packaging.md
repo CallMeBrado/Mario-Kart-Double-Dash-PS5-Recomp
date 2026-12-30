@@ -39,8 +39,11 @@ instructions. Check permissions for the executable, art, controller
 reference and any optional pictures before confirming distribution rights.
 
 Use `v<version>` for the release tag. Attach only the ZIP and `SHA256SUMS`.
-Use the generated release notes as the body. Keep the four published
-gallery PNGs in `screenshots/` and use relative paths in the README.
+Use the generated release notes as the body. Keep the full reporting
+details in the README and reporting guide. Don't repeat the logging
+overview or list Player Logs dashboard changes in game release notes.
+Keep the four published gallery PNGs in `screenshots/` and use relative
+paths in the README.
 Keep raw captures outside Git and the installable ZIP.
 Confirm that the public download matches the verified checksum without
 signing in.
