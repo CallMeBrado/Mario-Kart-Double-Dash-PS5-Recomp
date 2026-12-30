@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "../guest/pads.h"
 #include "../guest/tuning_runtime.h"
+#include "rumble.h"
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
@@ -59,8 +60,66 @@ static void test_response()
     assert(!game_pad(slots[3],0,150).connected && game_pad(slots[3],0,150).stick_x==128);
 }
 
+static void test_layouts()
+{
+    Tuning t{};
+    for (int i=0;i<4;i++) {
+        auto &pad=t.pad[i];
+        pad_defaults(&pad);
+        if (i&1) pad_layout(&pad,LAYOUT_MODERN);
+        tuning::bindings[i]=control_word(&pad);
+    }
+    tuning::driving=true;
+    for (unsigned i=0;i<4;i++) {
+        auto map=tuning::current_bindings(i);
+        AppPad p{0,128,128,128,128,0,0,1};
+        for (int n=0;n<256;n++) {
+            p.r2=n;
+            auto result=game_pad(p,15,100,map);
+            if (i&1) {
+                assert(bool(result.buttons&PAD_A)==(n>=MODERN_TRIGGER));
+                assert(!result.trig_r && !(result.buttons&PAD_R));
+            } else assert(bool(result.buttons&PAD_R)==(n>=CLASSIC_TRIGGER));
+        }
+        p.r2=0;
+        for (unsigned j=0;j<BIND_COUNT;j++) {
+            p.buttons=1u<<t.pad[i].keys[j];
+            AppPad classic=p;
+            classic.buttons=1u<<default_keys[j];
+            assert(game_pad(p,15,100,map).buttons==game_pad(classic).buttons);
+        }
+    }
+    tuning::driving=false;
+    for (int i=0;i<4;i++) assert(!tuning::current_bindings(i));
+    PadState slots[4];
+    for (auto &p:slots) p.connected=true;
+    slots[1].buttons=PAD_START|PAD_R;
+    assert(shared_pause(slots,1,0,false)==0 && !slots[0].buttons);
+    assert(shared_pause(slots,2,0,false)==1 && slots[0].buttons==PAD_START);
+    slots[0].buttons=0;
+    slots[1].buttons=PAD_A|PAD_DOWN|PAD_R;
+    assert(shared_pause(slots,2,1,true)==1 && slots[0].buttons==(PAD_A|PAD_DOWN));
+    slots[1].connected=false;
+    assert(shared_pause(slots,2,1,true)==0);
+    uint8_t levels[4]={};
+    t.pad[0].rumble=100; t.pad[2].rumble=0;
+    tuning::motor(0,1); tuning::motor(2,1); tuning::motor(0,2);
+    assert(tuning::read_motors()==5 && tuning::read_motors()==4);
+    tuning::motor(2,0);
+    assert(!tuning::read_motors());
+    rumble_levels(&t,15,7,0,0,levels);
+    assert(levels[0]==255 && levels[1]==179 && !levels[2] && !levels[3]);
+    for (unsigned seat=0;seat<8;seat++) {
+        rumble_levels(&t,255^(1u<<seat),15,1,seat,levels);
+        for (auto v:levels) assert(!v);
+        rumble_levels(&t,1u<<seat,15,1,seat,levels);
+        assert(levels[0]==255 && !levels[1] && !levels[2] && !levels[3]);
+    }
+}
+
 int main()
 {
+    test_layouts();
     test_response();
     assert(menu_axes(0,PAD_UP,1)==0x0036);
     assert(menu_axes(0,PAD_DOWN,1)==0x00ca);
@@ -147,7 +206,7 @@ int main()
     out = game_pad(slots[1]);
     assert(!out.connected && !out.buttons && !out.trig_l && out.stick_x == 128);
     assert(game_pad(slots[2]).buttons == PAD_X);
-    Tuning config{};
+    PadConfig config{};
     std::copy(default_keys,default_keys+BIND_COUNT,config.keys);
     config.trigger=130; config.right_dead=30;
     std::swap(config.keys[0],config.keys[6]);

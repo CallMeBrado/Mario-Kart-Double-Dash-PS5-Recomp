@@ -35,6 +35,62 @@ static void open_menu(Ui *ui)
     input(ui, 0);
 }
 
+static void test_player_settings(const char *path)
+{
+    FILE *file=fopen(path,"wx");
+    assert(file);
+    fputs("bind_gas = 13\nbind_brake = 14\ntrigger = 173\n"
+          "controller_2 = 1 0 15 64 234 70 111111111111\n"
+          "controller_3 = 9 4 15 64 234 70 edfcb8934567\n"
+          "controller_4 = 1 0 15 64 234 999 incomplete\n",file);
+    assert(!fclose(file));
+    Ui u,saved;
+    ui_init(&u,path);
+    for (int i=0;i<4;i++) {
+        assert(u.tune.pad[i].layout==LAYOUT_CUSTOM);
+        assert(u.tune.pad[i].keys[0]==13 && u.tune.pad[i].trigger==173);
+    }
+    open_menu(&u);
+    tap(&u,L1); tap(&u,L1);
+    tap(&u,RIGHT); // P2
+    tap(&u,DOWN); tap(&u,LEFT); // Modern
+    PadConfig *p=&u.tune.pad[1];
+    assert(p->layout==LAYOUT_MODERN && p->trigger==MODERN_TRIGGER);
+    assert(!memcmp(p->keys,modern_keys,BIND_COUNT));
+    tap(&u,RIGHT); // restore original custom map
+    assert(p->layout==LAYOUT_CUSTOM && p->keys[0]==13 && p->trigger==173);
+    tap(&u,LEFT);tap(&u,DOWN);tap(&u,CROSS);
+    assert(u.editing && u.binding==0);
+    tap(&u,CROSS);
+    assert(u.listen);
+    AppPad slots[4]={0};
+    slots[1].connected=1;
+    slots[1].buttons=SQUARE;
+    ui_pad_input(&u,slots,0,++us);
+    input(&u,0);
+    assert(!u.listen && p->layout==LAYOUT_CUSTOM && p->keys[0]==15 && p->keys[2]==9);
+    tap(&u,UP); assert(u.binding==BIND_COUNT-1);
+    tap(&u,CIRCLE);
+    tap(&u,DOWN); tap(&u,RIGHT);assert(u.tune.glyphs==STYLE_XBOX);
+    tap(&u,RIGHT);assert(u.tune.glyphs==STYLE_GC);
+    tap(&u,DOWN);tap(&u,LEFT);
+    tap(&u,DOWN);tap(&u,CROSS);
+    assert(u.test_until>us && p->rumble==DEFAULT_RUMBLE-5);
+    us=u.test_until;
+    input(&u,0);
+    assert(!u.test_until);
+    ui_init(&saved,path);
+    assert(saved.tune.glyphs==STYLE_GC);
+    assert(!memcmp(saved.tune.pad,u.tune.pad,sizeof u.tune.pad));
+    for (int i=0;i<4;i++) if (i!=1)
+        assert(saved.tune.pad[i].keys[0]==13 && saved.tune.pad[i].rumble==DEFAULT_RUMBLE);
+    char hint[128];
+    assert(!strcmp(pad_hint(hint,sizeof hint,STYLE_XBOX,"Cross Circle Triangle Square L1 R1 L2 R2"),
+                   "A B Y X LB RB LT RT"));
+    assert(!strcmp(pad_hint(hint,sizeof hint,STYLE_GC,"Options R1 L2 R2"),"Start Z L R"));
+    assert(!remove(path));
+}
+
 static int saved_text(const char *path, const char *text)
 {
     char all[4096];
@@ -217,19 +273,21 @@ static void test_menu(Ui *ui, const char *path)
     ui_init(&saved,path);
     assert(saved.tune.fov==105 && saved.tune.distance==105 && saved.tune.hud_scale==95);
     assert(saved.tune.hud_x==52 && saved.tune.hud_y==48);
-    tap(ui,R1); tap(ui,DOWN); tap(ui,CROSS);
+    tap(ui,R1); tap(ui,DOWN); tap(ui,DOWN); tap(ui,CROSS); tap(ui,CROSS);
     assert(ui->listen);
     tap(ui,CIRCLE);
     ui_init(&saved,path);
-    assert(!ui->listen && saved.tune.keys[0]==13 && saved.tune.keys[1]==14);
+    assert(!ui->listen && saved.tune.pad[0].keys[0]==13 && saved.tune.pad[0].keys[1]==14);
     tap(ui,CROSS); tap(ui,TOUCH);
     assert(!ui->listen && ui->open);
+    tap(ui,CIRCLE);
+    for (int i=0;i<3;i++) tap(ui,DOWN);
     tap(ui,DOWN); tap(ui,RIGHT); tap(ui,DOWN); tap(ui,RIGHT); tap(ui,DOWN); tap(ui,LEFT);
     ui_init(&saved,path);
-    assert(saved.tune.swap_sticks && saved.tune.right_dead==16 && saved.tune.trigger==229);
+    assert(saved.tune.pad[0].swap_sticks && saved.tune.pad[0].right_dead==16 && saved.tune.pad[0].trigger==229);
     tap(ui,DOWN); tap(ui,CROSS);
     ui_init(&saved,path);
-    assert(!saved.tune.swap_sticks && saved.tune.keys[0]==14 && saved.tune.keys[1]==13);
+    assert(!saved.tune.pad[0].swap_sticks && saved.tune.pad[0].keys[0]==14 && saved.tune.pad[0].keys[1]==13);
     tap(ui,R1);
     tap(ui,R1);
     assert(ui->tab==0);
@@ -583,6 +641,7 @@ int main(int argc, char **argv)
     test_choice(argv[1]);
     assert(remove(argv[1]) == 0);
     test_label_reuse();
+    test_player_settings(argv[1]);
     test_draw();
     test_notice();
     test_updates();

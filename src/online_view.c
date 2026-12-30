@@ -8,7 +8,9 @@
 /* Match the width and top band of the player menu. Everything inside the
  * returned rectangle is opaque so the GL path can reuse its UI texture. */
 enum { LEFT=240, W=1440, CAPACITY=sizeof(((OnlineView *)0)->players)/sizeof(Racer) };
-typedef struct { uint32_t *p; int stride; } Surface;
+typedef struct { uint32_t *p; int stride,style,switch_key; char *hint; } Surface;
+/* Only one port-authored hint is formatted at a time. */
+#define PAD_HINT(surface,literal) pad_hint((surface).hint,192,(surface).style,literal)
 static const uint32_t ink=0xff06173f, white=0xffffffff, gold=0xffffda32,
     ice=0xffb8eaff, sky=0xff49ceff, navy=0xff0a2860;
 static const uint32_t seats[]={0xfff43c43,0xff2886f6,0xff00ae78,0xffffa700,
@@ -188,6 +190,9 @@ static void button(Surface s,int x,int y,int key)
     if (key==DPAD) {
         box(s,x-13,y-4,27,9,white);
         box(s,x-4,y-13,9,27,white);
+    } else if (s.style) {
+        static const int keys[]={14,13,12,0,15};
+        centered(s,x,y+9,26,pad_color(s.style,keys[key]),pad_label(s.style,keys[key]));
     } else if (key==SQUARE) {
         box(s,x-11,y-11,23,23,0xfff995dc);
         box(s,x-8,y-8,17,17,ink);
@@ -281,10 +286,10 @@ static void footer(Surface s,const OnlineView *v)
     }
     if (phase==NET_MY_STATS) {
         if (v->players[0].level) {
-            text(s,71,994,25,ice,"L1");
+            text(s,71,994,25,ice,PAD_HINT(s,"L1"));
             for (unsigned i=0;i<5;i++)
                 centered(s,200+i*182,994,24,v->profile.tab==i ? gold : white,profile_tabs[i]);
-            text(s,1018,994,25,ice,"R1");
+            text(s,1018,994,25,ice,PAD_HINT(s,"R1"));
             button(s,1170,985,CIRCLE); text(s,1211,995,29,white,"Back");
             return;
         }
@@ -329,7 +334,7 @@ static void footer(Surface s,const OnlineView *v)
         button(s,545,985,SQUARE); text(s,581,995,25,white,"Undo last");
         button(s,835,985,TRIANGLE);
         text(s,874,995,25,v->draft.rounds>=2 ? gold : ice,"Apply cup");
-        text(s,1048,995,24,ice,"R1  Slots");
+        text(s,1048,995,24,ice,PAD_HINT(s,"R1  Slots"));
         button(s,1240,985,CIRCLE); text(s,1278,995,25,white,"Back");
         return;
     }
@@ -371,11 +376,11 @@ static void footer(Surface s,const OnlineView *v)
         if (v->room && v->series.revision) {
             box(s,693,965,58,39,white);
             box(s,696,968,52,33,ink);
-            centered(s,722,993,23,white,"L1");
+            centered(s,722,993,23,white,PAD_HINT(s,"L1"));
             text(s,764,995,26,white,"Rules");
         }
         if (v->room && v->seat && v->seat<8) {
-            text(s,888,995,25,gold,v->lobby.ready&(1u<<v->seat) ? "R1  Unready" : "R1  Ready");
+            text(s,888,995,25,gold,v->lobby.ready&(1u<<v->seat) ? PAD_HINT(s,"R1  Unready") : PAD_HINT(s,"R1  Ready"));
         } else if (v->room && !v->seat && (v->count>=2 || v->series.rules.cpus)) {
             button(s,918,985,TRIANGLE);
             text(s,957,995,26,v->count<=8 && v->lobby.ready==(1u<<v->count)-1 ? gold : ice,"Start");
@@ -572,7 +577,7 @@ static void picker(Surface s,const OnlineView *v)
     else if (duplicate) snprintf(note,sizeof note,"Already driving. Pick a different partner.");
     else if (kart) snprintf(note,sizeof note,"%s team  /  Showing compatible karts",weight(team_weight(t)));
     else if (step) snprintf(note,sizeof note,"%s team  /  The heavier driver sets the kart class.",weight(team_weight(t)));
-    else snprintf(note,sizeof note,"Choose who starts at the wheel. Switch drivers with R1 during a race.");
+    else snprintf(note,sizeof note,"Choose who starts at the wheel. Switch drivers with %s during a race.",pad_label(s.style,s.switch_key));
     centered(s,720,889,25,unavailable || duplicate ? gold : ice,note);
 }
 
@@ -608,7 +613,7 @@ static void mode_picker(Surface s,const OnlineView *v)
         panel(s,x,204,i ? 320 : 292,64,navy);
         box(s,x+20,217,58,39,white);
         box(s,x+23,220,52,33,ink);
-        centered(s,x+49,245,23,white,i ? "R1" : "L1");
+        centered(s,x+49,245,23,white,i ? PAD_HINT(s,"R1") : PAD_HINT(s,"L1"));
         text(s,x+96,245,26,white,i ? "World rankings" : "Time Trials");
     }
     for (unsigned i=0;i<4;i++) {
@@ -704,7 +709,7 @@ static void friends_screen(Surface s,const OnlineView *v)
         panel(s,1074,191,282,87,gold);
         centered(s,1213,249,41,ink,line);
     }
-    text(s,78,335,24,ice,"L1   /   R1");
+    text(s,78,335,24,ice,PAD_HINT(s,"L1   /   R1"));
     for (unsigned i=0;i<FRIEND_TABS;i++) {
         int y=368+i*87,active=f->tab==i;
         panel(s,78,y,328,70,active ? gold : navy);
@@ -718,7 +723,7 @@ static void friends_screen(Surface s,const OnlineView *v)
         centered(s,915,510,37,white,v->error[0] ? "Friends unavailable" :
                  !f->ready ? "Checking players..." : empty[f->tab%FRIEND_TABS]);
         if (f->ready && f->tab==FRIENDS)
-            centered(s,915,577,27,ice,"Press Triangle to enter a friend's code.");
+            centered(s,915,577,27,ice,PAD_HINT(s,"Press Triangle to enter a friend's code."));
     } else if (f->dialog && v->cursor<f->count && v->cursor<8) {
         const Contact *c=&f->rows[v->cursor];
         unsigned choices[3],n=contact_actions(c,choices);
@@ -751,7 +756,7 @@ static void friends_screen(Surface s,const OnlineView *v)
         snprintf(line,sizeof line,"Page %u of %u",f->page+1,(f->total+7)/8);
         centered(s,911,849,22,ice,line);
     }
-    const char *tip=v->error[0] ? v->error : f->dialog ? "Choose a player action or press Circle to cancel." :
+    const char *tip=v->error[0] ? v->error : f->dialog ? PAD_HINT(s,"Choose a player action or press Circle to cancel.") :
         f->pending ? "Checking friends..." : !f->ok ? "Action unavailable. Check the friend code and try again." :
         f->notice && f->notice<8 ? notices[f->notice] :
         "Friends can see your activity and join private rooms you host.";
@@ -803,8 +808,8 @@ static void trial_board(Surface s,const OnlineView *v)
     if (!t->ready || !t->count) {
         centered(s,930,539,35,white,v->error[0] ? "Records unavailable" :
                  t->ready ? "No times posted yet" : "Loading records...");
-        centered(s,930,605,27,ice,v->error[0] ? "Press L1 to try again." :
-                 t->ready ? "Press Triangle to set the first time." : "");
+        centered(s,930,605,27,ice,v->error[0] ? PAD_HINT(s,"Press L1 to try again.") :
+                 t->ready ? PAD_HINT(s,"Press Triangle to set the first time.") : "");
     } else {
         text(s,550,319,23,ice,"Rank");
         text(s,674,319,23,ice,"Racer");
@@ -824,7 +829,7 @@ static void trial_board(Surface s,const OnlineView *v)
         snprintf(line,sizeof line,"Page %u of %u   /   Ghosts replay the fastest complete run",t->page+1,(t->total+7)/8);
         centered(s,948,845,23,ice,line);
     }
-    centered(s,720,894,24,ice,"L1   Refresh       /       R1   Total or best lap       /       Left and Right   Change page");
+    centered(s,720,894,24,ice,PAD_HINT(s,"L1   Refresh       /       R1   Total or best lap       /       Left and Right   Change page"));
 }
 
 static void trial_panel(Surface s,const OnlineView *v)
@@ -900,8 +905,8 @@ static void quick_match(Surface s,const OnlineView *v)
         int host=v->room==ROOM_CREATE;
         centered(s,422,639,35,white,host ? "Invite your friends" : "Play with friends");
         centered(s,422,705,27,ice,host ? "Share the code shown in your room." : "The room sets the mode automatically.");
-        centered(s,422,759,27,ice,v->create_gp ? "Press L1 in the room to pick a cup." :
-                 host ? "Press L1 in the room to change rules." : "The host starts each match.");
+        centered(s,422,759,27,ice,v->create_gp ? PAD_HINT(s,"Press L1 in the room to pick a cup.") :
+                 host ? PAD_HINT(s,"Press L1 in the room to change rules.") : "The host starts each match.");
     } else {
         centered(s,422,620,35,white,battle ? "4 random picks from 6 arenas" : "4 random picks from 16 courses");
         for (int i=0;i<(battle ? ARENA_COUNT : COURSE_COUNT);++i)
@@ -1203,10 +1208,10 @@ static void profile_page(Surface s,const OnlineView *v)
         centered(s,1107,634,35,white,titles[d->title%(AWARDS+1)]);
         snprintf(buf,sizeof buf,"Prestige %u    /    Level %u",d->prestige,v->players[0].level);
         centered(s,1107,729,27,ice,buf);
-        const char *tip=a->confirm ? "Cross again resets your level and XP. Keep achievements, career stats and ranking XP." :
+        const char *tip=a->confirm ? PAD_HINT(s,"Cross again resets your level and XP. Keep achievements, career stats and ranking XP.") :
             a->notice==1 ? "Style saved." : a->notice==2 ? "Prestige earned. Your next climb starts at level 1." :
-            a->row==3 ? "At level 100, press Cross to review the prestige reset." :
-            "Left and Right cycle unlocked choices. Cross saves your style.";
+            a->row==3 ? PAD_HINT(s,"At level 100, press Cross to review the prestige reset.") :
+            PAD_HINT(s,"Left and Right cycle unlocked choices. Cross saves your style.");
         centered(s,720,886,fit(tip,26,1340),a->confirm ? gold : ice,tip);
     } else if (a->tab==2) {
         for (unsigned i=1;i<=AWARDS;i++) {
@@ -1372,7 +1377,7 @@ static void cup_slots(Surface s,const OnlineView *v)
         text(s,840,328+33*i,25,white,line);
     }
     centered(s,720,890,26,m->overwrite ? gold : ice,
-             m->overwrite ? "Press Square again to replace this saved cup." :
+             m->overwrite ? PAD_HINT(s,"Press Square again to replace this saved cup.") :
              m->notice==1 ? "Cup saved for this PS5 user." : m->notice==2 ? "Could not save this cup." :
              m->notice==3 ? "Select at least two courses before saving." :
              "Load a route into the editor or save your current selection.");
@@ -1675,7 +1680,13 @@ static UiRect battle_scores(Surface s,const OnlineView *v)
 
 UiRect online_draw(const OnlineView *v,uint32_t *pixels,int stride)
 {
-    Surface s={pixels+LEFT,stride};
+    return online_draw_controls(v,pixels,stride,NULL);
+}
+
+UiRect online_draw_controls(const OnlineView *v,uint32_t *pixels,int stride,const Tuning *tuning)
+{
+    char hint[192];
+    Surface s={pixels+LEFT,stride,tuning ? tuning->glyphs : STYLE_PS,tuning ? tuning->pad[0].keys[4] : 11,hint};
     if (v->phase==NET_RACE && v->trial.course && v->trial.target) {
         const TrialView *t=&v->trial;
         char line[40];
@@ -1709,7 +1720,7 @@ UiRect online_draw(const OnlineView *v,uint32_t *pixels,int stride)
     if ((v->phase==NET_ERROR && v->retry) || (v->phase==NET_CONNECT && v->resuming)) {
         centered(s,720,478,50,white,"Reconnecting to your room...");
         centered(s,720,572,30,ice,"If a match is running, you'll rejoin at the next lobby.");
-        centered(s,720,639,25,ice,"Press Circle to stop trying.");
+        centered(s,720,639,25,ice,PAD_HINT(s,"Press Circle to stop trying."));
     }
     else if (v->phase==NET_ERROR) message(s,v);
     else if (v->phase==NET_MODE) mode_picker(s,v);
@@ -1737,7 +1748,7 @@ UiRect online_draw(const OnlineView *v,uint32_t *pixels,int stride)
             else status(s,v,size);
         }
         const char *tip="Finish for 25 XP. Win for 25 more.";
-        if (v->phase==NET_CONNECT && v->queue_position) tip="Press Circle to leave the queue.";
+        if (v->phase==NET_CONNECT && v->queue_position) tip=PAD_HINT(s,"Press Circle to leave the queue.");
         if (v->phase==NET_SELECT) tip="Finishes show your racer name on rankings. Game data, race activity and online IDs are checked for review.";
         if (v->phase==NET_LOAD) tip="Hold the touchpad during the match to leave.";
         if (v->phase==NET_VOTE) tip=v->count<2 ? "Waiting for racers. You can vote now." :
@@ -1758,8 +1769,8 @@ UiRect online_draw(const OnlineView *v,uint32_t *pixels,int stride)
             cpu_label(r,cpu,sizeof cpu);
             if (!battle_mode(v->mode))
                 snprintf(race,sizeof race,"%s   /   %s   /   ",engines[r->engine%4],items[r->items%4]);
-            snprintf(rules,sizeof rules,"%sCPU   %s   /   Round %u of %u   /   L2  Team   /   %s",race,cpu,
-                     v->series.round,r->rounds,v->seat ? "Guest" :
+            snprintf(rules,sizeof rules,"%sCPU   %s   /   Round %u of %u   /   %s  Team   /   %s",race,cpu,
+                     v->series.round,r->rounds,pad_label(s.style,8),v->seat ? "Guest" :
                      v->count>1 ? (v->count<=8 && v->lobby.ready==(1u<<v->count)-1 ? "All ready" : "Waiting for ready") :
                      r->cpus ? "Practice only" : "Waiting for a friend");
             tip=rules;
@@ -1768,7 +1779,7 @@ UiRect online_draw(const OnlineView *v,uint32_t *pixels,int stride)
                 tip=v->seat ? "Only the host can change these settings." :
                     battle_mode(v->draft.mode) && v->count>4 ? "Battle Mode supports up to four players." :
                     v->series.round>1 ? "Changing the rules restarts the series and clears the standings." :
-                    v->draft.cup==CUP_CUSTOM ? "Press Cross to build your custom cup in race order." :
+                    v->draft.cup==CUP_CUSTOM ? PAD_HINT(s,"Press Cross to build your custom cup in race order.") :
                     v->draft.cup && v->rule_cursor==4 ? "Choose a cup or select Custom Cup to pick your own courses." :
                     v->rule_cursor==0 ? "Changing modes resets votes. Select Grand Prix to race for points." :
                     v->rule_cursor==3 ? "Friends take priority. Solo practice with CPUs earns no XP or stats." :
@@ -1779,12 +1790,12 @@ UiRect online_draw(const OnlineView *v,uint32_t *pixels,int stride)
         if (v->phase==NET_VOTE && v->focus)
             tip=v->menu.control ? "Host controls apply to this private room." :
                 v->show_stats ? "Completed online matches only. Mileage is estimated. Up and Down switch players." :
-                               "Press Cross to view this player's online record.";
+                               PAD_HINT(s,"Press Cross to view this player's online record.");
         if (v->phase==NET_RESULTS) tip="Every 100 XP earns a level, up to level 100.";
         char next[96];
         if (v->phase==NET_RESULTS && !v->room) {
-            snprintf(next,sizeof next,"Next %s vote in %u s. Stay to play again or press Circle to leave.",
-                     battle_mode(v->mode) ? "arena" : "course",v->seconds);
+            snprintf(next,sizeof next,"Next %s vote in %u s. Stay to play again or press %s to leave.",
+                     battle_mode(v->mode) ? "arena" : "course",v->seconds,pad_label(s.style,13));
             tip=next;
         }
         if (v->phase==NET_RESULTS && v->room) {

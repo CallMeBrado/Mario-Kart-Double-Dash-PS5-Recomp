@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "pads.h"
 #include "runtime.h"
+#include "tuning_runtime.h"
+#include "prompts.h"
 
 namespace {
 // GM4E01 JUTGamePad::read builds the menu's held, pressed and repeat
@@ -14,10 +16,25 @@ MenuRead *reading;
 }
 
 extern "C" {
+// Observe GM4E01 PADControlMotor before its four-port hardware filter.
+// Keep the original call, including all of its SI side effects.
+void __real_fn_800EDC30(CPU *);
+void __wrap_fn_800EDC30(CPU *c) {
+    tuning::motor(c->r[3],c->r[4]);
+    __real_fn_800EDC30(c);
+}
+
 void __real_fn_8001DD10(CPU *);
 void __real_fn_800EFF3C(CPU *);
 
 void __wrap_fn_8001DD10(CPU *c) {
+    // Only the guest thread edits guest memory while the game is running.
+    static unsigned previous_style;
+    const unsigned style=tuning::glyphs.load(std::memory_order_relaxed);
+    if (style!=previous_style) {
+        prompts::patch_messages(mem_ptr(prompts::message_base));
+        previous_style=style;
+    }
     MenuRead sample{};
     auto previous=reading;
     reading=&sample;

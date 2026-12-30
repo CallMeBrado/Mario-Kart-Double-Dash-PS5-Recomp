@@ -85,6 +85,11 @@ before distributing the new client.
 - **Default controls** use Cross to accelerate, Circle to brake, L2 or R2
   to drift and R1 to switch drivers. Race prompts and the pause diagram
   follow your [custom bindings](docs/controls.md).
+- **Development build** — Open **Port settings → Controls** to choose
+  Classic, Modern (R2 to accelerate and L2 to brake) or a custom layout
+  for each player. The [controller guide](docs/controls.md#controller-layouts-and-vibration)
+  covers the interactive diagram, vibration test and PlayStation, Xbox
+  and GameCube prompts. PS5 hardware testing is pending.
 
 ## Saves, updates and privacy
 

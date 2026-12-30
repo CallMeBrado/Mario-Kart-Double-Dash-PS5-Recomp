@@ -4,13 +4,26 @@
 #include <cstdint>
 
 namespace tuning {
-inline std::atomic<uint64_t> bindings{};
+inline std::atomic<uint64_t> bindings[4]{};
+inline std::atomic<unsigned> guide_player{},local_players{},glyphs{};
+// Low byte holds the current motor state. The high byte latches starts
+// shorter than a display interval (e.g. two guest ticks per 30 Hz frame).
+inline std::atomic<unsigned> motors{};
+inline void motor(unsigned port,unsigned command) {
+    if (port>=8) return;
+    if (command==1) motors.fetch_or(0x101u<<port,std::memory_order_relaxed);
+    else motors.fetch_and(~(1u<<port),std::memory_order_relaxed);
+}
+inline unsigned read_motors() {
+    unsigned state=motors.fetch_and(255u,std::memory_order_relaxed);
+    return (state|(state>>8))&255u;
+}
 inline std::atomic<unsigned> sound{0x646464},camera{0x6464},hud{0x323264};
 inline std::atomic<bool> driving{};
 inline std::atomic<bool> pause_guide{};
-inline uint64_t current_bindings() {
+inline uint64_t current_bindings(unsigned port=0) {
     return driving.load(std::memory_order_relaxed) || pause_guide.load(std::memory_order_relaxed)
-           ? bindings.load(std::memory_order_relaxed) : 0;
+           ? bindings[port].load(std::memory_order_relaxed) : 0;
 }
 
 inline unsigned channel(unsigned format,unsigned base,bool loop) {

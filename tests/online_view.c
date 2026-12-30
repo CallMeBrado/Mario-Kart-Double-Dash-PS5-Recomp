@@ -332,6 +332,17 @@ int main(int argc,char **argv)
         for (int x=1295;x<1343;++x) triangle+=row[x]==0xff48f5bb;
     }
     assert(pad>300 && triangle>100);
+    Tuning tuning={0};
+    pad_defaults(&tuning.pad[0]);
+    for (int style=STYLE_XBOX;style<=STYLE_GC;style++) {
+        tuning.glyphs=style;
+        UiRect themed=online_draw_controls(&view,pixels+STRIDE,STRIDE,&tuning);
+        assert(themed.x==hint.x && themed.w==hint.w);
+        unsigned bright=0;
+        for (int y=hint.y;y<hint.y+hint.h;y++) for (int x=1295;x<1343;x++)
+            bright+=pixels[(y+1)*STRIDE+x]==pad_color(style,12);
+        assert(bright>30);
+    }
     OnlineView queued={.phase=NET_CONNECT,.mode=MODE_VS,.waiting_track=16,
                        .waiting_players=2,.queue_position=1};
     draw(&queued,out,"queued");

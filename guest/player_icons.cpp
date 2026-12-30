@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "player_icons.h"
 #include "prompts.h"
+#include "tuning_runtime.h"
 #include "gx/render.h"
 #include <algorithm>
+#include <unordered_map>
 #include <utility>
 
 namespace player_icons {
@@ -67,19 +69,36 @@ bool reserved(const gx::TexData &t) {
            t.hash==0x7f4deb11bc1383ceULL; // pause guide line texture
 }
 
+extern "C" const unsigned char *guest_controller_art() { return rgb; }
+
 void apply(gx::Batch &batch, int height) {
     prompts::apply(batch,height);
+    static std::unordered_map<uint32_t,bool> icons;
+    static int previous;
+    int style=tuning::glyphs.load(std::memory_order_relaxed);
+    auto draw=[&](uint32_t id,bool diagram) {
+        auto icon=std::make_shared<gx::TexData>();
+        icon->id=id;
+        icon->hash=diagram ? 0xa3b625e5d8f95423ULL : controller;
+        fill(*icon,height,diagram);
+        prompts::label_controller(*icon,style);
+        return icon;
+    };
+    std::unordered_map<uint32_t,bool> pending;
+    if (style!=previous) pending=icons;
     for (auto &tex:batch.new_textures) {
+        pending.erase(tex->id);
+        icons.erase(tex->id);
         const bool diagram=prompts::is_diagram(*tex);
         if (!diagram && (tex->width!=80 || tex->height!=56 || tex->hash!=controller ||
                          !player_menu(batch,tex->id))) continue;
         // The guest's cached TexData is immutable. Retain the binding
         // and lifetime, including across frames coalesced by the receiver.
-        auto icon=std::make_shared<gx::TexData>();
-        icon->id=tex->id;
-        icon->hash=tex->hash;
-        fill(*icon,height,diagram);
-        tex=std::move(icon);
+        icons[tex->id]=diagram;
+        tex=draw(tex->id,diagram);
     }
+    for (auto id:batch.dead_textures) { icons.erase(id); pending.erase(id); }
+    for (auto &[id,diagram]:pending) batch.new_textures.push_back(draw(id,diagram));
+    previous=style;
 }
 }

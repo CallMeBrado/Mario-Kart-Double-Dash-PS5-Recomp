@@ -20,7 +20,9 @@ typedef struct {
     int anisotropy, interpolation, volume, dead_zone, sensitivity;
     int max_anisotropy, stick_x, stick_y, gpu;
     Tuning tune;
-    int binding,listen,pause_guide;
+    int player, binding, editing, listen, pause_guide;
+    uint64_t test_until;
+    const unsigned char *controller_art;
     int notifications;
     char notice[128];          /* shown while not empty */
     const ReportUpdate *update; /* NULL until the app has one */
@@ -56,6 +58,7 @@ enum { RESOLUTION_CHOICES = 4, RECOMMENDED_HEIGHT = 1440 };
 int ui_choose_resolution(Ui *ui, uint32_t buttons, uint64_t now_us);
 /* Poll with raw DualSense bits. A nonzero return consumes the pad for this tick. */
 int ui_input(Ui *ui, uint32_t buttons, uint64_t now_us);
+int ui_pad_input(Ui *ui, const AppPad pads[4], uint32_t buttons, uint64_t now_us);
 
 /* The GL path uploads exactly the opaque panels drawn into the BGRA canvas. */
 typedef struct { int x, y, w, h; } UiRect;

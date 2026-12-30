@@ -4,6 +4,7 @@
 #include "reports.h"
 #include "setup.h"
 #include "ui.h"
+#include "rumble.h"
 #ifdef MKDD_OPENGL
 #include "gl_display.h"
 #endif
@@ -419,7 +420,7 @@ static void save_frame(const uint32_t *pixels,int stride,const char *name) {
                     for (unsigned i=0;i<8;i++) if (!(mask&(1u<<i))) visible[i].depth=0;
                     nameplates_draw(view,visible,capture,1920,app.stats.active_widescreen,0);
                 }
-                online_draw(view,capture,1920);
+                online_draw_controls(view,capture,1920,&app.ui.tune);
             }
             pixels=capture;
             stride=1920;
@@ -495,7 +496,7 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
                 setup_start_pack(app.data);
                 setup_poll(&state);
             }
-            setup_draw(dst, stride, &state);
+            setup_draw(dst,stride,&state,app.ui.tune.glyphs);
             return;
         }
         setup_stop();
@@ -512,7 +513,7 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
                 setup_start(app.data);
                 setup_poll(&state);
             }
-            setup_draw(dst,stride,&state);
+            setup_draw(dst,stride,&state,app.ui.tune.glyphs);
             return;
         }
         setup_stop();
@@ -530,7 +531,7 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
         if (!app.choosing) app.ui.wait_release=1;
         app.choosing=ui_choose_resolution(&app.ui,held,now)!=0;
         if (app.choosing) {
-            resolution_draw(dst,stride,app.ui.choice);
+            resolution_draw(dst,stride,app.ui.choice,app.ui.tune.glyphs);
             return;
         }
         app.stats.active_height=app.ui.render_height;
@@ -560,7 +561,7 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
     if (consume || online->phase==NET_RACE) app.ui.previous=buttons;
     else
 #endif
-        consume=ui_input(&app.ui,buttons,now);
+        consume=ui_pad_input(&app.ui,pads,buttons,now);
     if (app.ui.upload_pack) {
         cancel_images();
         app.ui.upload_pack = 0;
@@ -579,6 +580,7 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
         record("No registered launch profile");
     }
     if (app.stage==LOADING && !app.booted) {
+        app.ui.controller_art=guest_controller_art();
         live_options(); // Respect a saved mute from the first audio block.
         if (app.test_start) app.test_time=now;
         record("Starting game");
@@ -604,12 +606,15 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
         AppPad input[4];
         memcpy(input,pads,sizeof input);
         if (!buttons) app.blocked=false;
-        if (consume || app.blocked) input[0]=(AppPad){0,128,128,128,128,0,0,pads[0].connected};
+        int capture=consume || app.blocked;
+        if (app.ui.editing) capture|=1<<app.ui.player;
+        for (int i=0;i<4;i++) if (capture&(1<<i))
+            input[i]=(AppPad){0,128,128,128,128,0,0,pads[i].connected};
         const AppPad *frame_input = input;
         // The worker takes over as soon as the one-shot intro ends.
         bool intro=app.menu.active && menu_intro(input,now,consume || app.blocked);
 #ifdef __PROSPERO__
-        if (!intro && ps5_capture_pad(consume || app.blocked)) frame_input=NULL;
+        if (!intro && ps5_capture_pad(capture)) frame_input=NULL;
 #else
         (void)intro;
 #endif
@@ -699,7 +704,7 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
     UiPanels panels=ui_draw(&app.ui,dst,stride,&app.stats);
 #ifdef MKDD_GUEST
     if (online->phase!=NET_OFF && !app.ui.open) {
-        UiRect net=online_draw(online,dst,stride);
+        UiRect net=online_draw_controls(online,dst,stride,&app.ui.tune);
         if (net.w && panels.count<5) panels.rects[panels.count++]=net;
     }
 #endif
@@ -714,6 +719,23 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
 #endif
 #ifdef MKDD_GUEST
     boot_progress(dst,stride,now,vi,gx);
+#endif
+}
+
+void app_rumble(uint64_t now,uint8_t levels[4]) {
+    memset(levels,0,4);
+#ifdef MKDD_GUEST
+    if (app.stage!=RUNNING || !app.booted) return;
+    unsigned motors=guest_motor_mask();
+    if (app.pack_setup || app.menu.active) return;
+    const OnlineView *v=online_view();
+    const int online=v->phase==NET_RACE;
+    if (app.ui.open) {
+        motors=now<app.ui.test_until ? 1u<<app.ui.player : 0;
+    } else if (v->phase!=NET_OFF && !online) return;
+    rumble_levels(&app.ui.tune,motors,app.stats.pad_mask,online,v->seat,levels);
+#else
+    (void)now;
 #endif
 }
 

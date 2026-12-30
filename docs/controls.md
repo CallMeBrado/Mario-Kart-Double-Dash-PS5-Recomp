@@ -27,15 +27,49 @@ the dead zone if its position wanders outside either band. Lower sensitivity
 for finer adjustments near the center. Full steering travel stays available.
 These settings apply to all local controllers.
 
-**Controls** lets you choose a race action and press Cross on Assigned button.
-Press the new button or cancel with the touchpad. Occupied buttons swap
-assignments. Default layout restores the original buttons, stick tuning
-and trigger threshold. You can also swap sticks, adjust the right stick
-dead zone and change the trigger activation threshold. The port and online
-menus retain their navigation controls. Race prompts, the pause diagram
-and its guide lines follow the active assignments, including swapped
-sticks. With custom controls a legend below the pause menu shows the
-actual pause, select, up and down buttons.
+### Controller layouts and vibration
+
+In **Controls**, choose **Player** first. Each local slot (P1–P4) remembers
+its layout, custom bindings, stick swap, right-stick dead zone, trigger
+threshold and vibration strength. Earlier shared bindings carry over to
+all four slots. These preferences follow the slot when controllers change.
+
+| Race action | Classic (default) | Modern |
+| --- | --- | --- |
+| Accelerate | Cross | R2 |
+| Brake / reverse | Circle | L2 |
+| Drift / left side attack | L2 | L1 |
+| Drift / right side attack | R2 | Cross |
+| Switch drivers | R1 | R1 |
+| Use item | Square or Triangle | Square or Triangle |
+| Pause | Options | Options |
+
+**Modern** activates the triggers at 64/255 travel. **Classic** uses
+234/255. Adjust **Trigger threshold** to change how far you need to press.
+Acceleration and braking still use the game's digital inputs.
+
+1. Choose **Button mapping**. Move up or down to highlight an action and
+   see its button on the diagram.
+2. Press Cross and then the new button on P1 or the selected controller.
+   Press the touchpad to cancel. Occupied buttons swap automatically.
+3. Editing a binding saves a **Custom** layout. You can switch between
+   Classic, Modern and Custom without losing that map. Square restores
+   one action to its Classic button. Circle returns to Controls.
+
+**Vibration** starts at 70%. Select 0% to turn it off. **Test rumble**
+sends a 350 ms pulse to the selected controller. Online races route only
+the local seat's vibration to P1. **Restore player** resets that slot,
+including its saved Custom layout.
+
+**Button style** changes the shared prompts to PlayStation, Xbox or
+GameCube. Physical positions stay the same. For example, Cross is shown
+as A and Circle as B in both alternate styles. The PS5 touchpad shortcut
+still requires touchpad input. A controller adapter must provide the
+appropriate inputs and vibration support. Changing the style does not
+pair a controller.
+
+Port and online menus keep their navigation controls. Shared race prompts
+use P1's mapping. The pause guide and its legend show assigned buttons.
 
 **Audio** adjusts music, engine loops and other sounds before master
 volume. **View** changes the driving camera's field of view and distance
@@ -71,9 +105,9 @@ of them. Settings persist across updates.
 **Notifications** shows [messages from the maintainer](reports.md#notifications-and-updates)
 outside online play and defaults to On. **Updates** shows new versions and
 what changed. Both need **Send anonymous logs**.
-The menu consumes player one's input while open. The game continues to run
-and players two through four retain control. Press Options first to pause
-an offline race.
+The menu consumes player one's input while open. Editing a controller's
+mapping also captures that controller. The game continues to run. Pause
+an offline race first if needed.
 
 | Debug field | Reading |
 | --- | --- |
@@ -137,7 +171,7 @@ voting automatically. Circle leaves the room or dismisses public results.
 During an online match, holding the touchpad for one
 second leaves the match and forfeits its XP.
 
-The title screen, menus, records, pause guides and written button instructions use DualSense prompts. Press **Options** to start. The circled **L** in the pause guide means move the left stick to steer.
+The examples below use the Classic layout and PlayStation symbols. Press **Options** to start. The circled **L** in the pause guide means move the left stick to steer.
 
 Press **R1** to switch drivers. In shared-kart play, both players press **R1** together. Hold **L2** or **R2** while turning to drift. The rear player uses those triggers for side attacks. Press **L2 + R2** together for Random on selection screens.
 

@@ -27,7 +27,7 @@ enum { CAP, RESOLUTION, WIDESCREEN, ANTI_ALIASING, SHARPNESS, TEXTURES, COUNTER,
        NOTIFICATIONS, UPDATES, UPLOAD,
        ANISOTROPY, INTERPOLATION, BRIGHTNESS, CONTRAST, SATURATION, VOLUME, DEAD_ZONE, RESPONSE,
        PRESET, MUSIC, ENGINE, EFFECTS, FOV, DISTANCE, HUD_SCALE, HUD_X, HUD_Y,
-       ACTION, ASSIGN, SWAP, RIGHT_DEAD, TRIGGER, RESTORE, CLOSE_MENU };
+       PLAYER, LAYOUT, ASSIGN, GLYPHS, VIBRATION, TEST_PAD, SWAP, RIGHT_DEAD, TRIGGER, RESTORE, CLOSE_MENU };
 enum { GRAPHICS, PICTURE, GAMEPLAY, AUDIO, VIEW, CONTROLS, SYSTEM };
 static const int graphics_rows[] = {CAP, RESOLUTION, WIDESCREEN, ANTI_ALIASING, SHARPNESS, TEXTURES, CLOSE_MENU};
 static const int picture_rows[] = {ANISOTROPY, INTERPOLATION, BRIGHTNESS, CONTRAST, SATURATION, PRESET, CLOSE_MENU};
@@ -35,13 +35,13 @@ static const int gameplay_rows[] = {VOLUME, DEAD_ZONE, RESPONSE, CLOSE_MENU};
 static const int system_rows[] = {COUNTER, DEBUG_INFO, LOGS, NOTIFICATIONS, UPLOAD, UPDATES, CLOSE_MENU};
 static const int audio_rows[] = {VOLUME,MUSIC,ENGINE,EFFECTS,CLOSE_MENU};
 static const int view_rows[] = {FOV,DISTANCE,HUD_SCALE,HUD_X,HUD_Y,CLOSE_MENU};
-static const int control_rows[] = {ACTION,ASSIGN,SWAP,RIGHT_DEAD,TRIGGER,RESTORE,CLOSE_MENU};
+static const int control_rows[] = {PLAYER,LAYOUT,ASSIGN,GLYPHS,VIBRATION,TEST_PAD,SWAP,RIGHT_DEAD,TRIGGER,RESTORE,CLOSE_MENU};
 static const int *const rows[] = {graphics_rows,picture_rows,gameplay_rows,audio_rows,view_rows,control_rows,system_rows};
 static const char *const tabs[] = {"Graphics","Picture","Play","Audio","View","Controls","System"};
-static const char *const actions[BIND_COUNT]={"Accelerate","Brake","Item (Square)","Item (Triangle)","Switch drivers",
-    "Left drift","Right drift","Pause","D-pad up","D-pad right","D-pad down","D-pad left"};
-static const char *const physical[]={"","L3","R3","Options","Up","Right","Down","Left","L2","R2",
-                                    "L1","R1","Triangle","Circle","Cross","Square"};
+static const char *const actions[BIND_COUNT]={"Accelerate","Brake / Reverse","Use item","Alternate item","Switch drivers",
+    "Left drift / Attack","Right drift / Attack","Pause","D-pad up","D-pad right","D-pad down","D-pad left"};
+static const char *const layouts[]={"Classic","Modern","Custom"};
+static const char *const styles[]={"PlayStation","Xbox","GameCube"};
 static const char *const bindings[BIND_COUNT]={"bind_gas","bind_brake","bind_item","bind_alt_item","bind_switch",
     "bind_drift_left","bind_drift_right","bind_pause","bind_up","bind_right","bind_down","bind_left"};
 static const int factors[] = {1,2,4,8,16};
@@ -60,17 +60,54 @@ static int find_value(const int *values, int count, int n)
     return -1;
 }
 
+static int valid_map(const unsigned char *keys)
+{
+    unsigned used=0;
+    for (int i=0;i<BIND_COUNT;i++) {
+        if (!keys[i] || keys[i]>15 || (used&(1u<<keys[i]))) return 0;
+        used|=1u<<keys[i];
+    }
+    return 1;
+}
+
+/* Separate pad records keep legacy bind_* settings readable on upgrade.
+ * Decode into a temporary so a truncated record cannot strand a player. */
+static void read_controller(Tuning *t, unsigned *loaded, const char *line)
+{
+    int slot;
+    PadConfig p={0};
+    unsigned char *k=p.custom;
+    char extra,encoded[13];
+    if (sscanf(line," controller_%1d = %4d %4d %4d %4d %4d %4d %12[123456789abcdef] %c",
+               &slot,&p.layout,&p.swap_sticks,&p.right_dead,&p.trigger,&p.custom_trigger,&p.rumble,
+               encoded,&extra)!=8 || strlen(encoded)!=BIND_COUNT) return;
+    if (slot<1 || slot>4 || (unsigned)p.layout>LAYOUT_CUSTOM || (unsigned)p.swap_sticks>1 ||
+        (unsigned)p.right_dead>32 || p.trigger<10 || p.trigger>255 ||
+        p.custom_trigger<10 || p.custom_trigger>255 || (unsigned)p.rumble>100) return;
+    const char *hex="0123456789abcdef";
+    for (int i=0;i<BIND_COUNT;i++) k[i]=(unsigned char)(strchr(hex,encoded[i])-hex);
+    if (!valid_map(k)) return;
+    int trigger=p.trigger;
+    pad_layout(&p,p.layout);
+    p.trigger=trigger;
+    t->pad[slot-1]=p;
+    *loaded|=1u<<(slot-1);
+}
+
 void ui_init(Ui *ui, const char *ini_path)
 {
     *ui = (Ui){.ini_path = ini_path, .show_fps = 1, .target_fps = 60, .render_height = 448,
                .widescreen = 1, .anonymous_logs = 1, .notifications = 1, .hd_textures = 1,
                .picture = {100,100,100}, .anisotropy = 1, .max_anisotropy = 1, .interpolation = 1,
                .volume = 100, .dead_zone = 15, .sensitivity = 100,
-               .tune={.right_dead=15,.trigger=234,.music=100,.engine=100,.effects=100,
+               .tune={.music=100,.engine=100,.effects=100,
                       .fov=100,.distance=100,.hud_scale=100,.hud_x=50,.hud_y=50},
                .choose_resolution = 1, .choice = 1};
     Tuning *t=&ui->tune;
-    memcpy(t->keys,default_keys,BIND_COUNT);
+    PadConfig legacy;
+    pad_defaults(&legacy);
+    unsigned loaded=0;
+    for (int i=0;i<PAD_COUNT;i++) t->pad[i]=legacy;
     if (!ini_path) return;
     FILE *file = fopen(ini_path, "r");
     if (!file) return;
@@ -86,6 +123,7 @@ void ui_init(Ui *ui, const char *ini_path)
             do { ch = fgetc(file); } while (ch != '\n' && ch != EOF);
             continue;
         }
+        read_controller(t,&loaded,line);
         char key[40], digits[5], trailing;
         if (sscanf(line, " %39[a-z_] = %4[0-9] %c", key, digits, &trailing) != 2) continue;
         int n = 0;
@@ -104,15 +142,16 @@ void ui_init(Ui *ui, const char *ini_path)
         if (!strcmp(key,"music") && n<=100) t->music=n;
         if (!strcmp(key,"engine") && n<=100) t->engine=n;
         if (!strcmp(key,"effects") && n<=100) t->effects=n;
-        if (!strcmp(key,"right_dead") && n<=32) t->right_dead=n;
-        if (!strcmp(key,"trigger") && n>=10 && n<=255) t->trigger=n;
-        if (!strcmp(key,"swap_sticks") && n<=1) t->swap_sticks=n;
+        if (!strcmp(key,"button_style") && n<=STYLE_GC) t->glyphs=n;
+        if (!strcmp(key,"right_dead") && n<=32) legacy.right_dead=n;
+        if (!strcmp(key,"trigger") && n>=10 && n<=255) legacy.trigger=n;
+        if (!strcmp(key,"swap_sticks") && n<=1) legacy.swap_sticks=n;
         if (!strcmp(key,"camera_fov") && n>=80 && n<=125) t->fov=n;
         if (!strcmp(key,"camera_distance") && n>=75 && n<=135) t->distance=n;
         if (!strcmp(key,"hud_scale") && n>=70 && n<=110) t->hud_scale=n;
         if (!strcmp(key,"hud_x") && n<=100) t->hud_x=n;
         if (!strcmp(key,"hud_y") && n<=100) t->hud_y=n;
-        if (n>=1 && n<=15) for (int i=0;i<BIND_COUNT;i++) if (!strcmp(key,bindings[i])) t->keys[i]=n;
+        if (n>=1 && n<=15) for (int i=0;i<BIND_COUNT;i++) if (!strcmp(key,bindings[i])) legacy.keys[i]=n;
         if (n>=50 && n<=150) {
             if (!strcmp(key,"brightness")) ui->picture.brightness=n;
             if (!strcmp(key,"contrast")) ui->picture.contrast=n;
@@ -132,11 +171,11 @@ void ui_init(Ui *ui, const char *ini_path)
     fclose(file);
     /* Earlier versions started at 448p without asking. */
     ui->choose_resolution = !chosen && ui->render_height == 448;
-    unsigned used=0;
-    for (int i=0;i<BIND_COUNT;i++) {
-        if (used&(1u<<t->keys[i])) {memcpy(t->keys,default_keys,BIND_COUNT); break;}
-        used|=1u<<t->keys[i];
-    }
+    if (!valid_map(legacy.keys)) memcpy(legacy.keys,default_keys,BIND_COUNT);
+    if (memcmp(legacy.keys,default_keys,BIND_COUNT)) legacy.layout=LAYOUT_CUSTOM;
+    memcpy(legacy.custom,legacy.keys,BIND_COUNT);
+    legacy.custom_trigger=legacy.trigger;
+    for (int i=0;i<PAD_COUNT;i++) if (!(loaded&(1u<<i))) t->pad[i]=legacy;
 }
 
 static int save_settings(const Ui *ui)
@@ -165,9 +204,17 @@ static int save_settings(const Ui *ui)
     const Tuning *t=&ui->tune;
     if (fprintf(file,"music = %d\nengine = %d\neffects = %d\nright_dead = %d\ntrigger = %d\nswap_sticks = %d\n"
                      "camera_fov = %d\ncamera_distance = %d\nhud_scale = %d\nhud_x = %d\nhud_y = %d\n",
-                     t->music,t->engine,t->effects,t->right_dead,t->trigger,t->swap_sticks,
+                     t->music,t->engine,t->effects,t->pad[0].right_dead,t->pad[0].trigger,t->pad[0].swap_sticks,
                      t->fov,t->distance,t->hud_scale,t->hud_x,t->hud_y)<0) written=-1;
-    for (int i=0;i<BIND_COUNT;i++) if (fprintf(file,"%s = %u\n",bindings[i],t->keys[i])<0) written=-1;
+    for (int i=0;i<BIND_COUNT;i++) if (fprintf(file,"%s = %u\n",bindings[i],t->pad[0].keys[i])<0) written=-1;
+    if (fprintf(file,"button_style = %d\n",t->glyphs)<0) written=-1;
+    for (int i=0;i<PAD_COUNT;i++) {
+        const PadConfig *p=&t->pad[i];
+        char map[BIND_COUNT+1]={0};
+        for (int j=0;j<BIND_COUNT;j++) map[j]="0123456789abcdef"[p->custom[j]];
+        if (fprintf(file,"controller_%d = %d %d %d %d %d %d %s\n",i+1,p->layout,p->swap_sticks,
+                    p->right_dead,p->trigger,p->custom_trigger,p->rumble,map)<0) written=-1;
+    }
     int ok = fclose(file) == 0 && written >= 0;
 #if defined(_WIN32)
     if (ok) ok = MoveFileExA(temp, ui->ini_path, MOVEFILE_REPLACE_EXISTING) != 0;
@@ -235,6 +282,7 @@ static void change(Ui *ui, int row, int step)
     // reporting consent, texture uploads or the selected display mode.
     if (!step && (row<ANISOTROPY || (row>RESPONSE && row<MUSIC))) return;
     Tuning *t=&ui->tune;
+    PadConfig *pad=&t->pad[ui->player];
     switch (row) {
     case PRESET: {
         int quality=preset(ui)==1 || (!preset(ui) && step<0);
@@ -253,10 +301,16 @@ static void change(Ui *ui, int row, int step)
     case HUD_SCALE: t->hud_scale=adjust(t->hud_scale,5*step,70,110,100); break;
     case HUD_X: t->hud_x=adjust(t->hud_x,2*step,0,100,50); break;
     case HUD_Y: t->hud_y=adjust(t->hud_y,2*step,0,100,50); break;
-    case ACTION: ui->binding=(ui->binding+BIND_COUNT+step)%BIND_COUNT; return;
-    case SWAP: t->swap_sticks=step ? !t->swap_sticks : 0; break;
-    case RIGHT_DEAD: t->right_dead=adjust(t->right_dead,step,0,32,15); break;
-    case TRIGGER: t->trigger=adjust(t->trigger,5*step,10,255,234); break;
+    case PLAYER: ui->player=(ui->player+PAD_COUNT+step)%PAD_COUNT; return;
+    case LAYOUT: pad_layout(pad,step ? (pad->layout+3+step)%3 : LAYOUT_CLASSIC); break;
+    case GLYPHS: t->glyphs=step ? (t->glyphs+3+step)%3 : STYLE_PS; break;
+    case VIBRATION: pad->rumble=adjust(pad->rumble,5*step,0,100,DEFAULT_RUMBLE); break;
+    case SWAP: pad->swap_sticks=step ? !pad->swap_sticks : 0; break;
+    case RIGHT_DEAD: pad->right_dead=adjust(pad->right_dead,step,0,32,15); break;
+    case TRIGGER:
+        pad->trigger=adjust(pad->trigger,5*step,10,255,pad->layout==LAYOUT_MODERN ? MODERN_TRIGGER : CLASSIC_TRIGGER);
+        if (pad->layout==LAYOUT_CUSTOM) pad->custom_trigger=pad->trigger;
+        break;
     case CAP: ui->target_fps = cycle(ui->target_fps, step, rates, COUNT(rates)); break;
     case RESOLUTION: ui->render_height = cycle(ui->render_height, step, heights, COUNT(heights)); break;
     case WIDESCREEN: ui->widescreen = !ui->widescreen; break;
@@ -346,6 +400,7 @@ int ui_input(Ui *ui, uint32_t buttons, uint64_t now_us)
 {
     uint32_t pressed = buttons & ~ui->previous;
     ui->previous = buttons;
+    if (ui->test_until && (now_us>=ui->test_until || pressed)) ui->test_until=0;
     if (ui->wait_release) {
         if (buttons) return 1;
         ui->wait_release = 0;
@@ -353,9 +408,7 @@ int ui_input(Ui *ui, uint32_t buttons, uint64_t now_us)
     if (ui->listen) {
         if (pressed&PAD_TOUCH) ui->listen=0;
         else for (int key=1;key<=15;key++) if (pressed&(1u<<key)) {
-            unsigned char *map=ui->tune.keys;
-            for (int i=0;i<BIND_COUNT;i++) if (map[i]==key) map[i]=map[ui->binding];
-            map[ui->binding]=key;
+            pad_rebind(&ui->tune.pad[ui->player],ui->binding,key);
             ui->listen=0;
             ui->wait_release=1;
             ui->save_failed=!save_settings(ui);
@@ -389,6 +442,21 @@ int ui_input(Ui *ui, uint32_t buttons, uint64_t now_us)
         }
         return 1;
     }
+    if (ui->editing) {
+        if (pressed&(PAD_TOUCH|PAD_CIRCLE)) ui->editing=0;
+        else if (pressed&PAD_CROSS) ui->listen=ui->wait_release=1;
+        else if (pressed&PAD_SQUARE) {
+            pad_rebind(&ui->tune.pad[ui->player],ui->binding,default_keys[ui->binding]);
+            ui->save_failed=!save_settings(ui);
+        } else if (buttons&(PAD_UP|PAD_DOWN)) {
+            int fresh=(pressed&(PAD_UP|PAD_DOWN))!=0;
+            if (fresh || now_us>=ui->repeat_us) {
+                ui->binding=(ui->binding+BIND_COUNT+(buttons&PAD_UP ? -1 : 1))%BIND_COUNT;
+                ui->repeat_us=now_us+(fresh ? 380000 : 90000);
+            }
+        }
+        return 1;
+    }
     int row = rows[ui->tab][ui->row];
     if ((pressed & (PAD_CIRCLE | PAD_TOUCH)) || (row == CLOSE_MENU && (pressed & PAD_CROSS))) {
         ui->open = 0;
@@ -404,16 +472,15 @@ int ui_input(Ui *ui, uint32_t buttons, uint64_t now_us)
             ui->repeat_us = now_us + (fresh ? 380000 : 90000);
         }
     } else if (row==ASSIGN && (pressed&PAD_CROSS)) {
-        ui->listen=ui->wait_release=1;
+        ui->editing=1;
+        ui->binding=0;
+    } else if (row==TEST_PAD && (pressed&PAD_CROSS)) {
+        if (ui->tune.pad[ui->player].rumble) ui->test_until=now_us+350000;
     } else if (row==UPDATES && (pressed&PAD_CROSS)) {
         ui->updates_page=ui->check_update=1;
         ui->scroll=0;
     } else if (row==RESTORE && (pressed&PAD_CROSS)) {
-        memcpy(ui->tune.keys,default_keys,BIND_COUNT);
-        ui->tune.swap_sticks=0;
-        ui->tune.right_dead=ui->dead_zone=15;
-        ui->tune.trigger=234;
-        ui->sensitivity=100;
+        pad_defaults(&ui->tune.pad[ui->player]);
         ui->save_failed=!save_settings(ui);
     } else if (pressed & PAD_SQUARE) {
         change(ui,row,0);
@@ -424,6 +491,14 @@ int ui_input(Ui *ui, uint32_t buttons, uint64_t now_us)
         change(ui, row, (pressed & PAD_LEFT) ? -1 : 1);
     }
     return 1;
+}
+
+int ui_pad_input(Ui *ui,const AppPad pads[4],uint32_t buttons,uint64_t now_us)
+{
+    // P1 navigates. A connected guest pad can also supply its own assignment.
+    if (ui->listen && ui->player && pads[ui->player].connected)
+        buttons|=pads[ui->player].buttons;
+    return ui_input(ui,buttons,now_us);
 }
 
 enum { WIDTH = 1920, HEIGHT = 1080 };
@@ -583,16 +658,25 @@ static const uint32_t white = 0xffffffff, band = 0xff263480, ink = 0xff343640,
                       action = 0xff3070e8, highlight = 0xff00a8ff,
                       value_bg = 0xffe4e7ee, key = 0xff3c3e48;
 
-static void button(Canvas c, int x, int y, int shape)
+static void button(Canvas c, int x, int y, int shape, int style)
 {
     for (int j = -16; j <= 16; ++j) {
         for (int i = -16; i <= 16; ++i) {
             int d = i * i + j * j;
             if (d <= 256) blend(c, x + i, y + j, key, d < 226 ? 255 : 140);
-            if (!shape && d >= 49 && d <= 90) blend(c, x + i, y + j, white, 255);
+            if (!style && !shape && d >= 49 && d <= 90) blend(c, x + i, y + j, white, 255);
         }
     }
-    if (shape==2) {
+    if (style) {
+        const int keys[]={13,14,15,12};
+        center(c,x,y+7,20,pad_color(style,keys[shape]),pad_label(style,keys[shape]));
+    } else if (shape==3) {
+        for (int i=0;i<16;i++) {
+            fill(c,x-i/2-1,y+i-8,3,1,white);
+            fill(c,x+i/2-1,y+i-8,3,1,white);
+        }
+        fill(c,x-8,y+6,17,2,white);
+    } else if (shape==2) {
         fill(c,x-8,y-8,17,17,white);
         fill(c,x-6,y-6,13,13,key);
     } else if (shape) {
@@ -606,6 +690,7 @@ static void button(Canvas c, int x, int y, int shape)
 static const char *value_text(const Ui *ui, int row, char *s, size_t len)
 {
     const Tuning *t=&ui->tune;
+    const PadConfig *p=&t->pad[ui->player];
     switch (row) {
     case PRESET: return preset(ui)==1 ? "Performance" : preset(ui)==2 ? "Quality" : "Custom";
     case MUSIC: case ENGINE: case EFFECTS:
@@ -614,12 +699,16 @@ static const char *value_text(const Ui *ui, int row, char *s, size_t len)
         snprintf(s,len,"%d%%",row==FOV ? t->fov : row==DISTANCE ? t->distance : t->hud_scale); return s;
     case HUD_X: case HUD_Y:
         snprintf(s,len,"%+d",(row==HUD_X ? t->hud_x : t->hud_y)-50); return s;
-    case ACTION:return actions[ui->binding];
-    case ASSIGN:return ui->listen ? "Press a button" : physical[t->keys[ui->binding]];
-    case SWAP:return t->swap_sticks ? "On" : "Off";
-    case RIGHT_DEAD:snprintf(s,len,"%d / 127",t->right_dead);return s;
-    case TRIGGER:snprintf(s,len,"%d / 255",t->trigger);return s;
-    case RESTORE:return "Reset controls";
+    case PLAYER:snprintf(s,len,"Player %d",ui->player+1);return s;
+    case LAYOUT:return layouts[p->layout];
+    case GLYPHS:return styles[t->glyphs];
+    case VIBRATION:snprintf(s,len,"%d%%",p->rumble);return p->rumble ? s : "Off";
+    case TEST_PAD:return ui->test_until ? "Testing..." : "Test";
+    case ASSIGN:return "Edit";
+    case SWAP:return p->swap_sticks ? "On" : "Off";
+    case RIGHT_DEAD:snprintf(s,len,"%d / 127",p->right_dead);return s;
+    case TRIGGER:snprintf(s,len,"%d / 255",p->trigger);return s;
+    case RESTORE:return "Reset";
     case ANISOTROPY:
         if (ui->max_anisotropy<2) return "Unavailable";
         if (ui->anisotropy==1) return "Off";
@@ -752,13 +841,15 @@ static UiRect updates(Canvas c, const Ui *ui)
         center(c, WIDTH / 2, TOP + 370, 30, ink, title);
         center(c, WIDTH / 2, TOP + 406, 20, muted, detail);
     }
-    button(c, X + 16, TOP + 638, 1);
+    button(c, X + 16, TOP + 638,1,ui->tune.glyphs);
     label(c, X + 41, TOP + 645, 20, ink, "Check again");
-    button(c, X + 216, TOP + 638, 0);
+    button(c, X + 216, TOP + 638,0,ui->tune.glyphs);
     label(c, X + 241, TOP + 645, 20, ink, "Back");
     if (last_scroll(ui)) label(c, X + 334, TOP + 645, 20, ink, "Up/Down  Scroll");
     return (UiRect){LEFT, TOP, W, H};
 }
+
+#include "ui/controls.h"
 
 static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
 {
@@ -770,7 +861,8 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
         "Master volume", "Left stick dead zone", "Steering sensitivity",
         "Graphics preset", "Music", "Engines", "Sound effects",
         "Field of view", "Camera distance", "Race HUD scale", "HUD horizontal offset", "HUD vertical offset",
-        "Game action", "Assigned button", "Swap sticks", "Right stick dead zone", "Trigger threshold", "Default layout"
+        "Player", "Layout", "Button mapping", "Button style", "Vibration", "Test rumble", "Swap sticks",
+        "Right stick dead zone", "Trigger threshold", "Default layout"
     };
     _Static_assert(COUNT(names) == CLOSE_MENU, "Missing settings label");
     int resolution = stats->active_height && stats->active_height != ui->render_height;
@@ -788,13 +880,18 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
     for (int i = 0; i < 2; ++i) {
         int kx = X + i * (ROW_W - 54);
         rounded(c, kx, TOP + 120, 54, 34, 7, key);
-        center(c, kx + 27, TOP + 144, 20, white, i ? "R1" : "L1");
+        center(c, kx + 27, TOP + 144, 20, white, pad_label(ui->tune.glyphs,i ? 11 : 10));
     }
     for (int i=0;i<COUNT(tabs);++i) {
         int tx=X+67+i*109;
         rounded(c,tx,TOP+112,101,50,8,ui->tab==i ? action : value_bg);
         center(c,tx+50,TOP+145,19,ui->tab==i ? white : ink,tabs[i]);
     }
+    if (ui->tab==CONTROLS) {
+        controls_panel(c,ui,stats);
+        return (UiRect){LEFT,TOP,W,H};
+    }
+    char mapped[180];
     int dense=row_counts[ui->tab]>6;
     int row_h=dense ? 37 : 46;
     int inset=dense ? 5 : 8;
@@ -833,7 +930,7 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
                          : ui->target_fps == 120 && limited ? "Restart to request 120 Hz. Interpolation needs a compatible display."
                          : ui->target_fps == 120 ? "Use Picture to turn frame interpolation on or off at 120 Hz."
                          : "The frame rate cap changes display timing without changing game speed.";
-        center(c, WIDTH / 2, TOP + 509, 19, ink, help);
+        center(c, WIDTH / 2, TOP + 509, 19, ink, pad_hint(mapped,sizeof mapped,ui->tune.glyphs,help));
     } else if (ui->tab==PICTURE) {
         const char *help=selected==PRESET ? "Performance targets 1440p at 120 Hz. Quality targets 4K at 60 Hz. Restart to apply."
             : selected==ANISOTROPY && ui->max_anisotropy<2 ? "This renderer does not support anisotropic filtering."
@@ -846,17 +943,11 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
             : selected==CONTRAST ? "Adjusts the difference between light and dark areas."
             : selected==SATURATION ? "Adjusts color intensity. 100% keeps the original colors." : "Return to the game.";
         center(c,WIDTH/2,TOP+487,20,ink,help);
-    } else if (ui->tab==AUDIO || ui->tab==VIEW || ui->tab==CONTROLS) {
-        const char *help=ui->listen ? "Press a button to assign it. Touchpad cancels. Used buttons swap automatically." :
-            selected==ASSIGN ? "Press Cross to rebind the selected action. The port menu keeps its original controls." :
-            selected==RESTORE ? "Cross restores all buttons, stick settings and trigger sensitivity." :
-            selected==TRIGGER ? "Lower values activate a trigger earlier." :
-            selected==ACTION ? "Select an action here. Move down to assign a button." :
-            ui->tab==CONTROLS ? "Controller changes apply to all local players." :
-            ui->tab==AUDIO ? "Music, engines and effects are mixed before the master volume." :
+    } else if (ui->tab==AUDIO || ui->tab==VIEW) {
+        const char *help=ui->tab==AUDIO ? "Music, engines and effects are mixed before the master volume." :
             selected==FOV || selected==DISTANCE ? "100% uses the original driving camera." :
             "Adjust the in-race display. Large offsets may move graphics off screen.";
-        center(c,WIDTH/2,TOP+486,19,ink,help);
+        center(c,WIDTH/2,TOP+486,19,ink,pad_hint(mapped,sizeof mapped,ui->tune.glyphs,help));
     } else if (ui->tab==GAMEPLAY) {
         const char *help=selected==DEAD_ZONE ? "Raise this if your stick drifts at rest. The dark bands show the dead zone."
             : selected==RESPONSE ? "Higher values steer more quickly near the center. Full lock stays the same."
@@ -876,21 +967,21 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
             : !ui->anonymous_logs ? "Reporting is off. No performance data or pictures are sent."
             : "Shares performance data, screenshots and live game pictures. Off stops all.";
         center(c,WIDTH/2,TOP+481,21,band,status);
-        center(c,WIDTH/2,TOP+509,19,ink,help);
+        center(c,WIDTH/2,TOP+509,19,ink,pad_hint(mapped,sizeof mapped,ui->tune.glyphs,help));
     }
 
     if (rows[ui->tab][ui->row] == CLOSE_MENU)
         rounded(c, WIDTH / 2 - 113, TOP + 525, 226, 70, 15, highlight);
     rounded(c, WIDTH / 2 - 108, TOP + 530, 216, 60, 10, action);
     center(c, WIDTH / 2, TOP + 569, 25, white, "Close");
-    button(c, X + 16, TOP + 638, 1);
+    button(c, X + 16, TOP + 638,1,ui->tune.glyphs);
     label(c, X + 41, TOP + 645, 20, ink, "Change");
-    button(c, X + 166, TOP + 638, 0);
+    button(c, X + 166, TOP + 638,0,ui->tune.glyphs);
     label(c, X + 191, TOP + 645, 20, ink, "Close");
     if (ui->tab!=GRAPHICS && ui->tab!=SYSTEM) {
-        button(c,X+303,TOP+638,2);
-        label(c,X+328,TOP+645,20,ink,"Reset value      D-pad  Adjust      L1/R1  Tabs");
-    } else label(c, X + 284, TOP + 645, 20, ink, "Left/Right  Change    Up/Down  Select    L1/R1  Tabs");
+        button(c,X+303,TOP+638,2,ui->tune.glyphs);
+        label(c,X+328,TOP+645,20,ink,pad_hint(mapped,sizeof mapped,ui->tune.glyphs,"Reset value      D-pad  Adjust      L1/R1  Tabs"));
+    } else label(c, X + 284, TOP + 645, 20, ink,pad_hint(mapped,sizeof mapped,ui->tune.glyphs,"Left/Right  Change    Up/Down  Select    L1/R1  Tabs"));
     return (UiRect){LEFT, TOP, W, H};
 }
 
@@ -907,12 +998,13 @@ UiPanels ui_draw(const Ui *ui, uint32_t *pixels, int stride, const UiStats *stat
     enum { EDGE = 12, TOP = 3, BAR = 30 };
     UiPanels panels = {0};
     Canvas c = {pixels, stride};
+    const PadConfig *paused=&ui->tune.pad[ui->pause_guide>=1 && ui->pause_guide<=4 ? ui->pause_guide-1 : 0];
     if (ui->open) panels.rects[panels.count++] = ui->updates_page ? updates(c, ui) : menu(c, ui, stats);
-    else if (ui->pause_guide && (memcmp(ui->tune.keys,default_keys,BIND_COUNT) || ui->tune.swap_sticks)) {
+    else if (ui->pause_guide && (memcmp(paused->keys,default_keys,BIND_COUNT) || paused->swap_sticks || ui->tune.glyphs)) {
         char line[120];
-        const unsigned char *keys=ui->tune.keys;
+        const unsigned char *keys=paused->keys;
         snprintf(line,sizeof line,"Pause   %s      /      Select   %s      /      Navigate   %s  +  %s",
-                 physical[keys[7]],physical[keys[0]],physical[keys[8]],physical[keys[10]]);
+                 pad_label(ui->tune.glyphs,keys[7]),pad_label(ui->tune.glyphs,keys[0]),pad_label(ui->tune.glyphs,keys[8]),pad_label(ui->tune.glyphs,keys[10]));
         int width=ui_label_width(22,line)+48;
         UiRect r={(WIDTH-width)/2,1033,width,39};
         panels.rects[panels.count++]=r;

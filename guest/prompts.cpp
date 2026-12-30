@@ -12,12 +12,15 @@
 namespace prompts {
 namespace {
 // Keep the message offsets, formatting codes and adjacent strings intact.
-template<size_t N, size_t M>
-void replace(uint8_t *p, const char (&from)[N], const char (&to)[M]) {
-    static_assert(M<=N);
-    if (std::memcmp(p,from,N)) return;
-    std::memcpy(p,to,M);
-    std::memset(p+M,0,N-M);
+template<size_t N, size_t M, size_t K, size_t L>
+void replace(uint8_t *p,int style,const char (&original)[N],const char (&ps)[M],
+             const char (&xbox)[K],const char (&gc)[L]) {
+    static_assert(M<=N && K<=N && L<=N);
+    if (std::memcmp(p,original,N) && std::memcmp(p,ps,M) &&
+        std::memcmp(p,xbox,K) && std::memcmp(p,gc,L)) return;
+    std::memset(p,0,N);
+    std::memcpy(p,style==STYLE_PS ? ps : style==STYLE_XBOX ? xbox : gc,
+                style==STYLE_PS ? M : style==STYLE_XBOX ? K : L);
 }
 
 enum Key { Cross, Circle, Square, Triangle, R1, L2, R2, LeftStick, Title, Lan,
@@ -63,9 +66,39 @@ float stroke(float x,float y,Path points) {
     return d;
 }
 
-// Signed distance to each marking, measured on a 32-unit button face.
-float marking(Key key,float x,float y) {
+// These are rendered once per texture variant. The game's own material
+// supplies the tint and animation, so the markings use coverage alone.
+float letter(char ch,float x,float y) {
+    switch (ch) {
+    case 'A':return std::min(stroke(x,y,{{-5,6},{0,-6},{5,6}}),segment(x,y,{-3,1},{3,1}));
+    case 'B':return std::min(stroke(x,y,{{-4,6},{-4,-6},{2,-6},{4,-4},{4,-2},{2,0},{-4,0}}),
+                             stroke(x,y,{{2,0},{4,2},{4,4},{2,6},{-4,6}}));
+    case 'X':return segment(std::abs(x),std::abs(y),{0,0},{5,6});
+    case 'Y':return std::min(segment(std::abs(x),y,{0,0},{5,-6}),segment(x,y,{0,0},{0,6}));
+    case 'Z':return stroke(x,y,{{-5,-6},{5,-6},{-5,6},{5,6}});
+    case 'L':return stroke(x,y,{{-4,-6},{-4,6},{4,6}});
+    case 'R':return std::min(stroke(x,y,{{-4,6},{-4,-6},{2,-6},{4,-4},{4,-1},{2,1},{-4,1}}),
+                             segment(x,y,{0,1},{5,6}));
+    case 'T':return std::min(segment(x,y,{-5,-6},{5,-6}),segment(x,y,{0,-6},{0,6}));
+    case 'S':return stroke(x,y,{{4,-6},{-2,-6},{-4,-4},{-4,-2},{-2,0},{2,0},{4,2},{4,4},{2,6},{-4,6}});
+    case 'M':return stroke(x,y,{{-5,6},{-5,-6},{0,1},{5,-6},{5,6}});
+    case 'E':return std::min(stroke(x,y,{{4,-6},{-4,-6},{-4,6},{4,6}}),segment(x,y,{-4,0},{3,0}));
+    case 'N':return stroke(x,y,{{-4,6},{-4,-6},{4,6},{4,-6}});
+    case 'U':return stroke(x,y,{{-4,-6},{-4,4},{-2,6},{2,6},{4,4},{4,-6}});
+    default:return 100;
+    }
+}
+
+float marking(Key key,float x,float y,int style) {
     const float u=std::abs(x),v=std::abs(y);
+    if (style && key<=Triangle) return letter("ABXY"[key],x*.86f,y*.86f)-1.35f;
+    if (style==STYLE_GC && (key==R1 || key==L2 || key==R2))
+        return letter(key==R1 ? 'Z' : key==L2 ? 'L' : 'R',x,y)-1.35f;
+    if (style==STYLE_XBOX && (key==L1 || key==R1 || key==L2 || key==R2 || key==L3 || key==R3)) {
+        char a=key==L1 || key==L2 || key==L3 ? 'L' : 'R';
+        char b=key==L2 || key==R2 ? 'T' : key==L3 || key==R3 ? 'S' : 'B';
+        return std::min(letter(a,(x+5.5f)*1.3f,y),letter(b,(x-5.5f)*1.3f,y))-1.2f;
+    }
     switch (key) {
     case Cross: return segment(u,v,{0,0},{5.7f,5.7f})-1.65f;
     case Circle: return std::abs(length(x,y)-7)-1.5f;
@@ -97,7 +130,7 @@ uint32_t gray(float value,float alpha) {
     return uint32_t(value+.5f)*0x010101u | (uint32_t(alpha*255+.5f)<<24);
 }
 
-uint32_t button(Key key,float x,float y,float scale) {
+uint32_t button(Key key,float x,float y,float scale,int style) {
     float d=length(x,y)-15.75f;
     if (key==L2 || key==R2 || key==R1 || key==L1) {
         float u=std::abs(x)-10.5f,v=std::abs(y)-6;
@@ -105,7 +138,7 @@ uint32_t button(Key key,float x,float y,float scale) {
     }
     if (d>=.5f/scale) return 0;
     float rim=saturate(.5f+(1-std::abs(d+2.1f))*scale);
-    float ink=saturate(.5f-marking(key,x,y)*scale);
+    float ink=saturate(.5f-marking(key,x,y,style)*scale);
     float tint=d>-2 ? 12 : 43-y*1.45f;
     return gray(std::max(tint+(225-tint)*rim,255*ink),saturate(.5f-d*scale));
 }
@@ -123,7 +156,7 @@ float polygon(float x,float y,Path path) {
     }
     return inside ? -d : d;
 }
-void title(gx::TexData &out,int scale) {
+void title(gx::TexData &out,int scale,int style) {
     auto &pixels=out.levels[0];
     auto draw=[&](int left,Path outline,Path hole=Path{}) {
         for (int j=0;j<int(out.height);++j) for (int i=-6*scale;i<34*scale;++i) {
@@ -149,6 +182,17 @@ void title(gx::TexData &out,int scale) {
     draw(123,{{0,7},{25,3},{25,12},{11,13},{20,14},{20,18},{11,20},{24,21},{24,28},{2,28}});
     s(151);
     s(181);
+    if (style) {
+        const char *word=style==STYLE_XBOX ? "MENU" : "START";
+        int count=int(std::strlen(word)),step=style==STYLE_XBOX ? 40 : 35;
+        for (int j=0;j<int(out.height);++j) for (int i=212*scale;i<424*scale;++i) {
+            float x=(i+.5f)/scale-318, y=(j+.5f)/scale-20;
+            int k=std::clamp(int((x+count*step*.5f)/step),0,count-1);
+            float d=letter(word[k],(x-(k-(count-1)*.5f)*step)/2.25f,y/1.8f)-1.7f;
+            pixels[j*out.width+i]=gray(255*saturate(.5f-d*scale),saturate(.5f+(2.4f-d)*scale));
+        }
+        return;
+    }
     o(224);
     p(255);
     draw(285,{{1,1},{25,1},{25,7},{17,9},{17,28},{6,28},{9,10},{0,12}});
@@ -158,14 +202,14 @@ void title(gx::TexData &out,int scale) {
     s(393);
 }
 
-void render(const gx::TexData &src,gx::TexData &out,Key original,Key key,int scale) {
+void render(const gx::TexData &src,gx::TexData &out,Key original,Key key,int scale,int style) {
     // LAN has a single baked instruction. Keep its original PRESS and TO
     // ENTER lettering on either side of the new Cross icon.
     if (key==Lan) scale=1;
     out.width=src.width*scale;
     out.height=src.height*scale;
     auto &pixels=out.levels.emplace_back(out.width*out.height);
-    if (key==Title) return title(out,scale);
+    if (key==Title) return title(out,scale,style);
     const float size=scale*(original==R1 ? 1.4f : key==Lan ? 1.45f : 1.f);
     for (unsigned y=0;y<out.height;++y) for (unsigned x=0;x<out.width;++x) {
         auto &pixel=pixels[y*out.width+x];
@@ -175,17 +219,33 @@ void render(const gx::TexData &src,gx::TexData &out,Key original,Key key,int sca
             continue;
         }
         pixel=button(key==Lan ? Cross : key,(x+.5f-(key==Lan ? 280 : out.width/2))/size,
-                     (y+.5f-out.height/2)/size,size);
+                     (y+.5f-out.height/2)/size,size,style);
     }
 }
 }
 
 void patch_messages(uint8_t *base) {
-    for (int offset:{0x73a,0x968}) replace(base+offset,"press the A Button.","press Cross.");
+    int style=tuning::glyphs.load(std::memory_order_relaxed);
+    for (int offset:{0x73a,0x968}) replace(base+offset,style,"press the A Button.","press Cross.","press A.","press A.");
     // Keep the confirmation short and distinguish V from the lowercase y.
-    replace(base+0xcf3,"Saving complete.","SAVE COMPLETE.");
-    replace(base+0x1c9d,"Press START / PAUSE\nto begin play with this number.",
-                        "Press Options\nto begin play with this number.");
+    replace(base+0xcf3,style,"Saving complete.","SAVE COMPLETE.","SAVE COMPLETE.","SAVE COMPLETE.");
+    replace(base+0x1c9d,style,"Press START / PAUSE\nto begin play with this number.",
+            "Press Options\nto begin play with this number.","Press Menu\nto begin play with this number.",
+            "Press Start\nto begin play with this number.");
+}
+
+void label_controller(gx::TexData &out,int style) {
+    if (!style) return;
+    // The supplied art is cropped to 816 x 576, then scaled per texture.
+    const float scale=out.width/408.f;
+    for (const auto &p : {Point{323,119},Point{351,91},Point{295,91},Point{323,63}}) {
+        const Key key=p.x<310 ? Square : p.x>340 ? Circle : p.y<80 ? Triangle : Cross;
+        for (int y=int((p.y-16)*scale);y<(p.y+16)*scale;y++)
+            for (int x=int((p.x-16)*scale);x<(p.x+16)*scale;x++) {
+                auto color=button(key,(x+.5f)/scale-p.x,(y+.5f)/scale-p.y,scale,style);
+                if (color>>24>=128) out.levels[0][y*out.width+x]=color|0xff000000;
+            }
+    }
 }
 
 bool is_diagram(const gx::TexData &t) {
@@ -201,18 +261,22 @@ bool is_button(const gx::TexData &t) {
 void apply(gx::Batch &batch,int height) {
     // Only the receiver (or the synchronous fallback) consumes batches.
     static Guides guides;
-    const auto word=tuning::bindings.load(std::memory_order_relaxed);
+    const auto slot=tuning::guide_player.load(std::memory_order_relaxed);
+    const auto word=tuning::bindings[slot].load(std::memory_order_relaxed);
+    const int style=tuning::glyphs.load(std::memory_order_relaxed);
     const bool guide=guides.apply(batch,word);
     tuning::pause_guide.store(guide,std::memory_order_relaxed);
-    const auto active=guide || tuning::driving.load(std::memory_order_relaxed) ? word : 0;
-    struct Cached { const Sprite *sprite; Key face; };
+    const auto active=guide ? word : tuning::driving.load(std::memory_order_relaxed)
+        ? tuning::bindings[0].load(std::memory_order_relaxed) : 0;
+    struct Cached { const Sprite *sprite; Key face; int style; std::shared_ptr<gx::TexData> lan; };
     static std::unordered_map<uint32_t,Cached> live;
     static uint64_t previous;
+    static int previous_style;
     auto redraw=[&](const gx::TexData &source,Key original,Key face) {
         auto out=std::make_shared<gx::TexData>();
         out->id=source.id;
         out->hash=source.hash;
-        render(source,*out,original,face,std::clamp((height+447)/448,2,5));
+        render(source,*out,original,face,std::clamp((height+447)/448,2,5),style);
         return out;
     };
     for (auto &tex:batch.new_textures) {
@@ -221,23 +285,25 @@ void apply(gx::Batch &batch,int height) {
             if (tex->hash!=s.hash || tex->width!=s.w || tex->height!=s.h) continue;
             if (tex->levels.empty() || tex->levels.front().size()!=s.w*s.h) break;
             const Key face=mapped(s.key,active);
-            if (s.key<=LeftStick) live[tex->id]={&s,face};
+            live[tex->id]={&s,face,style,s.key==Lan ? tex : nullptr};
             tex=redraw(*tex,s.key,face);
             break;
         }
     }
     // GX retains an ID across settings changes and across scenes. Replace
     // just the affected faces in the receiver's texture stream.
-    if (active!=previous) for (auto &[id,entry]:live) {
+    if (active!=previous || style!=previous_style) for (auto &[id,entry]:live) {
         const Sprite &s=*entry.sprite;
         Key face=mapped(s.key,active);
-        if (entry.face==face) continue;
+        if (entry.face==face && entry.style==style) continue;
         gx::TexData src{};
         src.id=id; src.hash=s.hash; src.width=s.w; src.height=s.h;
-        batch.new_textures.push_back(redraw(src,s.key,face));
+        batch.new_textures.push_back(redraw(entry.lan ? *entry.lan : src,s.key,face));
         entry.face=face;
+        entry.style=style;
     }
     previous=active;
+    previous_style=style;
     for (auto id:batch.dead_textures) live.erase(id);
 }
 }

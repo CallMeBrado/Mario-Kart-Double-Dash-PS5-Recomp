@@ -15,4 +15,5 @@
 --wrap=fn_801CF5E4
 --wrap=fn_80207C84
 --wrap=fn_8001DD10
+--wrap=fn_800EDC30
 --wrap=fn_800EFF3C

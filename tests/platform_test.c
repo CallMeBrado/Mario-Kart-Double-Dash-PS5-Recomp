@@ -95,6 +95,19 @@ static void test_owner(void) {
 }
 int32_t scePadOpen(int32_t userID,int32_t type,int32_t index,void *param){return userID;}
 int32_t scePadClose(int32_t h){return 0;}
+static unsigned vibe_calls[8],modes[8],levels[8];
+int32_t scePadSetVibrationMode(int32_t handle,int32_t mode) {
+    assert(handle>=0 && handle<8 && mode==2);
+    modes[handle]++;
+    return 0;
+}
+int32_t scePadSetVibration(int32_t handle,const OrbisPadVibeParam *param) {
+    assert(handle>=0 && handle<8 && param->lgMotor==param->smMotor);
+    assert(modes[handle]);
+    vibe_calls[handle]++;
+    levels[handle]=param->lgMotor;
+    return 0;
+}
 static uint32_t extra;
 int32_t scePadReadState(int32_t h,OrbisPadData*d){d->connected=1;d->buttons=(1u<<h)|extra;d->leftStick.x=h;d->analogButtons.l2=255;return 0;}
 static AppPad sent[4];
@@ -269,8 +282,18 @@ int main(void){
  supported=0;period=8342;assert(configure_refresh(1)==60 && restore==1);
  AppPad p[4];read_pads(1,p);
  for(int i=0;i<4;i++){assert(p[i].connected && p[i].buttons==(1u<<(i+1)) && p[i].lx==i+1 && p[i].l2==255);}
+ uint8_t rumble[4]={45,120,0,255};
+ drive_motors(rumble,2);
+ drive_motors(rumble,20000);
+ assert(levels[1]==45 && levels[2]==120 && !levels[3] && levels[4]==255);
+ assert(vibe_calls[1]==1 && vibe_calls[2]==1 && !vibe_calls[3] && vibe_calls[4]==1);
+ drive_motors(rumble,110000);
+ assert(vibe_calls[2]==2 && modes[2]==1);
  foreground=4;userids[1]=3;userids[2]=4;userids[3]=-1;read_pads(510000,p);
  assert(p[0].buttons==2 && !p[1].connected && p[1].lx==128 && p[1].l2==0 && p[2].buttons==8 && p[3].buttons==16);
+ assert(levels[2]==0 && vibe_calls[2]==3);
+ drive_motors((uint8_t[4]){0},520000);
+ assert(!levels[1] && !levels[4] && !vibe_calls[3]);
  userids[3]=5;read_pads(1020000,p); assert(p[0].buttons==2 && p[1].buttons==32 && p[2].buttons==8 && p[3].buttons==16);
  test_poller();
  test_owner();

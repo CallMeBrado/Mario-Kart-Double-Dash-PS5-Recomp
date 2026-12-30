@@ -135,6 +135,7 @@ typedef struct {
 #ifdef __cplusplus
 extern "C" {
 #endif
+UiRect online_draw_controls(const OnlineView *view,uint32_t *pixels,int stride,const Tuning *tuning);
 UiRect online_draw(const OnlineView *view, uint32_t *pixels, int stride);
 const OnlineView *online_view(void);
 /* Check that the signed-in owner still matches the loaded save.

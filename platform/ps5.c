@@ -184,6 +184,8 @@ typedef struct {
     int32_t user, handle;
     uint32_t previous, taps;
     uint64_t until[16];
+    uint64_t motor_refresh, motor_stop;
+    uint8_t motor, vibration_mode;
 } Slot;
 #define EMPTY_SLOT { .user = -1, .handle = -1 }
 static Slot slots[4] = {EMPTY_SLOT, EMPTY_SLOT, EMPTY_SLOT, EMPTY_SLOT};
@@ -198,8 +200,33 @@ static struct {
     uint32_t ui_buttons, ui_edges;
 } poller = { .lock = PTHREAD_MUTEX_INITIALIZER };
 
+/* Only touch a handle under the same lock as the input poller. DualSense
+ * needs the compatible vibration mode already used in the Pokopia port. */
+static void set_motor(Slot *s,uint8_t level,uint64_t now)
+{
+    if (s->handle<0) return;
+    if (level) s->motor_stop=now+300000;
+    if (level==s->motor && (!level || now<s->motor_refresh)) return;
+    if (level && !s->vibration_mode) {
+        scePadSetVibrationMode(s->handle,2);
+        s->vibration_mode=1;
+    }
+    OrbisPadVibeParam v={level,level};
+    scePadSetVibration(s->handle,&v);
+    s->motor=level;
+    s->motor_refresh=now+100000;
+}
+
+static void drive_motors(const uint8_t levels[4],uint64_t now)
+{
+    pthread_mutex_lock(&poller.lock);
+    for (int i=0;i<4;i++) set_motor(&slots[i],levels[i],now);
+    pthread_mutex_unlock(&poller.lock);
+}
+
 static void close_pad(int i)
 {
+    set_motor(&slots[i],0,0);
     scePadClose(slots[i].handle);
     slots[i] = (Slot)EMPTY_SLOT;
     if (!i) poller.ui_buttons = poller.ui_edges = poller.touch_guard = 0;
@@ -295,6 +322,10 @@ static void sample_pads(AppPad pads[4], int owner)
             pads[i] = (AppPad){d.buttons, d.leftStick.x, d.leftStick.y,
                 d.rightStick.x, d.rightStick.y, d.analogButtons.l2, d.analogButtons.r2, 1};
         }
+        if (!pads[i].connected) {
+            set_motor(&slots[i],0,0);
+            slots[i].vibration_mode=0;
+        }
     }
 }
 
@@ -349,7 +380,8 @@ static void publish_pads(AppPad pads[4], uint64_t now)
     if (poller.capture || (buttons & ORBIS_PAD_BUTTON_TOUCH_PAD)) poller.touch_guard = 1;
     if (!buttons) poller.touch_guard = 0;
     for (int i = 0; i < 4; ++i) {
-        if (!pads[i].connected || (!i && (poller.capture || poller.touch_guard))) {
+        if (slots[i].motor && now>=slots[i].motor_stop) set_motor(&slots[i],0,now);
+        if (!pads[i].connected || (poller.capture&(1<<i)) || (!i && poller.touch_guard)) {
             slots[i].taps = slots[i].previous = 0;
             pads[i] = (AppPad){0, 128, 128, 128, 128, 0, 0, pads[i].connected};
         } else {
@@ -557,6 +589,9 @@ int main(void)
         uint64_t input=measure ? time_us() : 0;
 #endif
         app_frame(pixels, FRAME_W, now, pads);
+        uint8_t motors[4];
+        app_rumble(now,motors);
+        drive_motors(motors,time_us());
 #ifdef MKDD_GUEST
         uint64_t drawn=measure ? time_us() : 0;
 #endif
@@ -612,7 +647,7 @@ int main(void)
     stop_pad_poller();
     app_shutdown();
     for (int i = 0; i < 4; ++i)
-        if (slots[i].handle >= 0) scePadClose(slots[i].handle);
+        if (slots[i].handle >= 0) close_pad(i);
 #ifdef MKDD_OPENGL
     if (gl_display_active()) gl_display_shutdown();
 #endif

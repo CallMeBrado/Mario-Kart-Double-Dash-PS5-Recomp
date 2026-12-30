@@ -45,21 +45,21 @@ static void buttons() {
 }
 
 static void rebound() {
-    Tuning t{};
+    PadConfig t{};
     std::memcpy(t.keys,default_keys,sizeof t.keys);
     gx::Batch b;
     b.new_textures={sprite(110,32,32,0xd9bf097d38c295b5ULL),
                     sprite(111,32,32,0xaad5c47d89e3fd81ULL),
                     sprite(112,32,32,0x96226dd7b9b749cdULL)};
     tuning::driving=true;
-    tuning::bindings=control_word(&t);
+    tuning::bindings[0]=control_word(&t);
     player_icons::apply(b);
     const auto cross=b.new_textures[0]->levels[0],circle=b.new_textures[1]->levels[0],
                stick=b.new_textures[2]->levels[0];
     b.new_textures.clear();
     std::swap(t.keys[0],t.keys[1]);
     t.swap_sticks=1;
-    tuning::bindings=control_word(&t);
+    tuning::bindings[0]=control_word(&t);
     player_icons::apply(b);
     unsigned seen=0;
     for (const auto &tx:b.new_textures) {
@@ -74,10 +74,37 @@ static void rebound() {
     b.dead_textures={110,111,112};
     player_icons::apply(b);
     tuning::driving=false;
-    tuning::bindings=0;
+    tuning::bindings[0]=0;
     b.dead_textures.clear();
     player_icons::apply(b);
     for (const auto &tx:b.new_textures) assert(tx->id<110 || tx->id>112);
+}
+
+static void live_styles() {
+    gx::Batch b;
+    b.new_textures={sprite(200,32,32,0xd9bf097d38c295b5ULL),
+                    sprite(201,608,48,0x8a875cde7d925d63ULL),
+                    sprite(202,480,40,0x2817b7fcbac14b88ULL),
+                    sprite(203,32,32,0x69c702d3480880d3ULL)};
+    player_icons::apply(b);
+    const auto original=b.new_textures;
+    for (int style:{STYLE_XBOX,STYLE_GC,STYLE_PS}) {
+        tuning::glyphs=style;
+        b.new_textures.clear();
+        player_icons::apply(b);
+        unsigned seen=0;
+        for (const auto &t:b.new_textures) if (t->id>=200 && t->id<=203) {
+            seen++;
+            assert((t->levels==original[t->id-200]->levels)==(style==STYLE_PS));
+            if (t->id==201) assert(t->levels.front()[150]==0xffff00ff);
+        }
+        assert(seen==4);
+        b.new_textures.clear();
+        player_icons::apply(b);
+        assert(b.new_textures.empty());
+    }
+    b.dead_textures={200,201,202,203};
+    player_icons::apply(b);
 }
 
 static void diagram(unsigned lines) {
@@ -123,11 +150,11 @@ static void diagram(unsigned lines) {
     assert(p[0]==2*x && std::memcmp(p,gpu,8)==0);
     if (valid) {
         float old=b.verts[5].pos[0];
-        Tuning t{};
+        PadConfig t{};
         std::memcpy(t.keys,default_keys,sizeof t.keys);
         std::swap(t.keys[5],t.keys[6]);
         t.swap_sticks=1;
-        tuning::bindings=control_word(&t);
+        tuning::bindings[0]=control_word(&t);
         player_icons::apply(b);
         assert(b.verts[5].pos[0]>old && tuning::current_bindings()==control_word(&t));
         for (unsigned i=4;i<b.verts.size();i++) {
@@ -141,7 +168,7 @@ static void diagram(unsigned lines) {
     p[0]=0;
     player_icons::apply(b);
     assert(!p[0] && !tuning::pause_guide.load() && !tuning::current_bindings());
-    tuning::bindings=0;
+    tuning::bindings[0]=0;
 }
 
 static void dialogs() {
@@ -157,11 +184,19 @@ static void dialogs() {
     assert(!std::strcmp(table+0x968,"press the A Button!"));
     assert(!std::strcmp(table+0xcf3,"SAVE COMPLETE.") && table[0xd04]=='T');
     assert(!std::strcmp(table+0x1c9d,"Press Options\nto begin play with this number."));
+    for (int style:{STYLE_XBOX,STYLE_GC,STYLE_PS}) {
+        tuning::glyphs=style;
+        prompts::patch_messages(reinterpret_cast<uint8_t*>(table));
+        assert(!std::strcmp(table+0x73a,style ? "press A." : "press Cross."));
+        assert(std::strstr(table+0x1c9d,pad_label(style,3)));
+        assert(!std::strcmp(table+0x968,"press the A Button!") && table[0x74e]=='F');
+    }
 }
 
 int main() {
     buttons();
     rebound();
+    live_styles();
     dialogs();
     for (unsigned n:{14,15,16,17}) diagram(n);
     gx::Batch batch;

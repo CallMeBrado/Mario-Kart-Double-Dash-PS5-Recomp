@@ -37,7 +37,7 @@ static void backdrop(uint32_t *dst,int stride,const char *title)
     label(332,448,62,ink,title);
 }
 
-void resolution_draw(uint32_t *dst,int stride,int selected)
+void resolution_draw(uint32_t *dst,int stride,int selected,int style)
 {
     static const char *const names[]={"2160p (4K)","1440p","1080p","448p"};
     static const char *const notes[]={"The sharpest picture, for 4K TVs.",
@@ -51,10 +51,11 @@ void resolution_draw(uint32_t *dst,int stride,int selected)
         label(368,y+47,34,on ? white : ink,names[i]);
         label(640,y+45,27,on ? white : muted,notes[i]);
     }
-    label(336,889,25,ink,"Up / Down  Select          Cross  Start the game");
+    char guide[80];
+    label(336,889,25,ink,pad_hint(guide,sizeof guide,style,"Up / Down  Select          Cross  Start the game"));
 }
 
-void setup_draw(uint32_t *dst,int stride,const SetupStatus *s)
+void setup_draw(uint32_t *dst,int stride,const SetupStatus *s,int style)
 {
     backdrop(dst,stride,s->pack_only ? "Add HD textures" : "Add your game disc");
     label(336,518,30,muted,"Open this address on a phone or computer on the same network as your PS5.");
@@ -64,7 +65,7 @@ void setup_draw(uint32_t *dst,int stride,const SetupStatus *s)
     label(1266,624,24,ink,"TV CODE");
     char address[100], info[160];
     if (s->complete) snprintf(address,sizeof address,"Texture pack installed");
-    else if (s->failed) snprintf(address,sizeof address,"Press Cross to retry");
+    else if (s->failed) snprintf(address,sizeof address,"Press %s to retry",pad_label(style,14));
     else if (!s->host[0]) snprintf(address,sizeof address,"Waiting for a network connection");
     else snprintf(address,sizeof address,"http://%s:%u",s->host,s->port);
     centered(dst,stride,770,698,51,820,ink,address);
@@ -77,10 +78,11 @@ void setup_draw(uint32_t *dst,int stride,const SetupStatus *s)
     } else {
         snprintf(info,sizeof info,"%s",s->message);
     }
-    if (s->pack_only)
-        label(336,893,24,muted,s->complete ? "Press Circle to go back." :
-              "Choose one ZIP with DDS or PNG textures. Press Circle to cancel.");
-    else if (!s->total)
+    if (s->pack_only) {
+        char hint[96];
+        label(336,893,24,muted,pad_hint(hint,sizeof hint,style,s->complete ? "Press Circle to go back." :
+              "Choose one ZIP with DDS or PNG textures. Press Circle to cancel."));
+    } else if (!s->total)
         label(336,862,24,muted,"Select your North American ISO (GM4E01). You can also add an optional texture pack.");
     label(336,808,29,ink,info);
 }

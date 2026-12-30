@@ -433,7 +433,7 @@ static void friends_input(unsigned buttons,unsigned press,uint64_t now) {
             if (screen.cursor>=f->count) screen.cursor=0;
         } else {
             f->pending=0;
-            strcpy(screen.error,"Could not refresh friends. Press Square to retry.");
+            strcpy(screen.error,"Could not refresh friends. Try again.");
         }
         social_refresh=now+12000000;
         return;

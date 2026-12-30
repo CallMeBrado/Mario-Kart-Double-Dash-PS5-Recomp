@@ -169,6 +169,9 @@ static void leave_race(CPU *c) {
 
 void __wrap_fn_801598DC(CPU *c) {
     tuning::driving.store(false,std::memory_order_relaxed);
+    tuning::motors.store(0,std::memory_order_relaxed);
+    tuning::guide_player.store(0,std::memory_order_relaxed);
+    tuning::local_players.store(0,std::memory_order_relaxed);
     const auto scene=c->r[3];
     const auto state=mem_r32(scene+0x20e0);
     if (state==1) net_refresh_unlocks();
@@ -449,6 +452,7 @@ unsigned guest_context(char *stage,size_t size) {
 
 void __wrap_fn_8019F74C(CPU *c) {
     show_race(c->r[3]);
+    tuning::local_players.store(mem_r16(info+0x22),std::memory_order_relaxed);
     tuning::driving.store(mem_r32(c->r[3]+12)==17 && !mem_r32(info+0x28) &&
                           mem_r32(info+8)>=1 && mem_r32(info+8)<=7,std::memory_order_relaxed);
     if (run.seeded && net_ports()) {

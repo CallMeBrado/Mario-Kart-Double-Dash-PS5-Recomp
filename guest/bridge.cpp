@@ -349,14 +349,22 @@ int guest_options(int volume,int dead_zone,int sensitivity,int interpolate,int a
 }
 
 void guest_tuning(const Tuning *t) {
-    tuning::bindings.store(control_word(t),std::memory_order_relaxed);
+    for (int i=0;i<4;i++)
+        tuning::bindings[i].store(control_word(&t->pad[i]),std::memory_order_relaxed);
+    tuning::glyphs.store(t->glyphs,std::memory_order_relaxed);
     tuning::sound.store(t->music|(t->engine<<8)|(t->effects<<16),std::memory_order_relaxed);
     tuning::camera.store(t->fov|(t->distance<<8),std::memory_order_relaxed);
     tuning::hud.store(t->hud_scale|(t->hud_x<<8)|(t->hud_y<<16),std::memory_order_relaxed);
 }
 
 int guest_pause_guide(void) {
-    return tuning::pause_guide.load(std::memory_order_relaxed);
+    return tuning::pause_guide.load(std::memory_order_relaxed) ?
+           1+(int)tuning::guide_player.load(std::memory_order_relaxed) : 0;
+}
+
+unsigned guest_motor_mask(void) {
+    unsigned mask=tuning::read_motors();
+    return tuning::driving.load(std::memory_order_relaxed) && !guest_pause_guide() ? mask : 0;
 }
 
 void guest_set_pads(const AppPad pads[4]) {
@@ -364,16 +372,24 @@ void guest_set_pads(const AppPad pads[4]) {
     const unsigned tuning=controls.load(std::memory_order_relaxed);
     // The player-count screen reserves Triangle for Online Play. Keep
     // navigation available even when a driving action uses that button.
-    const uint64_t mapping=::tuning::current_bindings();
+    PadState states[4];
     for (unsigned i = 0; i < 4; ++i) {
-        PadState p=game_pad(pads[i],tuning&255,tuning>>8,mapping);
+        const uint64_t mapping=::tuning::current_bindings(i);
+        auto &p=states[i];
+        p=game_pad(pads[i],tuning&255,tuning>>8,mapping);
         if (ports) {
             if (i) p=PadState{};
             p.connected=i<ports;
             p.buttons&=~PAD_START;
         }
-        pad_set_state(i,p);
     }
+    if (!ports && ::tuning::current_bindings()) {
+        const auto owner=shared_pause(states,::tuning::local_players.load(std::memory_order_relaxed),
+            ::tuning::guide_player.load(std::memory_order_relaxed),
+            ::tuning::pause_guide.load(std::memory_order_relaxed));
+        ::tuning::guide_player.store(owner,std::memory_order_relaxed);
+    }
+    for (unsigned i=0;i<4;i++) pad_set_state(i,states[i]);
 }
 
 FrameLayout guest_update(const AppPad pads[4], uint32_t *pixels, int stride, int aa, int sharpness) {

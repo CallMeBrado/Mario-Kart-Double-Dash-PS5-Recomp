@@ -18,6 +18,27 @@ inline uint16_t menu_axes(uint16_t axes,uint16_t keys,unsigned mode)
     return axes;
 }
 
+// The offline pause menu reads port one. Forward the requesting player's
+// Start and menu navigation only. Inputs used to drive each kart stay local.
+inline unsigned shared_pause(PadState (&pads)[4],unsigned count,unsigned owner,bool guide)
+{
+    if (count<2 || count>4 || !pads[0].connected) return 0;
+    if (!guide) {
+        for (unsigned i=0;i<count;i++) if (pads[i].connected && (pads[i].buttons&PAD_START)) {
+            pads[0].buttons|=PAD_START;
+            return i;
+        }
+    }
+    if (owner>=count || !pads[owner].connected) return 0;
+    if (guide && owner) {
+        const auto &p=pads[owner];
+        pads[0].buttons|=p.buttons&(PAD_START|PAD_A|PAD_B|PAD_UP|PAD_DOWN|PAD_LEFT|PAD_RIGHT);
+        if (p.stick_y!=128) pads[0].stick_y=p.stick_y;
+        if (p.stick_x!=128) pads[0].stick_x=p.stick_x;
+    }
+    return owner;
+}
+
 // Pure conversion for each SI channel. Never carry buttons across a disconnect.
 inline PadState game_pad(AppPad p, int dead_zone=15, int sensitivity=100,uint64_t binding=0)
 {

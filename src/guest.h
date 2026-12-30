@@ -37,6 +37,8 @@ void guest_set_pads(const AppPad pads[4]);
 int guest_options(int volume,int dead_zone,int sensitivity,int interpolate,int anisotropy);
 void guest_tuning(const Tuning *settings);
 int guest_pause_guide(void);
+const unsigned char *guest_controller_art(void);
+unsigned guest_motor_mask(void);
 #ifdef __PROSPERO__
 /* Called on the UI thread only after a successful boot. */
 int ps5_capture_pad(int captured);
