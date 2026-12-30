@@ -33,6 +33,19 @@ up to 120 fps, select 2160p and the 120 fps cap, leave frame interpolation on
 in Picture, then restart. A 120 Hz display is required. Interpolation
 adds race views while physics and inputs keep their normal timing.
 
+In Controls, choose Player to set up each local controller. Classic keeps
+the default layout. Modern uses R2 to accelerate, L2 to brake, L1 or Cross
+to drift and R1 to switch drivers. Open Button mapping to edit actions on
+the diagram. Your Custom layout stays saved when you switch presets.
+
+Vibration starts at 70%. Set it to 0% to turn it off or select Test rumble
+to feel a short pulse. Button style changes the shared prompts between
+PlayStation, Xbox and GameCube. It does not change controller compatibility.
+
+Widescreen menus are on by default when widescreen is active. Switch off
+View > Widescreen menus to keep 4:3 menus with widescreen races. Movies
+retain their original aspect ratio.
+
 For HD textures, choose System > Upload texture pack. Use one compatible
 Dolphin ZIP with BC7 DDS or 8-bit PNG images. Restart after installing.
 
@@ -64,7 +77,8 @@ Network and privacy
 -------------------
 Anonymous reports are on by default. They include a persistent random
 installation identifier, console model and system software version, boot
-state, frame rate, render resolution, controller count and periodic
+state, frame rate, render resolution, controller count, current course,
+diagnostics for slowdowns, freezes and port errors, and periodic
 480 x 270 game screenshots for the maintainer. The maintainer can also
 watch a game live outside online play without an on-screen indicator.
 Turn off Send anonymous logs in System to stop reporting and image sharing.

@@ -2,11 +2,15 @@
 
 ## What's new
 
-**Stay with your public lobby.** After a VS race or battle, stay on the results screen for eight seconds to vote again with the same group. The next ballot offers four choices and leaves out the course or arena you just played. Press **Circle** on results to leave and keep your earned XP.
+Hold player one’s touchpad for one second to open **Port settings**. Thanks to @P1XEL0711 for suggesting these changes in [issue #1](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/issues/1).
 
-**Join the next round.** Quick Match looks for an open vote first. If a compatible public match is already underway and has space, you can see the current course or arena and your place in line. You join the next vote automatically. Press **Circle** to cancel. Private rooms stay invite-only.
+- **DualSense rumble.** Under **Controls**, choose a player and set **Vibration** from 0% to 100%. It starts at 70%. **Test rumble** sends a short pulse to that controller.
+- **Visual remapping.** Each local player can save a separate layout. Open **Button mapping**, highlight an action, press Cross and press the new button. The diagram highlights your selection. Occupied buttons swap automatically. Existing bindings carry over.
+- **Modern preset.** Select **Controls → Layout → Modern** for R2 acceleration, L2 braking, L1 or Cross to drift, and R1 to switch drivers. Classic remains the default. Switching presets preserves your Custom map.
+- **Button styles.** Choose PlayStation, Xbox or GameCube prompts under **Controls → Button style**. This changes the shared symbols. Controller compatibility still depends on your console and adapter.
+- **16:9 menus.** Local and online menus use the extra width without stretching text, portraits or karts. No texture pack is required. Turn off **View → Widescreen menus** to keep 4:3 menus with widescreen races. The title art has checkered side panels and movies keep their original framing.
 
-**Compatibility.** Update to v{version} for public queues and rematches. Older clients can still join open votes and play one round. If you run your own relay, update it before installing the new client.
+The split-screen pause legend now follows the player who paused. We tested at 4K on PS5 with the HD pack, confirmed vibration on a physical DualSense and verified that Player 2 could pause and resume with Modern controls. The four-player test used three virtual controllers.
 
 **Updating from an earlier version?** Close the game, update the existing `PPSA94042` folder and keep `/data/mkdd/` intact. You can keep using your installed ISO and texture pack.
 
@@ -29,7 +33,7 @@
 
 New installations start at 60 fps. If you choose 4K on the first start, full 4K output begins with the next launch. Restart after changing resolution, display mode or HD textures. Press Triangle at **How many players?** for online play. Each console contributes one online player. Performance varies with the course, effects and network.
 
-**Reporting is on by default.** The maintainer receives performance data, console model, system software version, a random installation ID and periodic 480 × 270 game screenshots. Outside online play, the maintainer can also watch the game live without an on-screen indicator. Turn off **System → Send anonymous logs** to stop reporting and image sharing. Online matchmaking uses separate identifiers and records connections and match results.
+**Reporting is on by default.** Reports now include the current course and diagnostics for slowdowns, freezes and port errors. The maintainer also receives performance data, console model, system software version, a random installation ID and periodic 480 × 270 game screenshots. Outside online play, the maintainer can also watch the game live without an on-screen indicator. Turn off **System → Send anonymous logs** to stop reporting and image sharing. Online matchmaking uses separate identifiers and records connections and match results.
 
 The release includes the native port, its runtime, icon, launch artwork and notices. It contains no disc image, texture pack, save or private settings.
 

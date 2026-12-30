@@ -1,14 +1,15 @@
 # Mario Kart: Double Dash!! for PS5
 
-[**Download v1.1.1 for PS5**](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.1.1/PPSA94042-1.1.1.zip) · [Release notes](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/tag/v1.1.1) · [SHA-256 checksum](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.1.1/SHA256SUMS)
+[**Download v1.2.0 for PS5**](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.2.0/PPSA94042-1.2.0.zip) · [Release notes](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/tag/v1.2.0) · [SHA-256 checksum](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.2.0/SHA256SUMS)
 
 Race with up to four players on one PS5, share a kart in co-op, or host an
 eight-player Grand Prix online. This unofficial native port adds widescreen
 racing, remappable DualSense controls and optional frame interpolation.
 
-**New in v1.1.1** — Stay with your public lobby between rounds. If a
-compatible race or battle is underway and has room, Quick Match reserves
-your spot in the next vote. [How public matchmaking works](docs/online.md#join-a-public-match)
+**New in v1.2.0** — Play with 16:9 menus, DualSense rumble and a separate
+controller layout for each local player. Hold P1’s touchpad for one second
+and open **Controls** to try the Modern preset, remap buttons on the diagram
+or choose PlayStation, Xbox or GameCube prompts. [See the controls guide](docs/controls.md#controller-layouts-and-vibration).
 
 **You need a homebrew-enabled PS5 and your own uncompressed North American
 GameCube ISO (`GM4E01`).** The download contains the port and runtime. Supply
@@ -27,7 +28,7 @@ to open it at full size.
 
 ## Install and play
 
-1. Extract [`PPSA94042-1.1.1.zip`](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.1.1/PPSA94042-1.1.1.zip) into
+1. Extract [`PPSA94042-1.2.0.zip`](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.2.0/PPSA94042-1.2.0.zip) into
    `/data/homebrew/` so the executable is at `/data/homebrew/PPSA94042/eboot.bin`.
    Check that another title isn't already using this ID.
 2. Run ShadowMountPlus and launch the game as the registered PS5 user who
@@ -65,7 +66,7 @@ Online play uses one player per console.
   See [room settings](docs/online.md#room-settings) for engine class,
   item rules and CPU opponents.
 
-Update to v1.1.1 to queue or stay for another public round. Earlier clients
+Public queues and rematches require v1.1.1 or later. Earlier clients
 can still join an open vote and play one round. Server operators should
 [update the relay](docs/online.md#host-with-docker-and-nginx-proxy-manager)
 before distributing the new client.
@@ -73,8 +74,8 @@ before distributing the new client.
 ## Graphics and controls
 
 - **Widescreen** is on by default. Races show extra scenery on both sides.
-  The development build also extends the menu backgrounds and spaces out
-  the controls for 16:9. Turn off **View → Widescreen menus** for the
+  Local and online menus use the extra space while keeping text, artwork
+  and 3D previews in proportion. Turn off **View → Widescreen menus** for the
   original 4:3 menus while keeping races wide. The title illustration
   stays intact with checkered trim on both sides. Movies keep their
   original framing.
@@ -89,12 +90,17 @@ before distributing the new client.
 - **Default controls** use Cross to accelerate, Circle to brake, L2 or R2
   to drift and R1 to switch drivers. Race prompts and the pause diagram
   follow your [custom bindings](docs/controls.md).
-- **Development build** — Open **Port settings → Controls** to choose
-  Classic, Modern (R2 to accelerate and L2 to brake) or a custom layout
-  for each player. The [controller guide](docs/controls.md#controller-layouts-and-vibration)
-  covers the interactive diagram, vibration test and PlayStation, Xbox
-  and GameCube prompts. A [4K PS5 test](docs/ps5-rendering.md#controller-and-menu-checks)
-  verified the menus, remapping and vibration on a connected DualSense.
+- **Modern controls** put acceleration on R2 and braking on L2. Drift
+  with L1 or Cross. R1 still switches drivers. Pick **Classic**, **Modern**
+  or **Custom** for each of P1–P4 under **Port settings → Controls**.
+- **Vibration** starts at 70%. Adjust it per player from 0% to 100% and
+  use **Test rumble** to check the selected controller.
+- **Button style** changes the shared prompts across the game and port
+  menus. Xbox and GameCube symbols use the same physical button positions.
+  Controller compatibility still depends on your console and adapter.
+
+See the [4K PS5 test results](docs/ps5-rendering.md#controller-and-menu-checks)
+for the widescreen menus, controller mapping and DualSense vibration.
 
 ## Saves, updates and privacy
 
@@ -124,7 +130,7 @@ for progression, rankings and moderation. [Online play and data](docs/online.md)
 
 ## Build from source
 
-Players can use the [release ZIP](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.1.1/PPSA94042-1.1.1.zip) directly.
+Players can use the [release ZIP](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.2.0/PPSA94042-1.2.0.zip) directly.
 To build the port, follow [Rebuild and verify](#rebuild-and-verify) with your
 own disc. Disc images, generated game code, compiled binaries, raw captures,
 logs and saves stay outside version control.
