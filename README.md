@@ -93,7 +93,8 @@ before distributing the new client.
   Classic, Modern (R2 to accelerate and L2 to brake) or a custom layout
   for each player. The [controller guide](docs/controls.md#controller-layouts-and-vibration)
   covers the interactive diagram, vibration test and PlayStation, Xbox
-  and GameCube prompts. PS5 hardware testing is pending.
+  and GameCube prompts. A [4K PS5 test](docs/ps5-rendering.md#controller-and-menu-checks)
+  verified the menus, remapping and vibration on a connected DualSense.
 
 ## Saves, updates and privacy
 

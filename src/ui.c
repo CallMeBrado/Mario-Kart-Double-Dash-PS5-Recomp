@@ -1005,11 +1005,13 @@ UiPanels ui_draw(const Ui *ui, uint32_t *pixels, int stride, const UiStats *stat
     Canvas c = {pixels, stride};
     const PadConfig *paused=&ui->tune.pad[ui->pause_guide>=1 && ui->pause_guide<=4 ? ui->pause_guide-1 : 0];
     if (ui->open) panels.rects[panels.count++] = ui->updates_page ? updates(c, ui) : menu(c, ui, stats);
-    else if (ui->pause_guide && (memcmp(paused->keys,default_keys,BIND_COUNT) || paused->swap_sticks || ui->tune.glyphs)) {
+    else if (ui->pause_guide && (ui->pause_guide>1 || memcmp(paused->keys,default_keys,BIND_COUNT) ||
+                                 paused->swap_sticks || ui->tune.glyphs)) {
         char line[120];
         const unsigned char *keys=paused->keys;
-        snprintf(line,sizeof line,"Pause   %s      /      Select   %s      /      Navigate   %s  +  %s",
-                 pad_label(ui->tune.glyphs,keys[7]),pad_label(ui->tune.glyphs,keys[0]),pad_label(ui->tune.glyphs,keys[8]),pad_label(ui->tune.glyphs,keys[10]));
+        snprintf(line,sizeof line,"P%d      Pause   %s      /      Select   %s      /      Navigate   %s  +  %s",
+                 ui->pause_guide,pad_label(ui->tune.glyphs,keys[7]),pad_label(ui->tune.glyphs,keys[0]),
+                 pad_label(ui->tune.glyphs,keys[8]),pad_label(ui->tune.glyphs,keys[10]));
         int width=ui_label_width(22,line)+48;
         UiRect r={(WIDTH-width)/2,1033,width,39};
         panels.rects[panels.count++]=r;

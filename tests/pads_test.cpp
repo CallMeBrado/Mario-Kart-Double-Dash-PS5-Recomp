@@ -91,6 +91,13 @@ static void test_layouts()
     }
     tuning::driving=false;
     for (int i=0;i<4;i++) assert(!tuning::current_bindings(i));
+    // Four-player VS doesn't draw the controller diagram. Retain the
+    // pausing player's bindings until the shared menu has closed.
+    tuning::split_pause=true;
+    assert(!tuning::pause_guide && tuning::in_pause_menu());
+    assert(tuning::current_bindings(1)==control_word(&t.pad[1]));
+    tuning::split_pause=false;
+    assert(!tuning::current_bindings(1));
     PadState slots[4];
     for (auto &p:slots) p.connected=true;
     slots[1].buttons=PAD_START|PAD_R;

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "menu_layout.h"
+#include "player_menu.h"
 #include <cassert>
 #include <cstdio>
 
@@ -61,7 +62,28 @@ static void check_packed(const gx::Batch &b) {
     }
 }
 
+static void check_menu_probe() {
+    // The one-shot console check must stop on the active row with either
+    // the original 240-pixel side bars or the edge-to-edge ribbons.
+    constexpr int stride=1920;
+    for (int inset:{0,240}) {
+        std::vector<uint32_t> pixels(stride*1080);
+        for (int y=62;y<121;y++)
+            for (int x=445;x<1490;x++) pixels[y*stride+x]=0xffffff00;
+        assert(!selected_player(pixels.data(),stride));
+        for (int selected=1;selected<=4;selected++) {
+            for (int row=1;row<=4;row++) {
+                const int y0=274+208*(row-1);
+                for (int y=y0;y<y0+30;y++) for (int x=inset+20;x<inset+60;x++)
+                    pixels[y*stride+x]=row==selected ? 0xffa8d6e8 : 0xff0083cf;
+            }
+            assert(selected_player(pixels.data(),stride)==selected);
+        }
+    }
+}
+
 int main() {
+    check_menu_probe();
     menus::Layout menu;
     gx::Batch b;
     add(b,menus::white,0,0,608,448,8,8);

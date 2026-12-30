@@ -367,7 +367,7 @@ void guest_tuning(const Tuning *t) {
 }
 
 int guest_pause_guide(void) {
-    return tuning::pause_guide.load(std::memory_order_relaxed) ?
+    return tuning::in_pause_menu() ?
            1+(int)tuning::guide_player.load(std::memory_order_relaxed) : 0;
 }
 
@@ -395,7 +395,7 @@ void guest_set_pads(const AppPad pads[4]) {
     if (!ports && ::tuning::current_bindings()) {
         const auto owner=shared_pause(states,::tuning::local_players.load(std::memory_order_relaxed),
             ::tuning::guide_player.load(std::memory_order_relaxed),
-            ::tuning::pause_guide.load(std::memory_order_relaxed));
+            ::tuning::in_pause_menu());
         ::tuning::guide_player.store(owner,std::memory_order_relaxed);
     }
     for (unsigned i=0;i<4;i++) pad_set_state(i,states[i]);

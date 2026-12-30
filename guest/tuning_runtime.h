@@ -20,9 +20,12 @@ inline unsigned read_motors() {
 }
 inline std::atomic<unsigned> sound{0x646464},camera{0x6464},hud{0x323264};
 inline std::atomic<bool> driving{};
-inline std::atomic<bool> pause_guide{};
+inline std::atomic<bool> pause_guide{},split_pause{};
+inline bool in_pause_menu() {
+    return pause_guide.load(std::memory_order_relaxed) || split_pause.load(std::memory_order_relaxed);
+}
 inline uint64_t current_bindings(unsigned port=0) {
-    return driving.load(std::memory_order_relaxed) || pause_guide.load(std::memory_order_relaxed)
+    return driving.load(std::memory_order_relaxed) || in_pause_menu()
            ? bindings[port].load(std::memory_order_relaxed) : 0;
 }
 

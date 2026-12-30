@@ -54,6 +54,27 @@ exceeded 21 ms. The three course changes had isolated gaps of 110,
 35 and 131 ms respectively. No new HD uploads were submitted on those
 three updates. These are application timings from one run.
 
+## Controller and menu checks
+
+The development build ran at 3840 × 2160 with 60 Hz output and the HD
+texture pack enabled. Local captures covered player selection, the online
+mode picker, driver and kart selection, course selection and the pause menu.
+The Controls tab showed Modern's R2 and L2 assignments. Assigning Square
+to acceleration moved the item action to R2. The test also switched the
+prompts between PlayStation, Xbox and GameCube.
+
+A tester holding the DualSense confirmed three separate pulses at 70%
+strength. The PS5 accepted the start and stop commands for each pulse.
+A scripted run on Luigi Circuit also sent vibration commands during play.
+The four-player test used one physical controller and three simulated
+controllers. It did not test four physical motors or an Xbox adapter.
+Player 2 used Modern controls to open the compact pause menu and resume
+with R2. The pause legend identified P2 and showed the assigned button.
+
+After removing the temporary input script, the 2160p player-selection
+test recorded 600 rendered frames over 10.01 seconds. The longest interval
+was 17.73 ms. This measurement covers the menu at the 60 fps cap.
+
 ## Local multiplayer
 
 One PS5 ran Luigi Circuit with widescreen, High AA, sharpness off, the

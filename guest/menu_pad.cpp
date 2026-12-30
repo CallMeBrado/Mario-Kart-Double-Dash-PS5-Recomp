@@ -28,6 +28,11 @@ void __real_fn_8001DD10(CPU *);
 void __real_fn_800EFF3C(CPU *);
 
 void __wrap_fn_8001DD10(CPU *c) {
+    // The compact split-screen pause menu has no controller diagram.
+    // Read GM4E01 PauseManager::mIsPause on the guest input thread.
+    const unsigned players=tuning::local_players.load(std::memory_order_relaxed);
+    tuning::split_pause.store(players>=2 && players<=4 && mem_r8(0x803cb6dc)!=0,
+                              std::memory_order_relaxed);
     // Only the guest thread edits guest memory while the game is running.
     static unsigned previous_style;
     const unsigned style=tuning::glyphs.load(std::memory_order_relaxed);
