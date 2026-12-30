@@ -11,6 +11,8 @@
 ![Frame rate](https://img.shields.io/badge/up%20to-120%20fps-7B4DFF?style=for-the-badge)
 ![Resolution](https://img.shields.io/badge/up%20to-4K-3EC98A?style=for-the-badge)
 
+[![Get it on RecompStore](https://recompstore.com/assets/press/badge-dark.svg)](https://recompstore.com/game/PPSA94042)
+
 [**Download**](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/latest) · [Features](#features) · [Install](#install) · [First launch](#first-launch) · [Picture choices](#picture-choices) · [PS5 settings](#ps5-settings) · [Help](#help) · [Build it](#build-it)
 
 </div>
