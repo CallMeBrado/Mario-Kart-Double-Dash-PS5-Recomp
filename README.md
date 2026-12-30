@@ -1,148 +1,246 @@
-# Mario Kart: Double Dash!! for PS5
+<div align="center">
 
-[**Download v1.2.0 for PS5**](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.2.0/PPSA94042-1.2.0.zip) · [Release notes](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/tag/v1.2.0) · [SHA-256 checksum](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.2.0/SHA256SUMS)
+<img src="docs/images/banner.jpg" alt="Mario and Peach racing alongside Yoshi and Daisy" width="100%">
 
-Race with up to four players on one PS5, share a kart in co-op, or host an
-eight-player Grand Prix online. This unofficial native port adds widescreen
-racing, remappable DualSense controls and optional frame interpolation.
+# Mario Kart: Double Dash!! on PS5
 
-**New in v1.2.0** — Play with 16:9 menus, DualSense rumble and a separate
-controller layout for each local player. Hold P1’s touchpad for one second
-and open **Controls** to try the Modern preset, remap buttons on the diagram
-or choose PlayStation, Xbox or GameCube prompts. [See the controls guide](docs/controls.md#controller-layouts-and-vibration).
+**Two drivers, one kart. Race with up to four players on one PS5 or eight online in this native GameCube port.**
 
-**You need a homebrew-enabled PS5 and your own uncompressed North American
-GameCube ISO (`GM4E01`).** The download contains the port and runtime. Supply
-the disc image and any optional texture pack separately.
+![Platform](https://img.shields.io/badge/platform-PS5%20homebrew-0070D1?style=for-the-badge&logo=playstation&logoColor=white)
+[![Release](https://img.shields.io/github/v/release/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp?style=for-the-badge&color=FFC933&label=release)](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/latest)
+![Frame rate](https://img.shields.io/badge/up%20to-120%20fps-7B4DFF?style=for-the-badge)
+![Resolution](https://img.shields.io/badge/up%20to-4K-3EC98A?style=for-the-badge)
+
+[**Download**](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/latest) · [Features](#features) · [Install](#install) · [First launch](#first-launch) · [Picture choices](#picture-choices) · [PS5 settings](#ps5-settings) · [Help](#help) · [Build it](#build-it)
+
+</div>
+
+---
+
+## Features
+
+- 🎮 **Play on the couch.** Race in split screen or share a kart with a friend. One drives while the other handles items and side attacks.
+- 🌐 **Race online.** Vote for a course, stay together between rounds or host a private Grand Prix with your own cup and rules.
+- 🎈 **Battle with up to four players** in Balloon Battle, Shine Thief or Bob-omb Blast.
+- 🏁 **Chase a ghost** in Time Trials, compare lap times and climb the world rankings.
+- ⚡ **Race in widescreen** at up to 4K and up to 120 fps with frame interpolation on a 120 Hz display.
+- 🔘 **Set up each controller.** Choose Classic, Modern or Custom, adjust rumble and pick PlayStation, Xbox or GameCube prompts.
+- 🎨 **Add an HD texture pack** from a phone or computer, at setup or later.
+- 💾 **Keep separate saves** for registered PS5 users, including trophies and unlocks.
+
+> [!NOTE]
+> **Already on v1.2.0?** If R2 selects menu options, reinstall the [corrected ZIP](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.2.0/PPSA94042-1.2.0.zip). It keeps the same version number. Cross selects and Circle goes back in menus, including pause. Modern still uses R2 to accelerate in races.
 
 ## Screenshots
 
-| [![Mario and Luigi racing along Rainbow Road](screenshots/01-rainbow-road.png)](screenshots/01-rainbow-road.png) | [![The pack races across the deck of Daisy Cruiser](screenshots/02-daisy-cruiser.png)](screenshots/02-daisy-cruiser.png) |
+Captured on PS5 with an optional HD texture pack. Select a picture to see it at full size.
+
+| Rainbow Road | Daisy Cruiser |
 | :---: | :---: |
-| **Rainbow Road** | **Daisy Cruiser** |
-| [![Three karts airborne on DK Mountain](screenshots/03-dk-mountain.png)](screenshots/03-dk-mountain.png) | [![Four players chasing the Shine on Nintendo GameCube](screenshots/04-shine-thief.png)](screenshots/04-shine-thief.png) |
+| [<img src="screenshots/01-rainbow-road.png" alt="Mario and Luigi racing on Rainbow Road">](screenshots/01-rainbow-road.png) | [<img src="screenshots/02-daisy-cruiser.png" alt="Karts racing across the deck of Daisy Cruiser">](screenshots/02-daisy-cruiser.png) |
 | **DK Mountain** | **Shine Thief** |
+| [<img src="screenshots/03-dk-mountain.png" alt="Three karts airborne on DK Mountain">](screenshots/03-dk-mountain.png) | [<img src="screenshots/04-shine-thief.png" alt="Four players chasing the Shine on the Nintendo GameCube arena">](screenshots/04-shine-thief.png) |
 
-Captured on PS5 with an optional HD texture pack enabled. Select any image
-to open it at full size.
+## What you need
 
-## Install and play
+| | |
+| --- | --- |
+| **PS5** | A homebrew-enabled PS5 running [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus) and a registered local user for your save |
+| **Game** | Your own uncompressed North American GameCube ISO (`GM4E01`). The download contains the port and runtime. |
+| **Phone or computer** | A browser on the same trusted network as the PS5 for the first upload |
+| **Storage** | Room for the app, your ISO and any optional texture ZIP |
+| **TV** | A 120 Hz display for 120 fps. The game starts at 60 fps. |
 
-1. Extract [`PPSA94042-1.2.0.zip`](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.2.0/PPSA94042-1.2.0.zip) into
-   `/data/homebrew/` so the executable is at `/data/homebrew/PPSA94042/eboot.bin`.
-   Check that another title isn't already using this ID.
-2. Run ShadowMountPlus and launch the game as the registered PS5 user who
-   should own the save. On first launch, open the address on the TV from a
-   phone or computer on the same trusted network.
-3. Enter the six-digit code if prompted. Select your ISO, optionally add a
-   [Dolphin texture ZIP](docs/setup.md#hd-texture-packs), then choose **Send to PS5**.
-   After verification, choose a resolution and the game starts. Later launches skip setup.
-4. Press **Options** to start. Hold player one's **touchpad for one second**
-   outside an online match to open Port settings. Use **L1** and **R1**
-   to change tabs.
+## Install
 
-[Setup and troubleshooting](docs/setup.md) · [DualSense controls](docs/controls.md) · [Online guide](docs/online.md) · [Reporting preferences](docs/reports.md)
+### With RecompStore
 
-## Racing and battle modes
+1. Open **Games** in RecompStore on your PS5.
+2. Find [Mario Kart: Double Dash!!](https://recompstore.com/game/PPSA94042) by **CallMeBrado** and choose **Install**.
+3. Launch it from the home screen and follow [First launch](#first-launch).
 
-| Mode | Players | How to start |
+### Manually
+
+1. Download [`PPSA94042-1.2.0.zip`](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.2.0/PPSA94042-1.2.0.zip) from the [release page](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/tag/v1.2.0). You can verify it with [SHA256SUMS](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.2.0/SHA256SUMS).
+2. Unzip it. Check that another app isn't already using the title ID `PPSA94042`.
+3. Use FTP to copy the whole `PPSA94042` folder to `/data/homebrew/` on the PS5. Check that the executable is here.
+
+   ```text
+   /data/homebrew/PPSA94042/eboot.bin
+   ```
+
+4. Run ShadowMountPlus and open the game from the home screen.
+
+### Update
+
+> [!IMPORTANT]
+> Wait for saving to finish, close the game and **keep `/data/mkdd/` intact**. It holds your uploaded ISO, HD textures, port settings and [per-user saves](docs/setup.md#saves-and-updates).
+
+Install the update in RecompStore or copy the new `PPSA94042` folder over the existing one. If you're moving from an older shared save, launch first as the user who should inherit it. To change saves, close the game, switch PS5 users and relaunch.
+
+## First launch
+
+1. **Choose your PS5 user.** Launch as the registered user who should own the save.
+2. **Open the upload page.** On your phone or computer, open the HTTP address shown on the TV. Enter the six-digit code if prompted.
+3. **Send your game.** Choose your uncompressed `GM4E01` ISO and, optionally, one [Dolphin HD texture ZIP](docs/setup.md#hd-texture-packs). Select **Send to PS5** and leave the page open through verification.
+4. **Pick a resolution.** Use Up or Down and press Cross to confirm. 1440p is preselected.
+5. **Press Options** on the title screen. Later launches skip the upload when the game finds a valid ISO.
+
+Keep the upload page on your trusted local network. It closes automatically after setup.
+
+## Play online
+
+Press **Triangle** at **How many players?** Each PS5 runs the game locally and contributes one online player. Local split screen stays separate.
+
+| Mode | How to play |
+| --- | --- |
+| **Quick Match** | Press Cross on VS Race or a battle mode, pick your team and vote. If a compatible match is underway and has room, you can wait for the next vote. |
+| **Private room** | Press Square to host or Triangle to join with an eight-digit code. Set the engine class, items, CPU opponents and race count. |
+| **Grand Prix** | Choose Grand Prix to host a private cup. Pick a standard cup or build your own track order. |
+| **Time Trials** | Press L1 on the mode screen to see course records and race ghosts. |
+
+Stay on public results for eight seconds to vote again with the group. Press Circle on results to leave and keep your XP. See the [online guide](docs/online.md) for friends, rankings, room settings and [hosting a relay](docs/online.md#host-with-docker-and-nginx-proxy-manager).
+
+## Picture choices
+
+Choose a resolution on first launch. You can also use **Picture → Graphics preset** in Port settings.
+
+| Choice | Resolution | Frame cap | Anti-aliasing | Texture filtering |
+| --- | --- | --- | --- | --- |
+| **Performance** | 1440p | 120 fps | Low | 4× |
+| **Quality** | 2160p (4K) | 60 fps | High | 16× |
+
+For **4K at up to 120 fps**, select **2160p** and the **120 fps** cap in Graphics. Leave **Picture → Frame interpolation** on and restart. Interpolation adds frames between game updates while the simulation keeps its original timing.
+
+In [one 4K Mushroom Cup run on PS5](docs/ps5-rendering.md#4k-mushroom-cup), the four driving sections averaged **119.71 rendered fps** including interpolated frames. Loading and results were excluded. Performance varies by course, effects and player count.
+
+## PS5 settings
+
+Hold **Player 1’s touchpad for one second** outside an online match to open **Port settings**. Use **L1 / R1** to switch tabs. Pause an offline race first if you want to stop the action.
+
+| Tab | What you can change |
+| --- | --- |
+| **Graphics** | Frame cap, render resolution, widescreen, anti-aliasing, sharpening and HD textures |
+| **Picture** | Presets, anisotropic filtering, interpolation, brightness, contrast and saturation |
+| **Play** | Master volume, left stick dead zone and steering sensitivity |
+| **Audio** | Music, engines and effects |
+| **View** | Camera distance, field of view, HUD size and position, and widescreen menus |
+| **Controls** | Per-player layout, button mapping, vibration, trigger threshold and shared button style |
+| **System** | FPS counter, debug info, anonymous logs, notifications, texture upload and update checks |
+
+Widescreen menus are on by default. They keep text, characters and karts in proportion. Turn off **View → Widescreen menus** to keep races wide and menus in 4:3. The title illustration has checkered side panels. Movies retain their original framing.
+
+### Controller layouts
+
+| Action | Classic (default) | Modern |
 | --- | --- | --- |
-| Local play | 1–4 | Sign additional controllers into separate PS5 users. Choose split screen or shared-kart co-op. |
-| Online VS | 2–8 | Press **Triangle** at **How many players?**, then **Cross** on VS Race. Pick your drivers and kart, then vote for a course. |
-| Private Grand Prix | Up to 8 | Choose **Grand Prix** in Online Play. Choose a cup or build your own track order. |
-| Online Battle | 2–4 | Choose Balloon Battle, Shine Thief or Bob-omb Blast. |
-| Time Trials | Solo | Press **L1** on the online mode screen for course records and ghosts. |
+| Accelerate / brake | Cross / Circle | R2 / L2 |
+| Drift or side attack | L2 / R2 | L1 / Cross |
+| Switch drivers | R1 | R1 |
+| Use item | Square or Triangle | Square or Triangle |
+| Select / back in menus | Cross / Circle | Cross / Circle |
 
-Online play uses one player per console.
+Choose **Controls → Player** and open **Button mapping** to edit a layout. The diagram highlights the selected action. Vibration starts at 70%. The [controller guide](docs/controls.md#controller-layouts-and-vibration) covers custom bindings, rumble and button styles.
 
-- **Quick Match** looks for an open vote first. If you join the queue,
-  the waiting screen shows the current course or arena and your place
-  in line. Press **Circle** to cancel.
-- **Play again** by staying on the results screen for eight seconds.
-  Everyone who stays gets a fresh ballot with the waiting players.
-  Press **Circle** on results to leave and keep your earned XP.
-- **Private rooms** stay separate from Quick Match. On the mode screen,
-  press **Square** to host or **Triangle** to join by eight-digit code.
-  See [room settings](docs/online.md#room-settings) for engine class,
-  item rules and CPU opponents.
+## Help
 
-Public queues and rematches require v1.1.1 or later. Earlier clients
-can still join an open vote and play one round. Server operators should
-[update the relay](docs/online.md#host-with-docker-and-nginx-proxy-manager)
-before distributing the new client.
+| What you see | What to do |
+| --- | --- |
+| Setup won't open | Use the exact `http://` address and port shown on the TV. Check that both devices are on the same network. |
+| The ISO is rejected | Check the region and revision. Use an uncompressed full or trimmed `GM4E01` ISO with all game data intact. RVZ and ZIP files won't work as discs. |
+| You want to add textures later | Choose **System → Upload texture pack**, send the ZIP and restart. |
+| 4K still looks like 1440p | Full 4K output begins on the next launch after you choose 2160p during setup. |
+| The game stays at 60 fps | Check that your display and PS5 output support 120 Hz, select the 120 fps cap and enable frame interpolation. Restart the game. |
+| Your save is missing | Close the game and launch as the same registered PS5 user. Keep the contents of `/data/mkdd/` when updating. |
 
-## Graphics and controls
+[Setup and troubleshooting](docs/setup.md) · [Controls](docs/controls.md) · [Online play](docs/online.md) · [Open an issue](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/issues)
 
-- **Widescreen** is on by default. Races show extra scenery on both sides.
-  Local and online menus use the extra space while keeping text, artwork
-  and 3D previews in proportion. Turn off **View → Widescreen menus** for the
-  original 4:3 menus while keeping races wide. The title illustration
-  stays intact with checkered trim on both sides. Movies keep their
-  original framing.
-- **Resolution** is your choice on the first start: 4K, 1440p (recommended),
-  1080p or the original 448p. The frame rate starts at 60 fps. For 4K on a 120 Hz
-  display, choose **Graphics → Render resolution → 2160p** and the **120 fps**
-  cap. Leave **Picture → Frame interpolation** on and restart. Interpolation
-  adds intermediate race views while the simulation stays near 60 Hz.
-  [Performance varies by scene and display.](docs/ps5-rendering.md)
-- **HD textures** support Dolphin ZIPs with BC7 DDS or 8-bit PNG images.
-  To add a pack later, use **System → Upload texture pack**, then restart.
-- **Default controls** use Cross to accelerate, Circle to brake, L2 or R2
-  to drift and R1 to switch drivers. Race prompts and the pause diagram
-  follow your [custom bindings](docs/controls.md).
-- **Modern controls** put acceleration on R2 and braking on L2. Drift
-  with L1 or Cross. R1 still switches drivers. Pick **Classic**, **Modern**
-  or **Custom** for each of P1–P4 under **Port settings → Controls**.
-- **Vibration** starts at 70%. Adjust it per player from 0% to 100% and
-  use **Test rumble** to check the selected controller.
-- **Button style** changes the shared prompts across the game and port
-  menus. Xbox and GameCube symbols use the same physical button positions.
-  Controller compatibility still depends on your console and adapter.
+## Privacy
 
-See the [4K PS5 test results](docs/ps5-rendering.md#controller-and-menu-checks)
-for the widescreen menus, controller mapping and DualSense vibration.
+- **Anonymous reports are on by default.** The maintainer receives performance data, the course being played, diagnostics for slowdowns, freezes and port errors, the console model and system software version, a persistent random installation ID and periodic 480 × 270 game screenshots.
+- Outside online play, the maintainer can also watch the game live without an on-screen indicator. Game images can show names and initials.
+- Turn off **System → Send anonymous logs** to stop reports and image sharing. Before first launch, you can set `anonymous_logs = 0` in `/data/mkdd/port-settings.ini`. This choice persists across updates. Update checks and notifications also require reports to be on. [Reporting details](docs/reports.md)
+- Online play uses separate player and installation identifiers. Other racers see your name and level. The relay keeps connection and match records for progression, rankings and moderation. [Online play and data](docs/online.md)
 
-## Saves, updates and privacy
+## Build it
 
-Keep **`/data/mkdd/`** when updating. It holds the uploaded ISO, optional
-textures, settings and [per-user saves](docs/setup.md#saves-and-updates).
-Close the game before switching users. If migrating a shared save, launch
-first as the user who should inherit it.
+You only need this section to build the port from source. For the corrected v1.2.0 package, use [the menu fix commit](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/commit/454ace866d56e6ea5a126c08552e9953af881527). The original v1.2.0 tag predates the ZIP replacement.
 
-Open **Port settings → System → Updates** to read release notes. Use
-**Notifications** on the same tab to control update alerts. Both features
-require **Send anonymous logs**. The game never installs an update automatically.
+Use Windows, PowerShell, Git, Python 3.11+, FFmpeg with AVIF support and the local PS5 toolchain described below. Place a single uncompressed `GM4E01` ISO in the project root or pass its path with `--iso`.
 
-**The port sends anonymous reports by default** to help find and fix problems.
-They contain performance data, the course being played, problems such as low
-frame rates, freezes and crashes, the console model and system software
-version, a persistent random installation ID and periodic 480 × 270 game
-screenshots, visible to the maintainer. Outside online play, the maintainer
-can also watch the game live without an on-screen indicator. To stop
-reporting and image sharing, turn off
-**System → Send anonymous logs**. To disable reports before first launch,
-set `anonymous_logs = 0` in `/data/mkdd/port-settings.ini`.
-[Reporting details](docs/reports.md)
+After [setting up the toolchain](#rebuild-and-verify), run these commands in the project root.
 
-Online play uses separate player and installation identifiers. Other
-players can see your racer name and level. The server keeps match records
-for progression, rankings and moderation. [Online play and data](docs/online.md)
+```powershell
+python -B tools/opengl.py
+python -B build.py --opengl
+python -B build.py --check
+```
 
-## Build from source
+The installable folder is `build/setup/PPSA94042`. Keep `build/title/PPSA94042` private because it contains your ISO. See the [release guide](docs/store/packaging.md) to package the ZIP and checksum.
 
-Players can use the [release ZIP](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.2.0/PPSA94042-1.2.0.zip) directly.
-To build the port, follow [Rebuild and verify](#rebuild-and-verify) with your
-own disc. Disc images, generated game code, compiled binaries, raw captures,
-logs and saves stay outside version control.
+<details>
+<summary><b>What's in this repository</b></summary>
 
-For a custom PS5 home screen tile, put a 512 × 512, 8-bit RGB or RGBA PNG
-in `.local/icon0.png`. Both builds use that file. Local development builds
-can fall back to the disc banner.
+| Path | What it contains |
+| --- | --- |
+| [`src/`](src/) | Port settings, browser setup, online menus, texture packs and reporting |
+| [`guest/`](guest/) | Game hooks, renderer, widescreen layouts, input mapping and saves |
+| [`platform/`](platform/) | PS5 display, audio, controllers and title metadata |
+| [`online/`](online/) | Matchmaking, race relay, rankings and Docker deployment |
+| [`tools/`](tools/) | Build, packaging and test scripts |
+| [`tests/`](tests/) | Tests for rendering, controls, uploads, profiles and multiplayer |
+| [`docs/`](docs/) | Player guides, technical notes and release instructions |
+| [`screenshots/`](screenshots/) | The four gallery images above |
 
-The PS5 fades in a 4K backdrop while the game loads. To include your own
-in a local build, place a 16:9 JPEG at `.local/mkdd-launch-source.jpg`
-before running `build.py`. The builder uses FFmpeg's Lanczos scaler and
-`etcpak` for the PS5 texture format. Local artwork stays outside Git.
+</details>
+
+<details>
+<summary><b>Toolchain setup, rebuild and verification</b></summary>
+
+## Rebuild and verify
+
+The builder reuses unchanged object files. It selects OpenGL when the SDK is installed. Use `--opengl` to require it or `--software` for the CPU-only version. Neither uploads the title.
+
+The supported DOL SHA-1 is `e389e50357d4a5076ab3d38672204658f411123d`. The input disc stays unchanged. The PS5 build checks the size of zero-filled load segments to catch earlier launch failures.
+
+Put the Pokopia builder's Zig tools in `.local/zig/` and the SDK, native runtime, link recipe, builtins and native tool in `.local/toolchain/`. Create `.local/guest.json` with these paths.
+
+```json
+{
+  "sdk": ".local/toolchain/sdk",
+  "zig": ".local/zig/zig.exe"
+}
+```
+
+For OpenGL, install GitHub CLI, Mako, PyYAML, tar and GNU patch. Run `python -B tools/opengl.py` on the first build or if the local driver predates the sample-only texture optimization. The installer verifies the [PS5 OpenGL 1.0.2 archive](https://github.com/JMUtechnologies/ps5-opengl/releases/tag/v1.0.2) and builds the two-worker driver in `.local/opengl`. The SDK retains its license files and third-party notices.
+
+The **How many players?** screen uses the supplied [DualSense artwork](assets/dualsense.avif) for all ten icons. FFmpeg decodes it into `build/art/`. If WSL lacks FFmpeg, run `python -B tools/embed_controller.py` once in PowerShell before the host tests.
+
+For release builds, supply a 512 × 512 RGB or RGBA PNG at `.local/icon0.png` and a 16:9 JPEG at `.local/mkdd-launch-source.jpg`. You can use [the banner above](docs/images/banner.jpg) as the launch artwork. The builder uses FFmpeg's Lanczos scaler and `etcpak` for the PS5 texture format. Local builds without a custom icon can fall back to the disc banner.
+
+The first build fetches pinned upstream sources into `.local/dd/` if absent. Generated game code, the disc copy, binaries, captures and local test saves stay under `build/`. Keep that folder, the source disc and `.local/` out of source control.
+
+Run the host tests after building. This machine has Clang and LLD in the PS5Build WSL distribution. The smoke test arguments set display Hz, seconds, number of pads and optional render height. It writes raw 1920×1080 BGRA captures, a test settings file and a separate virtual card in `build/preview/`.
+
+```powershell
+wsl.exe -d PS5Build --exec sh tools/test.sh
+wsl.exe -d PS5Build --exec sh tools/test_gl.sh
+wsl.exe -d PS5Build --exec python3 -B tests/setup_test.py
+wsl.exe -d PS5Build --exec python3 -B tests/save_boot.py
+wsl.exe -d PS5Build --exec sh tools/smoke.sh 60 10 1
+wsl.exe -d PS5Build --exec sh tools/smoke.sh 60 36 4 1440 menu
+wsl.exe -d PS5Build --exec sh tools/smoke.sh 120 33 4 1440 menu
+wsl.exe -d PS5Build --exec sh tools/smoke.sh 60 31 1 1440 probe
+wsl.exe -d PS5Build --exec sh tools/smoke.sh 60 32 1 1440 probe2
+wsl.exe -d PS5Build --exec sh tools/smoke.sh 120 61 4
+wsl.exe -d PS5Build --exec sh tools/smoke.sh 60 51 1 1440
+wsl.exe -d PS5Build --exec sh tools/smoke.sh 60 59 1 1440 race
+wsl.exe -d PS5Build --exec sh tools/smoke.sh 60 85 1 1440 grid
+wsl.exe -d PS5Build --exec sh tools/smoke.sh 60 59 1 1440 filters
+wsl.exe -d PS5Build --exec sh tools/smoke.sh 60 56 4 1440
+```
+
+The smoke test checks for visible game output, the expected clock range, the debug HUD, the in-game overlay and the player menu in longer multiplayer runs. Inspect the captures to confirm the chosen race and split-screen layout. The optional `menu` mode alternates stick directions with two to four virtual controllers and times the first rendered frame showing the expected player count. The `probe` mode exercises the one-time menu test with no physical input. The `race`, `grid` and `filters` modes check for a new result in the local log.
 
 ## Build a RecompStore release
 
@@ -159,8 +257,12 @@ python -B tests/store_release_test.py
 The [release guide](docs/store/packaging.md) covers the archive, source
 and listing. The release script only writes local files.
 
+</details>
+
 <details>
-<summary>Earlier development measurements and installation checks</summary>
+<summary><b>Earlier development measurements and installation checks</b></summary>
+
+These historical runs used earlier builds. For current instructions, see [Install](#install) and the [PS5 renderer notes](docs/ps5-rendering.md).
 
 ## Earlier software widescreen checks
 
@@ -289,58 +391,18 @@ With a 120 Hz presentation target on the PC, player selection at 1440p averaged 
 
 </details>
 
-## Rebuild and verify
+## Credits
 
-Run in PowerShell from this folder. A normal rebuild reuses unchanged object files and never uploads a title. It selects OpenGL when the SDK is installed. Use `--opengl` to require it or `--software` to build the CPU-only version.
+- **Nintendo** made the original GameCube game.
+- **Ethan Nicholas** provided the game analysis, translator and runtime through [mariokartdd-recomp](https://github.com/ethannicholas/mariokartdd-recomp/tree/3c56e8379e6eef2e5db7ad68908e6c24ced358de) and [gcn-recomp](https://github.com/ethannicholas/gcn-recomp/tree/8f55f2fc91d0d68ef7e25e3264a9fa2eeafe43a8).
+- [Pokopia PS5 Recomp](https://github.com/CallMeBrado/Pokopia-PS5-Recomp/tree/bd1a2b5bbf982e08d6c2a446ea25989efb3f545b) provided the menu, fonts, HUD, controller headers, builder and reporting reference.
+- [PS5_PayloadSDK](https://github.com/mihawk-99/PS5_PayloadSDK), [PS5_Vulkan](https://github.com/mihawk-99/PS5_Vulkan) and [PS5 OpenGL](https://github.com/JMUtechnologies/ps5-opengl) provide platform tools and graphics support. Local toolchain revisions are recorded in `.local/toolchain/SOURCES.txt`.
+- [stb_image](https://github.com/nothings/stb/blob/1da9ade1e66195252114f5da497f244704a6c58d/stb_image.h) handles ZIP deflate streams and PNG decoding. [bcdec](https://github.com/iOrange/bcdec/blob/80859ed3b7afb1c527a2a99d70c61457bea72d0c/bcdec.h) decodes BC7 where needed. Texture lookup follows [Dolphin's naming convention](https://github.com/dolphin-emu/dolphin/blob/master/Source/Core/VideoCommon/TextureInfo.cpp).
 
-The **How many players?** screen uses the supplied [DualSense artwork](assets/dualsense.avif) for all ten icons. Both renderers keep the icons at the same proportions and move selection highlights with their labels. The first build needs FFmpeg with AVIF decoding on PATH. The decoded asset is cached under `build/art/` for subsequent PS5 and host builds. If WSL lacks FFmpeg, run `python -B tools/embed_controller.py` once in PowerShell before the host tests.
+## License
 
-For the first OpenGL build, stage the toolchain below, then run `python -B tools/opengl.py`. Run this again if your local driver predates the sample-only texture optimization. The installer verifies the [PS5 OpenGL 1.0.2 archive](https://github.com/JMUtechnologies/ps5-opengl/releases/tag/v1.0.2) and builds the two-worker driver in `.local/opengl`. It needs GitHub CLI, Python 3.11+, Mako, PyYAML, tar and GNU patch. The license files and third-party notices stay with the SDK.
+The port's own code is under [GPL-3.0-or-later](LICENSE). See the [GameCube runtime's MIT notice](docs/GCN-LICENSE.txt), the [font notice](src/ui/osk_font.h) and the licenses in [`src/third_party/`](src/third_party/). The release ZIP includes `LICENSE.txt` and `THIRD-PARTY.txt`.
 
-```powershell
-python -B build.py --opengl
-python -B build.py --check
-```
+## Legal
 
-Use Python 3.11 or newer and Git. The build expects a single uncompressed GM4E01 ISO in this folder, or a path supplied with `--iso`. The supported DOL SHA-1 is `e389e50357d4a5076ab3d38672204658f411123d`. The input disc stays unchanged. The PS5 build checks the size of zero-filled load segments to catch the large static allocations that caused earlier port launch failures.
-
-The Pokopia builder's Zig and PS5 tools are under `.local/zig/` and `.local/toolchain/`. The latter includes the SDK, native runtime, link recipe, builtins and native tool. For a fresh checkout, stage those tools and create `.local/guest.json` with these paths.
-
-```json
-{
-  "sdk": ".local/toolchain/sdk",
-  "zig": ".local/zig/zig.exe"
-}
-```
-
-The first build fetches pinned upstream sources into `.local/dd/` if absent. Generated game code, the disc copy, binaries, captures and local test saves stay under `build/`. Keep that folder, the source disc and `.local/` out of source control.
-
-Run the host tests after building. This machine has Clang and LLD in the PS5Build WSL distribution. The smoke test arguments set display Hz, seconds, number of pads and optional render height. It writes raw 1920×1080 BGRA captures, a test settings file and a separate virtual card in `build/preview/`.
-
-```powershell
-wsl.exe -d PS5Build --exec sh tools/test.sh
-wsl.exe -d PS5Build --exec sh tools/test_gl.sh
-wsl.exe -d PS5Build --exec python3 -B tests/setup_test.py
-wsl.exe -d PS5Build --exec python3 -B tests/save_boot.py
-wsl.exe -d PS5Build --exec sh tools/smoke.sh 60 10 1
-wsl.exe -d PS5Build --exec sh tools/smoke.sh 60 36 4 1440 menu
-wsl.exe -d PS5Build --exec sh tools/smoke.sh 120 33 4 1440 menu
-wsl.exe -d PS5Build --exec sh tools/smoke.sh 60 31 1 1440 probe
-wsl.exe -d PS5Build --exec sh tools/smoke.sh 60 32 1 1440 probe2
-wsl.exe -d PS5Build --exec sh tools/smoke.sh 120 61 4
-wsl.exe -d PS5Build --exec sh tools/smoke.sh 60 51 1 1440
-wsl.exe -d PS5Build --exec sh tools/smoke.sh 60 59 1 1440 race
-wsl.exe -d PS5Build --exec sh tools/smoke.sh 60 85 1 1440 grid
-wsl.exe -d PS5Build --exec sh tools/smoke.sh 60 59 1 1440 filters
-wsl.exe -d PS5Build --exec sh tools/smoke.sh 60 56 4 1440
-```
-
-The smoke test checks for visible game output, the expected clock range, the debug HUD, the in-game overlay and the player menu in longer multiplayer runs. Inspect the captures to confirm the chosen race and split-screen layout. The optional `menu` mode alternates stick directions with two to four virtual controllers and times the first rendered frame showing the expected player count. The `probe` mode exercises the one-time menu test with no physical input. The `race`, `grid` and `filters` modes check for a new result in the local log.
-
-## Sources
-
-* [stb_image](https://github.com/nothings/stb/blob/1da9ade1e66195252114f5da497f244704a6c58d/stb_image.h) handles ZIP deflate streams and PNG decoding. [bcdec](https://github.com/iOrange/bcdec/blob/80859ed3b7afb1c527a2a99d70c61457bea72d0c/bcdec.h) decodes BC7 for renderers without native support. Both headers include their licenses under `src/third_party/`. Texture lookup follows [Dolphin's naming convention](https://github.com/dolphin-emu/dolphin/blob/master/Source/Core/VideoCommon/TextureInfo.cpp).
-
-* [Pokopia PS5 Recomp](https://github.com/CallMeBrado/Pokopia-PS5-Recomp/tree/bd1a2b5bbf982e08d6c2a446ea25989efb3f545b) provided the menu, fonts, HUD conventions, controller headers, builder and reporting reference. See [GPLv3](LICENSE) and the embedded font notice in `src/ui/osk_font.h`.
-* Ethan Nicholas's [mariokartdd-recomp](https://github.com/ethannicholas/mariokartdd-recomp/tree/3c56e8379e6eef2e5db7ad68908e6c24ced358de) and [gcn-recomp](https://github.com/ethannicholas/gcn-recomp/tree/8f55f2fc91d0d68ef7e25e3264a9fa2eeafe43a8) provide the game-specific analysis, translator and runtime. See the [MIT notice](docs/GCN-LICENSE.txt).
-* The local builder uses [PS5_PayloadSDK](https://github.com/mihawk-99/PS5_PayloadSDK) and the native tooling from [PS5_Vulkan](https://github.com/mihawk-99/PS5_Vulkan). The toolchain revisions are recorded in `.local/toolchain/SOURCES.txt`. The first-load renderer uses direct video output.
+This is an unofficial fan project. Nintendo and Sony have no affiliation with it and do not endorse it. The original game's disc image is never included. Names, trademarks and artwork belong to their respective owners. Rights holders can [contact the maintainer](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/issues).
