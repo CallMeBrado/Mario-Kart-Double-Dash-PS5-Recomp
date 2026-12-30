@@ -97,8 +97,8 @@ int main() {
     check_packed(title);
     assert(!std::memcmp(art.data()+128,title.packed.data()+128,128));
 
-    // Multiplayer uses separate 3D preview cameras. The centre and mask
-    // follow their panel, but the model projection and extent stay fixed.
+    // Multiplayer cameras track their panels and scale uniformly. Extreme
+    // model extents should clear the player tab and the bottom frame.
     gx::Batch split;
     add(split,menus::stars,0,0,608,448,128,64,8);
     add(split,menus::grid,30,100,80,150,8,8);
@@ -114,6 +114,8 @@ int main() {
         s.proj[6]=0;
         s.viewport[3]=342+x;
         s.viewport[0]=240;
+        s.viewport[1]=-174;
+        s.viewport[4]=274;
         s.bp[0x20]=(342+x-240)<<12;
         s.bp[0x21]=(342+x+239)<<12;
     }
@@ -125,7 +127,9 @@ int main() {
         float dx=s.viewport[3]-old.viewport[3];
         assert(i==0 ? dx<0 : dx>0);
         assert(!std::memcmp(s.proj,old.proj,sizeof s.proj));
-        assert(s.viewport[0]==old.viewport[0]);
+        float fit=s.viewport[0]/old.viewport[0];
+        assert(fit>0 && fit<=1 && fit==s.viewport[1]/old.viewport[1]);
+        assert(s.viewport[4]-80*fit>225 && s.viewport[4]+122*fit<389);
         for (int reg:{0x20,0x21}) assert(int(s.bp[reg]>>12)-int(old.bp[reg]>>12)==dx);
         const auto *v=split.verts.data()+split.cmds[3+3*i].vfirst;
         assert((v[0].pos[0]+v[1].pos[0])*.5f==s.viewport[3]-342);

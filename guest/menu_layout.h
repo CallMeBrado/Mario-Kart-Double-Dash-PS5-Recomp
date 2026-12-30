@@ -83,8 +83,9 @@ class Layout {
         s.bp[0x21]+=dx*4096;
     }
     // One preview is a player label, a tiled fill, a border, optional
-    // captions and a separate 3D camera. Translate the viewport centre
-    // and scissor as a pair, leaving projection, scale and vertices intact.
+    // captions and a separate 3D camera. The stock camera allows tall
+    // drivers to cover the player tab and wide karts to cross the frame.
+    // Keep the aspect ratio, with space for the tabs and confirmation.
     struct Preview {
         size_t first;
         float center;
@@ -101,6 +102,14 @@ class Layout {
                 if (int((s.bp[0x20]>>12)&2047)+dx<0 || int((s.bp[0x21]>>12)&2047)+dx>=2048) break;
                 move_clip(s,dx);
                 s.viewport[3]+=dx;
+                // All three multiplayer layouts use a 348-unit-high
+                // viewport. Move the models down within the existing mask.
+                if (std::abs(std::abs(s.viewport[1])-174.f)<.01f) {
+                    constexpr float fit=.75f;
+                    s.viewport[0]*=fit;
+                    s.viewport[1]*=fit;
+                    s.viewport[4]+=20;
+                }
                 break;
             }
         }

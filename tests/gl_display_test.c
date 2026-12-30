@@ -304,12 +304,16 @@ int main(void)
         GLuint tex=0;
         glGenTextures(1,&tex);
         glBindTexture(GL_TEXTURE_2D,tex);
-        const uint32_t rows[]={0xff0000ff,0xff0000ff,0xffff0000,0xffff0000};
+        // GX uses alpha as render data. Zero-alpha game pixels must still
+        // show their RGB on the display and in the exported screenshot.
+        const uint32_t rows[]={0x000000ff,0xff0000ff,0xffff0000,0x00ff0000};
         glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,2,2,0,GL_RGBA,GL_UNSIGNED_BYTE,rows);
         check_tag_depth(tex,pixels,h);
         gl_display_game(tex,1,0,0);
         assert(gl_display_capture(pixels,1920,0));
         assert(pixels[0]==0xff0000ff && pixels[1920*1080-1]==0xffff0000);
+        assert(pixels[1919]==0xff0000ff && pixels[1920*1079]==0xffff0000);
+        for (int j=0;j<1920*1080;j++) assert((pixels[j]>>24)==255);
         for (int i=0;i<1920*24;i++) pixels[i]=0xff00ff00;
         gl_display_overlay(pixels,24,0,100,24);
         uint32_t pixel=0;
