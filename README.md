@@ -13,7 +13,7 @@
 
 [![Get it on RecompStore](https://recompstore.com/assets/press/badge-dark.svg)](https://recompstore.com/game/PPSA94042)
 
-[**Download**](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/latest) · [Features](#features) · [Install](#install) · [First launch](#first-launch) · [Picture choices](#picture-choices) · [PS5 settings](#ps5-settings) · [Help](#help) · [Build it](#build-it)
+[**Download**](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/latest) · [Features](#features) · [Install](#install) · [First launch](#first-launch) · [Local mods](#local-mods) · [Picture choices](#picture-choices) · [PS5 settings](#ps5-settings) · [Help](#help) · [Build it](#build-it)
 
 </div>
 
@@ -28,10 +28,11 @@
 - ⚡ **Race in widescreen** at up to 4K and up to 120 fps with frame interpolation on a 120 Hz display.
 - 🔘 **Set up each controller.** Choose Classic, Modern or Custom, adjust rumble and pick PlayStation, Xbox or GameCube prompts.
 - 🎨 **Add an HD texture pack** from a phone or computer, at setup or later.
+- 🧩 **Import [local mods](#local-mods)** for solo and split-screen play. Keep up to eight packs installed and switch them on or off individually.
 - 💾 **Keep separate saves** for registered PS5 users, including trophies and unlocks.
 
 > [!NOTE]
-> **Already on v1.2.0?** If R2 selects menu options, reinstall the [corrected ZIP](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.2.0/PPSA94042-1.2.0.zip). It keeps the same version number. Cross selects and Circle goes back in menus, including pause. Modern still uses R2 to accelerate in races.
+> **New in [v1.3.0](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/tag/v1.3.0)** · Hold Player 1’s touchpad for one second and choose **System → Mods → Import mod ZIP**. Online Play automatically switches back to the original game files.
 
 ## Screenshots
 
@@ -63,7 +64,7 @@ Captured on PS5 with an optional HD texture pack. Select a picture to see it at 
 
 ### Manually
 
-1. Download [`PPSA94042-1.2.0.zip`](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.2.0/PPSA94042-1.2.0.zip) from the [release page](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/tag/v1.2.0). You can verify it with [SHA256SUMS](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.2.0/SHA256SUMS).
+1. Download [`PPSA94042-1.3.0.zip`](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.3.0/PPSA94042-1.3.0.zip) from the [release page](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/tag/v1.3.0). You can verify it with [SHA256SUMS](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v1.3.0/SHA256SUMS).
 2. Unzip it. Check that another app isn't already using the title ID `PPSA94042`.
 3. Use FTP to copy the whole `PPSA94042` folder to `/data/homebrew/` on the PS5. Check that the executable is here.
 
@@ -76,7 +77,7 @@ Captured on PS5 with an optional HD texture pack. Select a picture to see it at 
 ### Update
 
 > [!IMPORTANT]
-> Wait for saving to finish, close the game and **keep `/data/mkdd/` intact**. It holds your uploaded ISO, HD textures, port settings and [per-user saves](docs/setup.md#saves-and-updates).
+> Wait for saving to finish, close the game and **keep `/data/mkdd/` intact**. It holds your uploaded ISO, HD textures, local mods, port settings and [per-user saves](docs/setup.md#saves-and-updates).
 
 Install the update in RecompStore or copy the new `PPSA94042` folder over the existing one. If you're moving from an older shared save, launch first as the user who should inherit it. To change saves, close the game, switch PS5 users and relaunch.
 
@@ -132,9 +133,17 @@ Hold **Player 1’s touchpad for one second** outside an online match to open **
 
 Widescreen menus are on by default. They keep text, characters and karts in proportion. Turn off **View → Widescreen menus** to keep races wide and menus in 4:3. The title illustration has checkered side panels. Movies retain their original framing.
 
-### Local mods (development build)
+### Local mods
 
-Open **System → Mods → Import mod ZIP** to install replacement game files from a browser. Use **Cross** to toggle a pack and **Square** twice to remove it. Restart to apply changes. These packs work in solo and local split-screen. Online Play disables them and may ask for one clean restart if a mod has already loaded. [See compatible files and recovery steps](docs/setup.md#local-mods).
+Use trusted ZIPs that replace existing disc files such as courses, battle arenas, menus or audio. The importer keeps your ISO intact. Executable patches and modified ISOs aren't supported. For Dolphin texture packs, use **System → Upload texture pack**.
+
+1. Hold Player 1’s touchpad for one second. Press **L1** for **System**, then choose **Mods → Import mod ZIP**.
+2. Open the address on the TV from a phone or computer on the same network. Enter the six-digit code and send the ZIP.
+3. Press **Circle** to return to the library. New packs start enabled. Press **Cross** to toggle a pack or **Square** twice to remove it. Restart to apply changes.
+
+**Going online?** All online modes use the original disc files, including private rooms. If a replacement is already in memory, the game asks you to restart once and skips mods on the next launch. Your enabled packs stay installed.
+
+**Trouble starting?** Hold **L1** while launching to skip mods for that session. [Check the ZIP layout, file limits and pack priority](docs/setup.md#pack-format).
 
 ### Controller layouts
 
@@ -170,7 +179,7 @@ Choose **Controls → Player** and open **Button mapping** to edit a layout. The
 
 ## Build it
 
-You only need this section to build the port from source. For the corrected v1.2.0 package, use [the menu fix commit](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/commit/454ace866d56e6ea5a126c08552e9953af881527). The original v1.2.0 tag predates the ZIP replacement.
+To build the current release from source, check out [v1.3.0](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/tree/v1.3.0). For the corrected v1.2.0 ZIP, use [the menu fix commit](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/commit/454ace866d56e6ea5a126c08552e9953af881527).
 
 Use Windows, PowerShell, Git, Python 3.11+, FFmpeg with AVIF support and the local PS5 toolchain described below. Place a single uncompressed `GM4E01` ISO in the project root or pass its path with `--iso`.
 

@@ -2,7 +2,8 @@ Mario Kart: Double Dash!! for PS5
 CallMeBrado  /  PPSA94042  /  Version {version}
 
 This unofficial port needs a homebrew-enabled PS5 and your own North
-American GameCube disc image (GM4E01). No ISO or HD pack is included.
+American GameCube disc image (GM4E01). The ISO, mods and HD packs are
+supplied separately.
 
 First launch
 ------------
@@ -50,6 +51,23 @@ retain their original aspect ratio.
 
 For HD textures, choose System > Upload texture pack. Use one compatible
 Dolphin ZIP with BC7 DDS or 8-bit PNG images. Restart after installing.
+
+Local mods
+----------
+Hold Player 1's touchpad for one second and open System > Mods > Import
+mod ZIP. Open the address on your TV from a phone or computer on the same
+network, enter the six-digit code and send one trusted ZIP. The importer
+accepts replacement disc files such as Course/Luigi.arc. Executable
+patches and modified ISOs are unsupported.
+
+Press Circle to return to the eight-slot library. Cross toggles a pack.
+Press Square twice to remove one. Higher slot numbers take priority when
+two enabled packs replace the same file. Restart to apply changes.
+
+Mods work in solo and local split-screen play. Online Play disables them
+even in private rooms. If the game has already loaded a replacement,
+restart when prompted. The next launch skips mods. You can also hold L1
+while launching to skip mods and remove a pack that's causing problems.
 
 Multiplayer
 -----------

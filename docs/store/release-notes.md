@@ -1,38 +1,29 @@
 # Mario Kart: Double Dash!! for PS5 v{version}
 
-## What's new
+## Local mod support
 
-Hold player one’s touchpad for one second to open **Port settings**. Thanks to @P1XEL0711 for suggesting these changes in [issue #1](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/issues/1).
+You can now import ZIPs of replacement game files for solo and local split-screen play. Thanks to @frances012345678-cloud for requesting mod support in [issue #2](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/issues/2).
 
-- **DualSense rumble.** Under **Controls**, choose a player and set **Vibration** from 0% to 100%. It starts at 70%. **Test rumble** sends a short pulse to that controller.
-- **Visual remapping.** Each local player can save a separate layout. Open **Button mapping**, highlight an action, press Cross and press the new button. The diagram highlights your selection. Occupied buttons swap automatically. Existing bindings carry over.
-- **Modern preset.** Select **Controls → Layout → Modern** for R2 acceleration, L2 braking, L1 or Cross to drift, and R1 to switch drivers. Classic remains the default. Switching presets preserves your Custom map.
-- **Button styles.** Choose PlayStation, Xbox or GameCube prompts under **Controls → Button style**. This changes the shared symbols. Controller compatibility still depends on your console and adapter.
-- **16:9 menus.** Local and online menus use the extra width without stretching text, portraits or karts. No texture pack is required. Turn off **View → Widescreen menus** to keep 4:3 menus with widescreen races. The title art has checkered side panels and movies keep their original framing.
+1. Hold Player 1’s touchpad for one second. Choose **System → Mods → Import mod ZIP**.
+2. Open the address on the TV from a phone or computer on the same network. Enter the six-digit code and send a trusted ZIP.
+3. Press **Circle** to return to the library. New packs start enabled. Restart the game to apply changes.
 
-The split-screen pause legend now follows the player who paused. We tested at 4K on PS5 with the HD pack, confirmed vibration on a physical DualSense and verified that Player 2 could pause and resume with Modern controls. The four-player test used three virtual controllers.
+Keep up to **eight packs** installed. Press **Cross** to toggle a pack or **Square** twice to remove it. When two enabled packs replace the same file, the higher slot number wins. Hold **L1** while launching to skip all mods for that session.
 
-**Updating from an earlier version?** Close the game, update the existing `PPSA94042` folder and keep `/data/mkdd/` intact. You can keep using your installed ISO and texture pack.
+The importer supports replacement courses, arenas, menus, audio and other compatible disc files. Executable patches and modified ISOs are unsupported. Use **System → Upload texture pack** for Dolphin HD textures. [See the ZIP layout and size limits](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/blob/v{version}/docs/setup.md#pack-format).
 
-**Bring your own North American GameCube ISO (GM4E01).** Download [`PPSA94042-{version}.zip`](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v{version}/PPSA94042-{version}.zip) and extract the `PPSA94042` folder to `/data/homebrew/` on your homebrew-enabled PS5. Do not overwrite another title using this ID.
+## Online play
 
-1. Launch the game. Open the address on the TV from a phone or computer on the same trusted network.
-2. Enter the displayed code and send your uncompressed ISO. A compatible Dolphin texture ZIP is optional.
-3. After verification, choose a resolution and the game starts. Hold the touchpad for one second to open settings.
+All online modes automatically disable imported mods, including private rooms and online Time Trials. If the game has already loaded a replacement, it asks you to restart once. The next launch skips mods and keeps your library intact.
 
-## Highlights
+On a PS5 at 4K, both split-screen players saw five laps with a test pack enabled. In a private LAN race against a PC player, the PS5 used the original three laps and read zero mod files.
 
-- A 4K PS5 launch backdrop fades into the game or first-time setup without an extra button press.
-- Widescreen race cameras, adjustable resolution up to 2160p, anti-aliasing, sharpening and optional HD textures.
-- Up to 120 fps with frame interpolation on a 120 Hz display. The original simulation timing is preserved.
-- Remappable DualSense controls and matching pause-menu diagrams.
-- Local split screen and shared-kart co-op. Online VS, private cups, Balloon Battle, Shine Thief, Bob-omb Blast, friends, time trials and rankings.
-- Separate saves for registered PS5 users. Keep `/data/mkdd/` when updating.
+## Install or update
 
-## Before you play
+Download [`PPSA94042-{version}.zip`](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v{version}/PPSA94042-{version}.zip) and extract the `PPSA94042` folder to `/data/homebrew/` on a homebrew-enabled PS5.
 
-New installations start at 60 fps. If you choose 4K on the first start, full 4K output begins with the next launch. Restart after changing resolution, display mode or HD textures. Press Triangle at **How many players?** for online play. Each console contributes one online player. Performance varies with the course, effects and network.
+**Updating?** Wait for saving to finish, close the game and replace the existing Double Dash folder. Keep `/data/mkdd/` intact to preserve your uploaded ISO, packs, settings and saves.
 
-The release includes the native port, its runtime, icon, launch artwork and notices. It contains no disc image, texture pack, save or private settings.
+**First install?** Supply your own uncompressed North American GameCube ISO (`GM4E01`) through the browser on first launch. The download contains no ISO, mods or HD texture packs.
 
-[Setup](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/blob/v{version}/docs/setup.md) · [Controls](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/blob/v{version}/docs/controls.md) · [Online play](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/blob/v{version}/docs/online.md) · [Reporting](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/blob/v{version}/docs/reports.md) · [SHA-256](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v{version}/SHA256SUMS)
+[Setup](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/blob/v{version}/docs/setup.md) · [Controls](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/blob/v{version}/docs/controls.md) · [Online play](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/blob/v{version}/docs/online.md) · [SHA-256](https://github.com/CallMeBrado/Mario-Kart-Double-Dash-PS5-Recomp/releases/download/v{version}/SHA256SUMS)

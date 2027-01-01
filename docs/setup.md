@@ -61,9 +61,8 @@ loading and stays visible for missing or undecodable replacements.
 
 ## Local mods
 
-The mod importer is in the development build. The published v1.2.0 ZIP
-predates this feature. Install only packs you trust. A valid archive can
-still contain data the game cannot use.
+The mod importer is available starting in **v1.3.0**. Install only packs
+you trust. A valid archive can still contain data the game cannot use.
 
 1. Hold Player 1's touchpad for one second. Press **L1** for **System**,
    then open **Mods → Import mod ZIP**.

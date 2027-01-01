@@ -80,7 +80,7 @@ to fit your display. Square restores each highlighted slider to default.
 
 **Graphics → Widescreen** defaults to On (16:9). Each race camera shows more scenery on the left and right at the original vertical field of view. The kart and HUD retain their proportions. Choose Off (4:3) and restart for the original framing throughout the game.
 
-**View → Widescreen menus** defaults to On in v1.2.0. It takes
+**View → Widescreen menus** defaults to On. It takes
 effect immediately when widescreen is active. The menus draw additional
 background tiles and make room between choices. Text, driver portraits,
 karts and course pictures keep their shape. The title screen uses checkered
