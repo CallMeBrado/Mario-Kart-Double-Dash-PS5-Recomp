@@ -57,14 +57,15 @@ void resolution_draw(uint32_t *dst,int stride,int selected,int style)
 
 void setup_draw(uint32_t *dst,int stride,const SetupStatus *s,int style)
 {
-    backdrop(dst,stride,s->pack_only ? "Add HD textures" : "Add your game disc");
+    int mod=s->pack_only==SETUP_MOD;
+    backdrop(dst,stride,mod ? "Import a mod" : s->pack_only ? "Add HD textures" : "Add your game disc");
     label(336,518,30,muted,"Open this address on a phone or computer on the same network as your PS5.");
     fill(dst,stride,334,573,872,164,0xffe7efff);
     fill(dst,stride,1230,573,356,164,yellow);
     label(368,624,24,blue,"BROWSER ADDRESS");
     label(1266,624,24,ink,"TV CODE");
     char address[100], info[160];
-    if (s->complete) snprintf(address,sizeof address,"Texture pack installed");
+    if (s->complete) snprintf(address,sizeof address,"%s",mod ? "Mod installed" : "Texture pack installed");
     else if (s->failed) snprintf(address,sizeof address,"Press %s to retry",pad_label(style,14));
     else if (!s->host[0]) snprintf(address,sizeof address,"Waiting for a network connection");
     else snprintf(address,sizeof address,"http://%s:%u",s->host,s->port);
@@ -81,8 +82,11 @@ void setup_draw(uint32_t *dst,int stride,const SetupStatus *s,int style)
     if (s->pack_only) {
         char hint[96];
         label(336,893,24,muted,pad_hint(hint,sizeof hint,style,s->complete ? "Press Circle to go back." :
+              mod ? "Choose a mod ZIP for local play. Press Circle to cancel." :
               "Choose one ZIP with DDS or PNG textures. Press Circle to cancel."));
     } else if (!s->total)
         label(336,862,24,muted,"Select your North American ISO (GM4E01). You can also add an optional texture pack.");
-    label(336,808,29,ink,info);
+    int size=29;
+    while (size>12 && ui_label_width(size,info)>1250) --size;
+    label(336,808,size,ink,info);
 }

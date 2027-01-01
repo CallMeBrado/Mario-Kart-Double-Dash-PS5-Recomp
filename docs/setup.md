@@ -59,6 +59,57 @@ keeps the installed copy. The loader reads the ZIP in place and decodes
 textures in the background. Original artwork can appear briefly while
 loading and stays visible for missing or undecodable replacements.
 
+## Local mods
+
+The mod importer is in the development build. The published v1.2.0 ZIP
+predates this feature. Install only packs you trust. A valid archive can
+still contain data the game cannot use.
+
+1. Hold Player 1's touchpad for one second. Press **L1** for **System**,
+   then open **Mods → Import mod ZIP**.
+2. On a phone or computer on the same trusted network, open the address
+   shown on the TV, enter the six-digit code and send one ZIP. The game
+   checks the files against the installed US disc before adding the pack.
+3. Press **Circle** to return to the library. New packs start enabled.
+   Use **Cross** to toggle a pack. Press **Square** twice to remove one,
+   or **Circle** to cancel removal. Restart the game to apply changes.
+
+All eight slots are shared by the console's users. If two enabled packs
+replace the same file, the higher slot number wins. The installer writes
+separate files in `/data/mkdd/` and leaves the ISO and memory cards alone.
+If a pack stops the game from starting, **hold L1 while launching** to skip
+mods for that session. Disable or remove the pack in Mods and restart.
+
+### Pack format
+
+Use a standard stored or deflated ZIP of replacement files for the North
+American `GM4E01` disc. Preserve the disc paths, for example
+`Course/Luigi.arc` and `Course/LuigiL.arc`. Include the variants you need
+for different player counts. An outer pack folder or `files/` prefix is
+fine. A loose file at the ZIP root must have an unambiguous disc filename.
+
+- Supported targets include course, arena, menu and resource archives
+  (`.arc`), course labels (`.bti`), audio assets (`.ast`, `.aw`, `.baa`,
+  `.bsft`, `.bstn`), movies (`.thp`) and staff ghosts (`.ght`).
+- Replace entire disc files. The importer cannot add new course slots,
+  patch individual files inside an archive, execute scripts, or install
+  modified executables, cheat codes, binary patches or disc images.
+  Use [HD textures](#hd-texture-packs) for Dolphin texture packs.
+- The importer ignores plain text and Markdown notes. Unknown targets,
+  duplicate targets, unsafe paths and invalid ZIP checksums reject the
+  upload. Each unpacked member can be up to 96 MiB. Keep each unpacked
+  pack and the combined active replacements within 512 MiB.
+
+### Switching to online play
+
+Mods work in single-player and local split-screen. Opening **Online Play**
+automatically disables imported replacements before matchmaking, including
+private rooms and online Time Trials. If the game has already read any
+replacement, it asks for a restart and skips mods on the next launch.
+This clears cached game data without changing your enabled slots. You can
+also hold **L1** at launch to go straight to a clean session. A subsequent
+normal launch loads your enabled packs again.
+
 ## Saves and updates
 
 Launch Double Dash from a registered local PS5 user. That profile owns

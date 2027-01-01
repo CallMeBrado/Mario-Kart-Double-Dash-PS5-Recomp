@@ -27,12 +27,12 @@ enum { CAP, RESOLUTION, WIDESCREEN, ANTI_ALIASING, SHARPNESS, TEXTURES, COUNTER,
        NOTIFICATIONS, UPDATES, UPLOAD,
        ANISOTROPY, INTERPOLATION, BRIGHTNESS, CONTRAST, SATURATION, VOLUME, DEAD_ZONE, RESPONSE,
        PRESET, MUSIC, ENGINE, EFFECTS, FOV, DISTANCE, HUD_SCALE, HUD_X, HUD_Y, WIDE_MENUS,
-       PLAYER, LAYOUT, ASSIGN, GLYPHS, VIBRATION, TEST_PAD, SWAP, RIGHT_DEAD, TRIGGER, RESTORE, CLOSE_MENU };
+       PLAYER, LAYOUT, ASSIGN, GLYPHS, VIBRATION, TEST_PAD, SWAP, RIGHT_DEAD, TRIGGER, RESTORE, MODS, CLOSE_MENU };
 enum { GRAPHICS, PICTURE, GAMEPLAY, AUDIO, VIEW, CONTROLS, SYSTEM };
 static const int graphics_rows[] = {CAP, RESOLUTION, WIDESCREEN, ANTI_ALIASING, SHARPNESS, TEXTURES, CLOSE_MENU};
 static const int picture_rows[] = {ANISOTROPY, INTERPOLATION, BRIGHTNESS, CONTRAST, SATURATION, PRESET, CLOSE_MENU};
 static const int gameplay_rows[] = {VOLUME, DEAD_ZONE, RESPONSE, CLOSE_MENU};
-static const int system_rows[] = {COUNTER, DEBUG_INFO, LOGS, NOTIFICATIONS, UPLOAD, UPDATES, CLOSE_MENU};
+static const int system_rows[] = {COUNTER, DEBUG_INFO, LOGS, NOTIFICATIONS, UPLOAD, UPDATES, MODS, CLOSE_MENU};
 static const int audio_rows[] = {VOLUME,MUSIC,ENGINE,EFFECTS,CLOSE_MENU};
 static const int view_rows[] = {FOV,DISTANCE,HUD_SCALE,HUD_X,HUD_Y,WIDE_MENUS,CLOSE_MENU};
 static const int control_rows[] = {PLAYER,LAYOUT,ASSIGN,GLYPHS,VIBRATION,TEST_PAD,SWAP,RIGHT_DEAD,TRIGGER,RESTORE,CLOSE_MENU};
@@ -398,6 +398,32 @@ static int last_scroll(const Ui *ui)
     return count > NOTE_ROWS ? count - NOTE_ROWS : 0;
 }
 
+static int mod_space(const Ui *ui)
+{
+    for (int i=0;i<MOD_SLOTS;i++) if (!ui->mods[i].name[0]) return 1;
+    return 0;
+}
+
+static void mod_input(Ui *ui,uint32_t pressed)
+{
+    if (!pressed) return;
+    ui->mod_failed=0;
+    if (ui->mod_confirm) {
+        if (pressed&PAD_SQUARE) ui->mod_command=2;
+        ui->mod_confirm=0;
+    } else if (pressed&(PAD_CIRCLE|PAD_TOUCH)) ui->mods_page=0;
+    else if (pressed&(PAD_UP|PAD_DOWN)) {
+        do {
+            ui->mod_row=(ui->mod_row+((pressed&PAD_UP) ? MOD_SLOTS : 1))%(MOD_SLOTS+1);
+        } while (ui->mod_row && !ui->mods[ui->mod_row-1].name[0]);
+    } else if (!ui->mod_online) {
+        if (ui->mod_row) {
+            if (pressed&PAD_SQUARE) ui->mod_confirm=1;
+            else if ((pressed&PAD_CROSS) && ui->mods[ui->mod_row-1].files) ui->mod_command=1;
+        } else if ((pressed&PAD_CROSS) && mod_space(ui)) ui->upload_pack=2;
+    }
+}
+
 int ui_input(Ui *ui, uint32_t buttons, uint64_t now_us)
 {
     uint32_t pressed = buttons & ~ui->previous;
@@ -426,6 +452,10 @@ int ui_input(Ui *ui, uint32_t buttons, uint64_t now_us)
             ui->tab = ui->row = 0;
             ui->wait_release = 1;
         }
+        return 1;
+    }
+    if (ui->mods_page) {
+        mod_input(ui,pressed);
         return 1;
     }
     if (ui->updates_page) {
@@ -478,6 +508,9 @@ int ui_input(Ui *ui, uint32_t buttons, uint64_t now_us)
         ui->binding=0;
     } else if (row==TEST_PAD && (pressed&PAD_CROSS)) {
         if (ui->tune.pad[ui->player].rumble) ui->test_until=now_us+350000;
+    } else if (row==MODS && (pressed&PAD_CROSS)) {
+        ui->mods_page=1;
+        ui->mod_row=ui->mod_confirm=ui->mod_failed=0;
     } else if (row==UPDATES && (pressed&PAD_CROSS)) {
         ui->updates_page=ui->check_update=1;
         ui->scroll=0;
@@ -736,6 +769,7 @@ static const char *value_text(const Ui *ui, int row, char *s, size_t len)
     case SHARPNESS: return levels[ui->sharpness];
     case TEXTURES: return !ui->pack_installed ? "Install..." : ui->hd_textures ? "On" : "Off";
     case UPLOAD: return ui->pack_installed ? "Replace..." : "Install...";
+    case MODS: return ui->mod_online ? "Off online" : "Manage...";
     case COUNTER: return ui->show_fps ? "On" : "Off";
     case DEBUG_INFO: return ui->show_debug ? "On" : "Off";
     case LOGS: return ui->anonymous_logs ? "On" : "Off";
@@ -854,8 +888,60 @@ static UiRect updates(Canvas c, const Ui *ui)
 
 #include "ui/controls.h"
 
+static UiRect mod_library(Canvas c,const Ui *ui)
+{
+    const char *hint=ui->mod_online ? "Online Play always uses original files" :
+        ui->mod_failed ? "Could not save changes. Check storage." :
+        ui->mod_changed ? "Restart the game to apply changes" :
+        ui->mod_count<0 ? "Pack error or size limit. Started without mods." :
+        ui->mod_count ? "Local play only. Higher slot numbers take priority." :
+        "No mods loaded this session";
+    window(c,"Mods",hint,ui->mod_changed || ui->mod_failed || ui->mod_count<0 ? 0xffffd678 : 0xffbec8f0);
+    int any=0;
+    for (int i=0;i<=MOD_SLOTS;i++) {
+        int y=TOP+115+49*i;
+        const ModSlot *slot=i ? ui->mods+i-1 : NULL;
+        if (ui->mod_row==i) rounded(c,X-4,y-4,ROW_W+8,49,13,highlight);
+        rounded(c,X,y,ROW_W,41,10,slot && !slot->name[0] ? value_bg : 0xfff7f8fa);
+        if (!slot) {
+            label(c,X+18,y+29,24,band,"Import mod ZIP");
+            label(c,X+ROW_W-186,y+28,20,action,mod_space(ui) ? "From browser" : "Library full");
+            continue;
+        }
+        char line[64];
+        snprintf(line,sizeof line,"%d",i);
+        center(c,X+27,y+28,21,band,line);
+        if (!slot->name[0]) continue;
+        any=1;
+        label(c,X+60,y+28,fit(22,535,slot->name),ink,slot->name);
+        snprintf(line,sizeof line,"%d file%s",slot->files,slot->files==1 ? "" : "s");
+        label(c,X+612,y+28,19,ink,line);
+        label(c,X+ROW_W-135,y+28,21,slot->enabled ? action : ink,
+              slot->enabled ? "Enabled" : "Off");
+    }
+    const char *info=ui->mod_confirm ? "Remove this pack? Press Square again to confirm." :
+        ui->mod_online ? "Leave Online Play to change your local mods." :
+        !ui->mod_row && !mod_space(ui) ? "Remove a pack to free a slot." :
+        !any ? "Install a trusted ZIP with replacement game files. Your disc stays intact." :
+        "Hold L1 at launch to skip all mods. Online play may require a restart.";
+    char mapped[128];
+    center(c,WIDTH/2,TOP+595,21,band,pad_hint(mapped,sizeof mapped,ui->tune.glyphs,info));
+    if (!ui->mod_online && !ui->mod_confirm && (ui->mod_row || mod_space(ui))) {
+        button(c,X+23,TOP+638,1,ui->tune.glyphs);
+        label(c,X+53,TOP+645,20,ink,ui->mod_row ? "Toggle" : "Import");
+    }
+    if (ui->mod_row && !ui->mod_online) {
+        button(c,X+253,TOP+638,2,ui->tune.glyphs);
+        label(c,X+283,TOP+645,20,ink,ui->mod_confirm ? "Confirm removal" : "Remove");
+    }
+    button(c,X+ROW_W-130,TOP+638,0,ui->tune.glyphs);
+    label(c,X+ROW_W-100,TOP+645,20,ink,ui->mod_confirm ? "Cancel" : "Back");
+    return (UiRect){LEFT,TOP,W,H};
+}
+
 static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
 {
+    if (ui->mods_page) return mod_library(c,ui);
     static const char *const names[] = {
         "Frame rate cap", "Render resolution", "Widescreen", "Anti-aliasing", "Sharpness", "HD textures",
         "FPS counter", "Debug info", "Send anonymous logs",
@@ -865,7 +951,7 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
         "Graphics preset", "Music", "Engines", "Sound effects",
         "Field of view", "Camera distance", "Race HUD scale", "HUD horizontal offset", "HUD vertical offset", "Widescreen menus",
         "Player", "Layout", "Button mapping", "Button style", "Vibration", "Test rumble", "Swap sticks",
-        "Right stick dead zone", "Trigger threshold", "Default layout"
+        "Right stick dead zone", "Trigger threshold", "Default layout", "Mods"
     };
     _Static_assert(COUNT(names) == CLOSE_MENU, "Missing settings label");
     int resolution = stats->active_height && stats->active_height != ui->render_height;
@@ -896,7 +982,7 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
     }
     char mapped[180];
     int dense=row_counts[ui->tab]>6;
-    int row_h=dense ? 37 : 46;
+    int row_h=ui->tab==SYSTEM ? 31 : dense ? 37 : 46;
     int inset=dense ? 5 : 8;
     for (int i = 0; rows[ui->tab][i] != CLOSE_MENU; ++i) {
         int row = rows[ui->tab][i], y = TOP + 184 + (row_h + 9) * i;
@@ -908,7 +994,7 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
         rounded(c, vx, y + inset, 252, row_h - 2 * inset, 8, value_bg);
         char value[24];
         center(c, vx + 126, mid + 8, 23, ink, value_text(ui, row, value, sizeof value));
-        if (ui->row == i && row != UPLOAD && row!=UPDATES && row!=ASSIGN && row!=RESTORE && (row != TEXTURES || ui->pack_installed) &&
+        if (ui->row == i && row != UPLOAD && row!=MODS && row!=UPDATES && row!=ASSIGN && row!=RESTORE && (row != TEXTURES || ui->pack_installed) &&
             (row!=ANISOTROPY || ui->max_anisotropy>1) && (row!=INTERPOLATION || ui->gpu)) {
             center(c, vx + 20, mid + 8, 23, ink, "<");
             center(c, vx + 232, mid + 8, 23, ink, ">");
@@ -963,6 +1049,7 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
     } else {
         snprintf(status,sizeof status,"Anonymous logs    %.32s",stats->log_status ? stats->log_status : "Off");
         const char *help=selected==UPLOAD ? "Press Cross to upload a texture ZIP. Restart to apply."
+            : selected==MODS ? "Import or manage local mods. All mods are disabled online."
             : selected==COUNTER ? "Shows the number of game and interpolated frames drawn per second."
             : selected==DEBUG_INFO ? "Displays frame rates, render size, audio level and connected controllers."
             : selected==NOTIFICATIONS && !ui->anonymous_logs ? "Messages arrive with reports. Turn on Send anonymous logs to get them."

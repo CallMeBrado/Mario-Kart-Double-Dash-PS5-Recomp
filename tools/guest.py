@@ -176,6 +176,21 @@ void online_trim_sleep(unsigned us) {
     return path
 
 
+def mod_disc(out):
+    # DI commands and audio both use iso_read, including calls in di.cpp
+    # itself. Keep the pinned worktree untouched, like the card adapter.
+    source = (RT / "hw/di.cpp").read_text(encoding="utf-8")
+    entry = "bool iso_read(uint64_t offset, void* dst, uint32_t len) {"
+    if source.count(entry) != 1:
+        raise SystemExit("Unexpected DVD reader in pinned runtime")
+    source = '#include "mods.h"\n' + source.replace(entry, entry +
+        "\n    if (offset >= MOD_BASE) return mods_read(offset,dst,len)!=0;")
+    path = out / "di.cpp"
+    if not path.exists() or path.read_bytes() != source.encode():
+        path.write_bytes(source.encode())
+    return path
+
+
 def voice_mixer(out):
     # Scale decoded voices before any main or auxiliary bus receives them.
     # Keep sequencing, stream advancement and volume feedback untouched.
@@ -223,8 +238,9 @@ def compile_guest(target, jobs, config, opengl=False):
     texture = out / "gx" / "texture.cpp"
     run(sys.executable, "-B", "tools/texture_patch.py", texture)
     mixer = voice_mixer(out)
+    disc = mod_disc(out)
     overrides = {RT / "hw/jaudio.cpp":mixer, RT / "gx/texture.cpp": texture, RT / "hw/memcard.cpp": card_device(out),
-                 RT / "cpu.cpp": paced_runtime(out)}
+                 RT / "cpu.cpp": paced_runtime(out), RT / "hw/di.cpp":disc}
     units += [overrides.get(p,p) for p in sorted(RT.rglob("*.cpp")) if p.stem not in skip]
     units += sorted(p for p in Path("guest").glob("*.cpp") if not p.name.startswith("gl_"))
     graphics = []
@@ -241,7 +257,7 @@ def compile_guest(target, jobs, config, opengl=False):
         units.append(Path("platform/gcn_sound.cpp"))
     headers = [*RT.rglob("*.h"), *GEN.glob("*.h")]
     private = [*Path("guest").glob("*.h"), Path("src/tuning.h"), Path("src/app.h"), Path("src/sound.h"), Path("src/guest.h"),
-               Path("src/texpack.h"), Path("src/netplay.h"), Path("src/team.h"), Path("src/online_unlocks.h"),
+               Path("src/texpack.h"), Path("src/netplay.h"), Path("src/team.h"), Path("src/online_unlocks.h"), Path("src/mods.h"),
                *Path("src/third_party").glob("*.h")]
     if opengl:
         private += [generated/"shader_keys.h", Path("platform/gl_display.h"), Path("src/picture.h")]
@@ -256,7 +272,7 @@ def compile_guest(target, jobs, config, opengl=False):
                     "-I"+str(RT/"gx/glad/include"), "-I"+str(generated)]
         if p == texture:
             cmd += ["-Iguest"]
-        if p == mixer:
+        if p in (mixer,disc):
             cmd += ["-Iguest","-I"+str(RT/"hw")]
         if p.name == "raster.cpp":
             if target == "ps5" or (Path("/proc/cpuinfo").exists() and
@@ -267,7 +283,7 @@ def compile_guest(target, jobs, config, opengl=False):
         obj = out / (p.stem + ".o")
         key = obj.with_suffix(".args")
         signature = repr(cmd)
-        changed = max(p.stat().st_mtime_ns, common_time, private_time if p in (texture,mixer) or p in graphics or
+        changed = max(p.stat().st_mtime_ns, common_time, private_time if p in (texture,mixer,disc) or p in graphics or
                       p.parts[0] in ("guest", "platform") else 0)
         if p.name == "player_icons.cpp":
             changed = max(changed, controller.stat().st_mtime_ns)

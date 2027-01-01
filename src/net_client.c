@@ -3,6 +3,7 @@
 #include "netplay.h"
 #include "secure_ws.h"
 #include "setup.h"
+#include "mods.h"
 #include <arpa/inet.h>
 #include <errno.h>
 #include <netinet/in.h>
@@ -934,6 +935,9 @@ void net_close(void) {
 static int open_connection(const NetProfile *p,unsigned size,bool stats_only,const Leaderboard *board,
                            const TrialView *times) {
     net_close();
+#ifdef MKDD_GUEST
+    if (!mods_online_safe()) return 0;
+#endif
     const unsigned mode=p->mode ? p->mode : MODE_VS;
     if (!p->port || p->port>65535 || strlen(p->key)!=32 || strspn(p->key,hex_digits)!=32) return 0;
     if (!stats_only) {

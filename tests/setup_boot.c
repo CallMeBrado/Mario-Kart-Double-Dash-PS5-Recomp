@@ -2,6 +2,9 @@
 #include "guest.h"
 #include "netplay.h"
 #include "setup.h"
+#include "online.h"
+#include "mods.h"
+#include <string.h>
 #include "texpack.h"
 #include <assert.h>
 #include <stdio.h>
@@ -96,6 +99,34 @@ void close_pack_menu(void) {
     tap(0x2000);
     tap(0x2000);
     assert(screen[0]==0xffabcdef);
+}
+void open_mod_menu(void) {
+    step(0x100000);
+    step(0x100000);
+    tap(0x100000);
+    tap(0x400);
+    for (unsigned i=0;i<6;i++) tap(0x40);
+    tap(0x4000);
+    tap(0x4000);
+    assert(screen[0]==0xff101e3b);
+}
+void close_mod_menu(void) {
+    step(0);
+    tap(0x2000);
+    tap(0x2000);
+    tap(0x2000);
+    assert(screen[0]==0xffabcdef);
+}
+void test_dirty_online(void) {
+    net_menu(1);
+    step(0);
+    assert(online_view()->phase==NET_HINT);
+    tap(0x1000);
+    assert(online_view()->phase==NET_ERROR && strstr(online_view()->error,"Restart"));
+    assert(!mods_online_safe());
+    tap(0x2000);
+    net_menu(0);
+    step(0);
 }
 /* The first start asks for a resolution. A button still held from setup
  * does not answer. */

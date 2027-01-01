@@ -10,6 +10,7 @@ import ipaddress
 import os
 from pathlib import Path
 import socket
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -39,7 +40,7 @@ def stop(process):
             process.wait()
 
 
-def test(root, peer, racers, count, ticks, drop, mode, private):
+def test(root, peer, racers, count, ticks, drop, mode, private, mod_zip=None):
     game = Path("build/title/PPSA94042/game").resolve()
     if not (game / "game.iso").is_file():
         raise SystemExit("Stage the local game image before running the race test.")
@@ -64,6 +65,8 @@ def test(root, peer, racers, count, ticks, drop, mode, private):
             name = f"Racer{index+1}"
             data = root / name
             data.mkdir()
+            if index==0 and mod_zip:
+                shutil.copyfile(mod_zip,data/"local-mod.zip")
             (data / "port-settings.ini").write_text(
                 "render_height = 448\nresolution_chosen = 1\nframe_cap = 60\nfps_counter = 0\nanonymous_logs = 0\n")
             (data / "online-server.txt").write_text(f"{host} {port} {name}\n")
@@ -98,6 +101,7 @@ if __name__ == "__main__":
     parser.add_argument("--count", type=int, help="Number of local opponents when using --peer")
     parser.add_argument("--ticks", type=int, default=850)
     parser.add_argument("--private", action="store_true", help="Create a room and enter the invitation on each peer")
+    parser.add_argument("--mod-zip", type=Path, help="Install a local course pack for player one and verify stock online play")
     parser.add_argument("--drop", action="store_true", help="Disconnect one peer at tick 600 and verify CPU handoff")
     args = parser.parse_args()
     if args.private and args.peer:
@@ -117,4 +121,4 @@ if __name__ == "__main__":
     out = Path("build/net-race").resolve()
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out) as work:
-        test(Path(work), args.peer, args.racers, args.count, args.ticks, args.drop, modes.index(args.mode), args.private)
+        test(Path(work), args.peer, args.racers, args.count, args.ticks, args.drop, modes.index(args.mode), args.private, args.mod_zip)

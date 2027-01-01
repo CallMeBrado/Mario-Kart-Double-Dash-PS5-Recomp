@@ -52,8 +52,8 @@ button:disabled{cursor:default}
 #zip svg{flex:none}
 #zip small{display:block}
 #zip.loaded{background:#edfcf4;color:#147854;border-color:#9ad9bf}
-body[data-pack-only="1"] .disc,body[data-pack-only="0"] .pack{display:none}
-body[data-pack-only="1"] #zip{padding:22px 16px}
+body:not([data-pack-only="0"]) .disc,body[data-pack-only="0"] .pack{display:none}
+body:not([data-pack-only="0"]) #zip{padding:22px 16px}
 #send{background:var(--blue);color:white;margin-top:18px;width:100%;min-height:52px}
 #send:hover:not(:disabled){background:#184db3}
 #send:disabled{color:#556682;background:#dde6f3}
@@ -150,7 +150,8 @@ progress::-webkit-progress-value{background:var(--blue)}
 'use strict';
 const $ = id => document.getElementById(id);
 const code = $('code'), send = $('send');
-const packOnly = document.body.dataset.packOnly === '1';
+const packOnly = document.body.dataset.packOnly !== '0';
+const mod = document.body.dataset.packOnly === '2';
 const query = new URLSearchParams(location.search).get('key');
 const valid = pin => /^[0-9]{6}$/.test(pin);
 if (valid(query)) {
@@ -163,6 +164,16 @@ const iso = {name: 'disc', path: '/iso', picker: $('picker'), drop: $('drop'),
              title: $('filename'), hint: $('filehint'), original: 'Choose an ISO file', revision: 0};
 const pack = {name: 'texture pack', path: '/pack', picker: $('zip-picker'), drop: $('zip'),
               title: $('zip-name'), hint: $('zip-hint'), original: 'Choose a texture ZIP', revision: 0};
+if (mod) {
+  document.title = 'Import a mod · Double Dash!!';
+  document.querySelector('.pack h1').textContent = 'Import a mod';
+  document.querySelector('.pack p').textContent =
+    'For single-player and local split-screen. Online Play always uses original game files.';
+  $('formats').textContent = 'Choose one trusted ZIP with replacement disc files, such as Course/Luigi.arc. Keep the original folder layout. Up to 512 MiB unpacked. No executable patches or ISOs.';
+  pack.name = 'mod';
+  pack.path = '/mod';
+  pack.title.textContent = pack.original = 'Choose a mod ZIP';
+}
 
 function error(text) {
   $('error').textContent = text;
@@ -188,7 +199,7 @@ function clear(field) {
 }
 async function validate(field, file) {
   if (field === pack ? !/\.zip$/i.test(file.name) : !/\.iso$/i.test(file.name))
-    return field === pack ? 'Choose a .zip texture pack.' : 'Choose an uncompressed .iso file.';
+    return field === pack ? 'Choose a .zip ' + pack.name + '.' : 'Choose an uncompressed .iso file.';
   if (file.size > 1459978240) return 'Choose a file up to 1,459,978,240 bytes.';
   const bytes = await file.slice(0, 0x440).arrayBuffer();
   const view = new DataView(bytes);
@@ -311,8 +322,9 @@ function transfer(field) {
       installed = true;
       clear(pack);
       if (!packOnly) return transfer(iso);
-      $('done-title').textContent = 'Texture pack installed';
-      $('done-copy').textContent = 'Press Circle on your controller and restart Double Dash!! to use the pack. You can turn off HD textures in Graphics settings.';
+      $('done-title').textContent = mod ? 'Mod installed' : 'Texture pack installed';
+      $('done-copy').textContent = mod ? 'Press Circle to return to Mods. Restart the game to use the pack locally. Hold L1 at launch to skip all mods.' :
+        'Press Circle on your controller and restart Double Dash!! to use the pack. You can turn off HD textures in Graphics settings.';
     } else if (installed) {
       $('done-title').textContent = 'Disc and textures verified';
     }
@@ -328,6 +340,8 @@ function transfer(field) {
   try {
     request.open(field ? 'PUT' : 'POST', (field ? field.path : '/check') + '?key=' + code.value);
     if (field) request.setRequestHeader('Content-Type', 'application/octet-stream');
+    if (mod && field) request.setRequestHeader('X-Mod-Name',
+      field.file.name.replace(/\.zip$/i, '').replace(/[^\x20-\x7e]/g, '_').trim().slice(0, 39) || 'Local mod');
     // Slow Wi-Fi needs no limit. The PS5 drops an upload that stalls for 30
     // seconds, and answers a new code check only after that.
     request.timeout = field ? 0 : 35000;

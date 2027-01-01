@@ -6,6 +6,7 @@
 #include "app.h"
 #include "netplay.h"
 #include "online.h"
+#include "mods.h"
 #include "runtime.h"
 #include "../platform/orbis/Pad.h"
 #include <chrono>
@@ -21,6 +22,10 @@ static const RaceTeam picks[8]={{1,2,3},{9,14,1},{5,6,4},{11,12,2},
 
 extern "C" int __real_net_grid(void);
 extern "C" int __wrap_net_grid(void) {
+    if (!mods_online_safe() || mods_used()) std::_Exit(3);
+    for (unsigned i=1;i<MOD_ENTRIES;++i)
+        if (mem_r32(mem_r32(0x80000038)+12*i+4)>=MOD_BASE) std::_Exit(3);
+    std::printf("Verified original DVD addresses and zero mod reads at the grid\n");
     NetPlan plan;
     if (!net_plan(&plan) || mem_r32(0x803b1464)!=plan.mode ||
         mem_r16(0x803b147c)!=1 || mem_r16(0x803b1570)!=plan.seat) std::_Exit(3);
@@ -69,6 +74,15 @@ int main(int argc,char **argv) {
     if (size<2 || size>8 || !target) return 2;
     static uint32_t pixels[1920*1080];
     std::setbuf(stdout,nullptr);
+    const bool mod=!access("local-mod.zip",F_OK);
+    if (mod) {
+        char image[600],msg[128];
+        std::snprintf(image,sizeof image,"%s/game.iso",argv[1]);
+        if (!mods_install(".",image,"local-mod.zip","Local test",nullptr,msg)) {
+            std::fprintf(stderr,"%s\n",msg);
+            return 3;
+        }
+    }
     app_init(argv[1],".",60);
     const auto start=steady_clock::now();
     auto next=start;
@@ -92,6 +106,7 @@ int main(int argc,char **argv) {
             break;
         }
         if (v.phase!=previous) {
+            if (mod && v.phase==NET_HINT && !triangle && mods_online_safe()) return 3;
             std::printf("%s %lldms phase=%u seat=%u track=%u\n",name,(long long)ms,
                         v.phase,v.seat,v.track);
             previous=v.phase;
@@ -168,6 +183,7 @@ int main(int argc,char **argv) {
             if (pad.buttons) next=now+milliseconds(220);
         }
         if (v.phase==NET_RACE) {
+            if (!mods_online_safe() || mods_used()) return 3;
             bool valid=voted && v.mode==mode && v.count==size && v.seat<size && v.seed &&
                        !std::strcmp(v.players[v.seat].name,name) && same_team(v.players[v.seat].team,pick)
                        && (peer || v.track==v.choices[2]);

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "net_client.h"
+#include "mods.h"
 #include "race_endpoint.h"
 #include "netplay.h"
 #include "online_unlocks.h"
@@ -18,6 +19,9 @@ static NetProfile profile;
 static unsigned previous;
 static uint64_t touch,repeat;
 static bool release,code_retry;
+#ifdef MKDD_GUEST
+static bool waiting_stock;
+#endif
 static char preference[608];
 static char cup_path[640];
 static OnlineUserReader read_user;
@@ -519,6 +523,10 @@ static void pick(OnlineView *form,unsigned buttons,unsigned press,uint64_t now) 
 void online_stop(void) {
     net_population_stop();
     net_close();
+#ifdef MKDD_GUEST
+    waiting_stock=false;
+    mods_leave_online();
+#endif
     screen=(OnlineView){0};
     profile=(NetProfile){0};
     memset(&player,0,sizeof player);
@@ -774,7 +782,33 @@ int online_update(uint32_t buttons,uint64_t now,const char *data,int32_t user,in
     }
     if (screen.phase==NET_OFF || screen.phase==NET_HINT) {
         screen.phase=allow && net_at_menu() ? NET_HINT : NET_OFF;
+#ifdef MKDD_GUEST
+        if (waiting_stock) {
+            if (screen.phase!=NET_HINT || (press&ORBIS_PAD_BUTTON_CIRCLE)) {
+                online_stop();
+                return 1;
+            }
+            if (!mods_online_safe()) return 1;
+            waiting_stock=false;
+            setup(data,user);
+            return 1;
+        }
+#endif
         if (screen.phase!=NET_HINT || !(press&ORBIS_PAD_BUTTON_TRIANGLE)) return 0;
+#ifdef MKDD_GUEST
+        /* Gate every mode, including friends, reconnects and ranked ghosts,
+         * before identity, presence or matchmaking start. */
+        int clean=mods_enter_online(data);
+        if (clean<=0) {
+            error(clean==0 ? "Mods loaded. Restart for online play. Next launch will skip mods."
+                           : "Mods loaded. Hold L1 at launch to start without mods.");
+            return 1;
+        }
+        if (!mods_online_safe()) {
+            waiting_stock=true;
+            return 1;
+        }
+#endif
         setup(data,user);
         return 1;
     }

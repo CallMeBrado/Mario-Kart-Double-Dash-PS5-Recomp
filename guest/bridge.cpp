@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "guest.h"
+#include "mods.h"
 #include "netplay.h"
 #include "hd.h"
 #include "pads.h"
@@ -310,6 +311,7 @@ int guest_boot(const char *image, const char *data_dir, int height, int widescre
         if (!gpu) raster::shutdown();
         return entry==0x80003154 && !save_card::ready() ? GUEST_SAVE_FAILED : -1;
     }
+    mods_sync(mem_ptr(mem_r32(0x80000038)));
     prompts::patch_messages(mem_ptr(prompts::message_base));
     bool native_bc7=false;
 #ifdef MKDD_OPENGL

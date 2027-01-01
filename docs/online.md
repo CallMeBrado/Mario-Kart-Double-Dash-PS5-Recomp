@@ -5,6 +5,10 @@ defaults to `wss://kart.callmebrado.xyz/race`. Each console needs its own suppor
 disc image and runs the full game locally. A match uses one controller and
 one full-screen camera per console. Local split screen stays separate.
 
+The development build automatically disables [local mods](setup.md#local-mods)
+for all online modes. If any replacements are already in memory, restart
+when prompted. The next launch skips mods without uninstalling them.
+
 ## Choose a mode
 
 At **How many players?** press **Triangle** to open Online Play.

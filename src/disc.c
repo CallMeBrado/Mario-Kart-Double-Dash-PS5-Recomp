@@ -1,11 +1,12 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "setup.h"
+#include "mods.h"
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-enum { DOL_SIZE = 3572640, FST_ENTRIES = 182 };
+enum { DOL_SIZE = 3572640, FST_ENTRIES = MOD_ENTRIES };
 
 static uint32_t be32(const unsigned char *p)
 {
@@ -57,6 +58,29 @@ static bool valid_table(const unsigned char *fst, uint32_t length, uint32_t size
         }
     }
     return files == 166;
+}
+
+/* Read from the same verified disc used for boot, including trimmed images. */
+unsigned char *mods_disc_table(const char *image)
+{
+    FILE *f=fopen(image,"rb");
+    if (!f) return NULL;
+    unsigned char header[0x440], *table=NULL;
+    if (fread(header,1,sizeof header,f)==sizeof header && !memcmp(header,"GM4E01\0\0",8) &&
+        !fseek(f,0,SEEK_END)) {
+        long size=ftell(f);
+        uint32_t at=be32(header+0x424), n=be32(header+0x428);
+        if (size>0 && size<=SETUP_MAX_ISO && at>=0x2440 && n>=12*FST_ENTRIES &&
+            n<=0x100000 && at+n<=size && !fseek(f,at,SEEK_SET)) {
+            table=malloc(n);
+            if (table && (fread(table,1,n,f)!=n || !valid_table(table,n,(uint32_t)size))) {
+                free(table);
+                table=NULL;
+            }
+        }
+    }
+    fclose(f);
+    return table;
 }
 
 int setup_valid_disc(const char *file)

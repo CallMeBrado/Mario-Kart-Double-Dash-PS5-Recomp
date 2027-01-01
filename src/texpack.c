@@ -2,6 +2,7 @@
 /* Random access to ordinary ZIP32 Dolphin texture packs. Never extract paths.
  * All file offsets and sizes come from a bounded central directory. */
 #include "texpack.h"
+#include "zip_visit.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -107,7 +108,7 @@ static bool image_ok(const unsigned char *b, uint32_t n, int dds)
     return n == bytes;
 }
 
-static unsigned char *read_entry(TexPack *p, const Entry *e)
+static unsigned char *read_entry(TexPack *p, const Entry *e,const unsigned char *expected)
 {
     unsigned char hdr[30], name[MAX_PATH_BYTES];
     FILE *f = p->file;
@@ -120,6 +121,7 @@ static unsigned char *read_entry(TexPack *p, const Entry *e)
     if (e->offset + sizeof hdr + e->name_length + extra + e->compressed > p->end ||
         fread(name, 1, e->name_length, f) != e->name_length ||
         checksum(p, name, e->name_length) != e->name_crc ||
+        (expected && memcmp(name,expected,e->name_length)) ||
         (extra && fseek(f, extra, SEEK_CUR))) return NULL;
     unsigned char *out = malloc(e->size);
     if (!out) return NULL;
@@ -130,7 +132,7 @@ static unsigned char *read_entry(TexPack *p, const Entry *e)
                           (const char *)src, (int)e->compressed) == (int)e->size;
         free(src);
     }
-    if (ok && image_ok(out, e->size, e->dds) && checksum(p, out, e->size) == e->crc)
+    if (ok && (expected || image_ok(out, e->size, e->dds)) && checksum(p, out, e->size) == e->crc)
         return out;
     free(out);
     return NULL;
@@ -223,7 +225,8 @@ static int compare(const void *a, const void *b)
     return (x->offset > y->offset) - (x->offset < y->offset);
 }
 
-static bool index_entries(TexPack *p, const unsigned char *dir, size_t len, unsigned files)
+static bool index_entries(TexPack *p, const unsigned char *dir, size_t len, unsigned files,
+                          ZipVisitor visit,void *context,int (*cancelled)(void))
 {
     uint64_t total = 0, compressed = 0;
     for (unsigned i = 0; i < files; ++i) {
@@ -234,15 +237,32 @@ static bool index_entries(TexPack *p, const unsigned char *dir, size_t len, unsi
         size_t bytes = 46 + e.name_length + le16(dir+30) + le16(dir+32);
         if (bytes > len || !e.name_length || e.name_length > MAX_PATH_BYTES ||
             e.offset >= p->end || e.compressed > p->end - e.offset) return false;
-        if (texture_name(&e, dir+46)) {
+        if (visit && ((cancelled && cancelled()) || memchr(dir+46,0,e.name_length) ||
+            (le32(dir+38)>>28)==10)) return false; /* Unix symlink */
+        if (visit && dir[45+e.name_length]=='/') {
+            char folder[MAX_PATH_BYTES+1];
+            memcpy(folder,dir+46,e.name_length);
+            folder[e.name_length]=0;
+            if (e.size || !visit(context,folder,NULL,0)) return false;
+        } else if (visit || texture_name(&e, dir+46)) {
             total += e.size;
             compressed += e.compressed;
             if ((e.flags & ~0x80e) || (e.method && e.method != 8) ||
                 (!e.method && e.size != e.compressed) || !e.size || !e.compressed ||
-                e.size > MAX_FILE || e.compressed > MAX_FILE ||
-                total > UINT32_MAX || compressed > p->end) return false;
+                e.size > (visit ? 96u<<20 : MAX_FILE) || e.compressed > (visit ? 96u<<20 : MAX_FILE) ||
+                total > (visit ? 512u<<20 : UINT32_MAX) || compressed > p->end) return false;
             e.name_crc = checksum(p, dir+46, e.name_length);
-            p->entries[p->count++] = e;
+            if (visit) {
+                char name[MAX_PATH_BYTES+1];
+                memcpy(name,dir+46,e.name_length);
+                name[e.name_length]=0;
+                unsigned char *data=read_entry(p,&e,dir+46);
+                if (!data) return false;
+                int ok=visit(context,name,data,e.size);
+                free(data);
+                if (!ok) return false;
+                ++p->count;
+            } else p->entries[p->count++] = e;
         }
         dir += bytes;
         len -= bytes;
@@ -250,7 +270,8 @@ static bool index_entries(TexPack *p, const unsigned char *dir, size_t len, unsi
     return !len && p->count;
 }
 
-static TexPack *load(const char *path, bool validate, int (*cancelled)(void))
+static TexPack *load(const char *path, bool validate, int (*cancelled)(void),
+                     ZipVisitor visit,void *context)
 {
     FILE *file = fopen(path, "rb");
     if (!file) return NULL;
@@ -279,11 +300,16 @@ static TexPack *load(const char *path, bool validate, int (*cancelled)(void))
     p->file = file;
     p->end = offset;
     make_crc_table(p);
-    if (!index_entries(p, dir, bytes, files)) goto fail;
+    if (!index_entries(p, dir, bytes, files, visit,context,cancelled)) goto fail;
+    if (visit) {
+        free(dir);
+        free(tail);
+        return p;
+    }
     /* Scan in ZIP order once during install. Gameplay opens only the index. */
     if (validate) for (unsigned i = 0; i < p->count; ++i) {
         if (cancelled && cancelled()) goto fail;
-        unsigned char *data = read_entry(p, p->entries+i);
+        unsigned char *data = read_entry(p, p->entries+i,NULL);
         if (!data) goto fail;
         free(data);
     }
@@ -308,7 +334,16 @@ fail:
     return NULL;
 }
 
-TexPack *texpack_open(const char *path) { return load(path, false, NULL); }
+TexPack *texpack_open(const char *path) { return load(path, false, NULL,NULL,NULL); }
+
+int zip_visit(const char *path,ZipVisitor visit,void *context,int (*cancelled)(void))
+{
+    if (!visit) return 0;
+    TexPack *p=load(path,false,cancelled,visit,context);
+    if (!p) return 0;
+    texpack_close(p);
+    return 1;
+}
 
 void texpack_close(TexPack *p)
 {
@@ -331,7 +366,7 @@ const char *texpack_key(const TexPack *p, unsigned index, unsigned *bytes, unsig
 
 int texpack_validate_until(const char *path, int (*cancelled)(void))
 {
-    TexPack *p = load(path, true, cancelled);
+    TexPack *p = load(path, true, cancelled,NULL,NULL);
     int count = (int)texpack_count(p);
     texpack_close(p);
     return count;
@@ -370,7 +405,7 @@ unsigned texpack_member_crc(const TexPack *p, const char *stem)
 unsigned char *texpack_read(TexPack *p, const char *stem, size_t *size, int *dds)
 {
     const Entry *e = lookup(p, stem);
-    unsigned char *data = e ? read_entry(p, e) : NULL;
+    unsigned char *data = e ? read_entry(p, e,NULL) : NULL;
     if (size) *size = data ? e->size : 0;
     if (dds) *dds = data ? e->dds : 0;
     return data;

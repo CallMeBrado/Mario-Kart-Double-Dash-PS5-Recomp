@@ -3,6 +3,7 @@
  * from CallMeBrado/Pokopia-PS5-Recomp, gfx-bridge/setup_web.c. */
 #include "setup.h"
 #include "texpack.h"
+#include "mods.h"
 #include "random_bytes.h"
 #include "setup/page.h"
 #include <arpa/inet.h>
@@ -33,6 +34,7 @@ static struct {
     _Atomic bool stop;
     int listener;
     Destination disc, pack;
+    char dir[512],image[512];
     char check[32];
     SetupStatus status;
 } server;
@@ -162,13 +164,14 @@ static void page(int fd, char *buffer)
             reply(fd, "500 Internal Server Error", "Setup page is incomplete.");
             return;
         }
-        p[sizeof flag - 3] = '1';
+        p[sizeof flag - 3] = '0'+server.status.pack_only;
     }
     respond(fd, "200 OK", buffer, true);
 }
 
 typedef struct {
     char method[8], path[96];
+    char mod_name[MOD_NAME];
     uint64_t size;
     size_t buffered;
     bool expect;
@@ -203,6 +206,8 @@ static bool read_header(int fd, Request *req, char *buffer)
         *colon++ = 0;
         while (*colon == ' ' || *colon == '\t') ++colon;
         if (!strcasecmp(line, "Transfer-Encoding")) return false;
+        if (!strcasecmp(line,"X-Mod-Name"))
+            snprintf(req->mod_name,sizeof req->mod_name,"%.*s",MOD_NAME-1,colon);
         if (!strcasecmp(line, "Expect")) {
             if (strcasecmp(colon, "100-continue")) return false;
             req->expect = true;
@@ -240,15 +245,17 @@ static int cancelled(void)
 static bool upload(int fd, const Request *r, char *buffer, const Destination *dst)
 {
     bool pack = dst == &server.pack;
+    bool mod = server.status.pack_only==SETUP_MOD;
     if (!r->size || r->size > (pack ? TEXPACK_MAX_ZIP : SETUP_MAX_ISO)) {
-        reply(fd, "413 Content Too Large", pack ? "Select one texture ZIP up to 1,459,978,240 bytes."
+        reply(fd, "413 Content Too Large", mod ? "Choose a mod ZIP up to 1,459,978,240 bytes."
+                                          : pack ? "Select one texture ZIP up to 1,459,978,240 bytes."
                                                 : "Select an uncompressed GameCube ISO up to 1,459,978,240 bytes.");
         return false;
     }
     FILE *file = fopen(dst->part, "wb");
     if (!file) return reject(fd, dst, "507 Insufficient Storage", "Cannot open the temporary file. Check storage.");
     if (r->expect) send_text(fd, "HTTP/1.1 100 Continue\r\n\r\n");
-    update(pack ? "Receiving textures" : "Receiving ISO", 0, r->size);
+    update(mod ? "Receiving mod" : pack ? "Receiving textures" : "Receiving ISO", 0, r->size);
     uint64_t written = 0;
     int n = (int)r->buffered;
     bool error = false;
@@ -268,7 +275,15 @@ static bool upload(int fd, const Request *r, char *buffer, const Destination *ds
         return reject(fd, dst, "507 Insufficient Storage", "Write failed. Check free space and retry.");
     if (written != r->size || server.stop)
         return reject(fd, dst, "400 Bad Request", "Transfer interrupted. Select the file again.");
-    if (pack) {
+    if (mod) {
+        char message[128];
+        update("Checking mod files",written,written);
+        if (!mods_install(server.dir,server.image,dst->part,r->mod_name,cancelled,message))
+            return reject(fd,dst,"422 Unprocessable Content",message);
+        remove(dst->part);
+        reply(fd,"200 OK",message);
+        update(message,0,0);
+    } else if (pack) {
         update("Checking textures", written, written);
         int count = texpack_validate_until(dst->part, cancelled);
         if (count <= 0 || server.stop)
@@ -308,7 +323,8 @@ static bool handle(int fd, char *buffer)
         page(fd, buffer);
     /* Check a code before the browser starts sending a large request.
      * Closing a socket with unread upload bytes can hide the HTTP error. */
-    else if ((!strcmp(req.method, "PUT") && (!strncmp(req.path, "/pack?", 6) ||
+    else if ((!strcmp(req.method, "PUT") && ((server.status.pack_only==SETUP_MOD ?
+              !strncmp(req.path,"/mod?",5) : !strncmp(req.path, "/pack?", 6)) ||
               (!server.status.pack_only && !strncmp(req.path, "/iso?", 5)))) ||
              (!strcmp(req.method, "POST") && !strncmp(req.path, "/check?", 7) && !req.size)) {
         if (!strcmp(req.path, server.pack.target)) return upload(fd, &req, buffer, &server.pack);
@@ -383,23 +399,31 @@ void setup_discard_partial(const char *data_dir)
     Destination file;
     if (destination(&file, data_dir, "game.iso")) remove(file.part);
     if (destination(&file, data_dir, "textures.zip")) remove(file.part);
+    if (destination(&file, data_dir, "mod.zip")) remove(file.part);
+    mods_discard_partial(data_dir);
 }
 
-static int start(const char *data_dir, bool pack_only)
+static int start(const char *data_dir, int pack_only,const char *disc)
 {
     setup_stop();
     server.status = (SetupStatus){.pack_only = pack_only};
     server.stop = false;
+    bool mod=pack_only==SETUP_MOD;
     if (!destination(&server.disc, data_dir, "game.iso") ||
-        !destination(&server.pack, data_dir, "textures.zip"))
+        !destination(&server.pack, data_dir, mod ? "mod.zip" : "textures.zip") ||
+        (mod && (!disc || strlen(disc)>=sizeof server.image)))
         return unavailable("Invalid game directory.");
+    if (mod) {
+        strcpy(server.dir,data_dir);
+        strcpy(server.image,disc);
+    }
     if (!pack_only && setup_valid_disc(server.disc.path)) {
         server.status.complete = 1;
         return 1;
     }
     if (!pin(server.status.key)) return unavailable("Could not create a setup code.");
     snprintf(server.disc.target, sizeof server.disc.target, "/iso?key=%s", server.status.key);
-    snprintf(server.pack.target, sizeof server.pack.target, "/pack?key=%s", server.status.key);
+    snprintf(server.pack.target, sizeof server.pack.target, mod ? "/mod?key=%s" : "/pack?key=%s", server.status.key);
     snprintf(server.check, sizeof server.check, "/check?key=%s", server.status.key);
     for (unsigned port = 8080; port < 8090; ++port) {
         int fd = socket(AF_INET, SOCK_STREAM, 0);
@@ -417,7 +441,7 @@ static int start(const char *data_dir, bool pack_only)
         server.listener = fd;
         server.status.port = port;
         address();
-        update(pack_only ? "Waiting for a texture pack" : "Waiting for a disc image", 0, 0);
+        update(mod ? "Waiting for a mod ZIP" : pack_only ? "Waiting for a texture pack" : "Waiting for a disc image", 0, 0);
         if (pthread_create(&server.thread, NULL, serve, NULL)) {
             close(fd);
             break;
@@ -430,12 +454,17 @@ static int start(const char *data_dir, bool pack_only)
 
 int setup_start(const char *data_dir)
 {
-    return start(data_dir, false);
+    return start(data_dir, SETUP_DISC,NULL);
 }
 
 int setup_start_pack(const char *data_dir)
 {
-    return start(data_dir, true);
+    return start(data_dir, SETUP_TEXTURES,NULL);
+}
+
+int setup_start_mod(const char *data_dir,const char *disc)
+{
+    return start(data_dir, SETUP_MOD,disc);
 }
 
 void setup_stop(void)

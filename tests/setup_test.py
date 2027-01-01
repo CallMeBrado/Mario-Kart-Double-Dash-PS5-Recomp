@@ -44,6 +44,14 @@ def digest(path):
         return h.digest()
 
 
+def mod_pack(*members):
+    out = BytesIO()
+    with ZipFile(out, "w", ZIP_DEFLATED) as z:
+        for name, data in members:
+            z.writestr(name, data)
+    return out.getvalue()
+
+
 def test(directory, iso):
     env = dict(os.environ, TMPDIR=str(directory))
     so = directory / "server.so"
@@ -75,9 +83,11 @@ def test(directory, iso):
         assert state.host == b"127.0.0.1" and state.key.isdigit() and len(state.key) == 6
         return (state.host.decode(), state.port), state.key.decode()
 
-    def request(method, target, body=None, size=None):
+    def request(method, target, body=None, size=None, name=None):
         conn = HTTPConnection(*address, timeout=60, blocksize=256 * 1024)
         headers = {} if size is None else {"Content-Length": str(size)}
+        if name:
+            headers["X-Mod-Name"] = name
         try:
             conn.request(method, target, body, headers)
             resp = conn.getresponse()
@@ -253,7 +263,99 @@ def test(directory, iso):
         server.close_pack_menu()
         assert server.boot_tick() == 3
         assert "hd_textures = 1" in (directory/"port-settings.ini").read_text()
+        server.open_mod_menu()
+        state = poll()
+        assert state.pack_only == 2 and not state.failed
+        address, key = (state.host.decode(), state.port), state.key.decode()
+        assert b'<body data-pack-only="2">' in request("GET", "/")[1]
+        dest = "/mod?key=" + key
+        assert request("PUT", "/iso?key=" + key, b"x")[0] == 404
+        assert request("PUT", "/pack?key=" + key, b"x")[0] == 404
+        assert request("PUT", "/mod?key=bad", b"x")[0] == 403
+        # Use an existing course archive with an extra cache line. No game
+        # data, patched disc or generated fixture is distributed with tests.
+        original, size = struct.unpack_from(">2I",table,12*79+4)
+        with iso.open("rb") as source:
+            source.seek(original)
+            course = bytearray(source.read(size)) + bytes(32)
+        assert course[:4] == b"RARC"
+        struct.pack_into(">I",course,4,len(course))
+        good = ("Example/files/Course/Luigi.arc",course)
+        body = mod_pack(("Example/",b""),good,("README.txt",b"Local only"))
+        broken = bytearray(body)
+        broken[len(body)//2] ^= 0x80
+        installed = directory/"mod-1.data"
+        for invalid in (body[:-4],broken,green,mod_pack(("main.dol",b"x")),
+                        mod_pack(("Course/Luigi.arc",b"RARC")),
+                        mod_pack(("../Course/Luigi.arc",course)),
+                        mod_pack(("/Course/Luigi.arc",course)),
+                        mod_pack(good,("course/luigi.arc",course))):
+            assert request("PUT",dest,invalid)[0] == 422
+            assert not installed.exists() and not list(directory.glob("mod*.part"))
+        assert request("PUT",dest,body,name="Local Circuit")[0] == 200
+        server.close_mod_menu()
+        assert installed.read_bytes()[8:21] == b"Local Circuit"
+        assert textures.read_bytes()==green and digest(image)==digest(iso)
         server.app_shutdown()
+        # Pressing Triangle before the first mod read switches to stock.
+        # Validate the original offsets/lengths, denied virtual reads, and
+        # reactivation only after leaving the online session.
+        data = bytes(directory)
+        assert server.mods_mount(data,bytes(image),0)==1
+        fst_buf = c.create_string_buffer(table)
+        server.mods_sync(fst_buf)
+        at, length = struct.unpack_from(">2I",fst_buf,12*79+4)
+        assert at >= 0x58000000 and length==len(course)
+        server.mods_read.argtypes=[c.c_uint64,c.c_void_p,c.c_uint32]
+        out = c.create_string_buffer(64)
+        assert not server.mods_online_safe() and server.mods_enter_online(data)==1
+        assert not server.mods_online_safe()
+        server.mods_sync(fst_buf)
+        assert server.mods_online_safe() and fst_buf.raw[:-1]==table
+        assert not server.mods_read(at,out,64) and not server.mods_used()
+        server.mods_leave_online()
+        server.mods_sync(fst_buf)
+        assert server.mods_read(at+32,out,64) and out.raw==course[32:96]
+        assert server.mods_read(at+length-47,out,64) and out.raw==course[-47:]+bytes(17)
+        assert not server.mods_read(at+length-1,out,64)
+        assert server.mods_change(data,0,0) and not installed.exists()
+        assert server.mods_read(at,out,64) and out.raw==course[:64]
+        assert server.mods_mount(data,bytes(image),0)==0
+        assert server.mods_change(data,0,0) and installed.exists()
+        assert server.mods_mount(data,bytes(image),1)==0
+        server.mods_close()
+        server.app_init(bytes(directory/"empty"),data,60)
+        assert server.boot_tick()==4 and server.mods_read(at,out,64)
+        server.test_dirty_online()
+        assert (directory/"mods-stock.once").exists()
+        server.app_shutdown()
+        assert server.mods_mount(data,bytes(image),0)==0 and server.mods_online_safe()
+        assert not server.mods_read(at,out,64)
+        assert server.mods_mount(data,bytes(image),0)==1
+        # Slot priority, fallback and a full library. Use a tiny, distinct
+        # label for the other slots so no extra disc copy is required.
+        second = directory/"second.zip"
+        msg = c.create_string_buffer(128)
+        def install(payload):
+            second.write_bytes(payload)
+            return server.mods_install(data,bytes(image),bytes(second),b"Extra",None,msg)
+        course[-8:] = b"priority"
+        assert install(mod_pack(("Luigi.arc",course)))
+        assert server.mods_mount(data,bytes(image),0)==1
+        assert server.mods_read(at+length-8,out,8) and out.raw[:8]==b"priority"
+        assert server.mods_change(data,1,0)
+        assert server.mods_mount(data,bytes(image),0)==1
+        assert server.mods_read(at+length-8,out,8) and out.raw[:8]==bytes(8)
+        label = mod_pack(("CourseName/English/Luigi_name.bti",bytes(28)+struct.pack(">I",32)+bytes(64)))
+        for _ in range(6):
+            assert install(label)
+        assert not install(label) and b"No free" in msg.value
+        assert server.mods_mount(data,bytes(image),0)==2
+        for i in range(1,8):
+            assert server.mods_change(data,i,1)
+        assert server.mods_change(data,0,1) and not installed.exists()
+        server.mods_close()
+        print("Mod importer, ZIP rejection, stock online switch, dirty restart and local recovery passed")
         print("Optional pack upload, pack-only mode, interrupted and verified replacement passed")
         server.app_init(bytes(directory/"empty"),bytes(directory),60)
         server.test_launch_failure()

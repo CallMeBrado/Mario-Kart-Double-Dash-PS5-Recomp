@@ -128,9 +128,13 @@ Hold **Player 1’s touchpad for one second** outside an online match to open **
 | **Audio** | Music, engines and effects |
 | **View** | Camera distance, field of view, HUD size and position, and widescreen menus |
 | **Controls** | Per-player layout, button mapping, vibration, trigger threshold and shared button style |
-| **System** | FPS counter, debug info, anonymous logs, notifications, texture upload and update checks |
+| **System** | FPS counter, debug info, anonymous logs, notifications, texture upload, update checks and [Mods](docs/setup.md#local-mods) |
 
 Widescreen menus are on by default. They keep text, characters and karts in proportion. Turn off **View → Widescreen menus** to keep races wide and menus in 4:3. The title illustration has checkered side panels. Movies retain their original framing.
+
+### Local mods (development build)
+
+Open **System → Mods → Import mod ZIP** to install replacement game files from a browser. Use **Cross** to toggle a pack and **Square** twice to remove it. Restart to apply changes. These packs work in solo and local split-screen. Online Play disables them and may ask for one clean restart if a mod has already loaded. [See compatible files and recovery steps](docs/setup.md#local-mods).
 
 ### Controller layouts
 

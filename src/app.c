@@ -30,7 +30,8 @@ static struct {
     int32_t save_user;
     const char *failure;
     bool booted, blocked, first_frame, previews;
-    bool test_start, setup_active, pack_setup, choosing;
+    bool test_start, setup_active, choosing;
+    int pack_setup;
     uint64_t test_time, capture_poll;
     uint64_t readback_start;
     unsigned ticket;
@@ -490,6 +491,11 @@ static void show_notice(uint64_t now) {
     }
 }
 
+static void start_upload(void) {
+    if (app.pack_setup==SETUP_MOD) setup_start_mod(app.data,app.image);
+    else setup_start_pack(app.data);
+}
+
 void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
     uint32_t buttons = pads[0].connected ? pads[0].buttons : 0;
     unsigned pressed = buttons & ~app.previous;
@@ -499,7 +505,7 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
         setup_poll(&state);
         if (!(pressed & (0x2000 | 0x100000))) {
             if (state.failed && (pressed & 0x4000)) {
-                setup_start_pack(app.data);
+                start_upload();
                 setup_poll(&state);
             }
             setup_draw(dst,stride,&state,app.ui.tune.glyphs);
@@ -507,7 +513,10 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
         }
         setup_stop();
         setup_poll(&state);
-        if (state.complete) ui_pack_installed(&app.ui);
+        if (state.complete && app.pack_setup==SETUP_MOD) {
+            mods_list(app.data,app.ui.mods);
+            app.ui.mod_changed=1;
+        } else if (state.complete) ui_pack_installed(&app.ui);
         app.pack_setup = false;
         app.ui.wait_release = 1;
     }
@@ -544,6 +553,7 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
         record("Resolution chosen");
     }
     int consume = 0;
+    app.ui.mod_online=online_play();
 #ifdef MKDD_GUEST
     const OnlineView *online=online_view();
     if (app.stage==RUNNING) {
@@ -568,11 +578,21 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
     else
 #endif
         consume=ui_pad_input(&app.ui,pads,buttons,now);
+    if (app.ui.mod_command) {
+        int removing=app.ui.mod_command==2;
+        if (!online_play() && mods_change(app.data,app.ui.mod_row-1,removing)) {
+            mods_list(app.data,app.ui.mods);
+            app.ui.mod_changed=1;
+            if (removing) app.ui.mod_row=0;
+        } else app.ui.mod_failed=1;
+        app.ui.mod_command=0;
+    }
+    if (app.ui.upload_pack==SETUP_MOD && online_play()) app.ui.upload_pack=0;
     if (app.ui.upload_pack) {
         cancel_images();
+        app.pack_setup=app.ui.upload_pack;
         app.ui.upload_pack = 0;
-        app.pack_setup = true;
-        setup_start_pack(app.data);
+        start_upload();
     }
     app.stats.pad_mask = 0;
     for (unsigned i=0;i<4;++i)
@@ -592,6 +612,9 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4]) {
         record("Starting game");
         app.ui.pack_installed = guest_texture_pack(app.data, app.ui.hd_textures) != 0;
         app.ui.pack_active = app.ui.pack_installed && app.ui.hd_textures;
+        mods_list(app.data,app.ui.mods);
+        app.ui.mod_count=mods_mount(app.data,app.image,buttons&0x400);
+        if (app.ui.mod_count) record(app.ui.mod_count>0 ? "Local mods mounted" : "Could not mount mods. Using disc.");
         record(app.stats.active_widescreen ? "Aspect 16:9" : "Aspect 4:3");
         app.sound = guest_boot(app.image, app.data, app.stats.active_height,
                                app.stats.active_widescreen, app.save_user);
@@ -754,6 +777,7 @@ void app_shutdown(void) {
     course_previews_load(NULL);
     team_art_load(NULL);
     if (app.booted) guest_shutdown();
+    mods_close();
 #endif
     record("Closing");
 }

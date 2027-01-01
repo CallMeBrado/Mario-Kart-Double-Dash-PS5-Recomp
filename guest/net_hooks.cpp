@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "netplay.h"
+#include "mods.h"
 #include "online_unlocks.h"
 #include "finish_clock.h"
 #include "runtime.h"
@@ -174,7 +175,10 @@ void __wrap_fn_801598DC(CPU *c) {
     tuning::local_players.store(0,std::memory_order_relaxed);
     const auto scene=c->r[3];
     const auto state=mem_r32(scene+0x20e0);
-    if (state==1) net_refresh_unlocks();
+    if (state==1) {
+        mods_sync(mem_ptr(mem_r32(0x80000038)));
+        net_refresh_unlocks();
+    }
     net_menu(state==1);
     static unsigned wait;
     NetPlan plan;
